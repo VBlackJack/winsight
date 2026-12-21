@@ -17,6 +17,7 @@ using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using ModelContextProtocol.Protocol;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Mcp.Serialization;
 
 namespace Winsight.Mcp.Tools;
@@ -50,9 +51,7 @@ internal static class ToolSafety
             // Mirror the message to stderr so a human attaching to the host
             // can see the original stack. Stdout is reserved for protocol.
             Console.Error.WriteLine($"[winsight] tool exception: {ex}");
-            string result = JsonSerializer.Serialize(
-                OperationResult.Failure(ex.Message),
-                JsonOptions.Default);
+            string result = FailureJson(ex);
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result, isError: true);
             return result;
         }
@@ -75,9 +74,7 @@ internal static class ToolSafety
         catch (Exception ex) when (!IsFatal(ex))
         {
             Console.Error.WriteLine($"[winsight] tool exception: {ex}");
-            string result = JsonSerializer.Serialize(
-                OperationResult.Failure(ex.Message),
-                JsonOptions.Default);
+            string result = FailureJson(ex);
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result, isError: true);
             return result;
         }
@@ -111,14 +108,24 @@ internal static class ToolSafety
                 {
                     new TextContentBlock
                     {
+                        // Content tools keep their documented failure shape, without data.
                         Text = JsonSerializer.Serialize(
-                            OperationResult.Failure(ex.Message), JsonOptions.Default),
+                            OperationResult.Failure(FailureClassifier.Describe(ex)), JsonOptions.Default),
                     },
                 },
             };
             TraceRecorder.RecordContentResult(toolName, stopwatch.Elapsed, result);
             return result;
         }
+    }
+
+    private static string FailureJson(Exception ex)
+    {
+        ClassifiedFailure failure = FailureClassifier.Classify(ex);
+        return JsonSerializer.Serialize(
+            OperationResult.FailureWith(
+                FailureClassifier.Describe(ex), new { code = failure.Code, cause = failure.Cause }),
+            JsonOptions.Default);
     }
 
     private static bool IsFatal(Exception ex) =>

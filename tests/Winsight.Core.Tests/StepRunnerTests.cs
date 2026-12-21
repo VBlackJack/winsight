@@ -41,6 +41,20 @@ public sealed class StepRunnerTests
     }
 
     [Fact]
+    public void A_thrown_step_reports_a_code_and_a_cause_next_to_the_message()
+    {
+        BatchResult result = NewRunner().Run(
+            // The System process owns no window, so the capture throws without touching the desktop.
+            new[] { new BatchStep("screenshot", ProcessId: 4, OutputPath: Path.Combine(Path.GetTempPath(), "unused.png")) },
+            defaultProcessId: null, stopOnError: true);
+
+        result.Steps[0].Error.Should().StartWith("screenshot step threw: ");
+        JsonElement data = JsonSerializer.SerializeToElement(result.Steps[0].Data);
+        data.GetProperty("code").GetString().Should().Be("unexpected_error");
+        data.GetProperty("cause").GetString().Should().StartWith(nameof(InvalidOperationException));
+    }
+
+    [Fact]
     public void Unknown_action_fails_the_step_with_an_actionable_error()
     {
         BatchResult result = NewRunner().Run(

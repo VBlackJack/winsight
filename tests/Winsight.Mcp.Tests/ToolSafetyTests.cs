@@ -125,6 +125,23 @@ public class ToolSafetyTests
     }
 
     [Fact]
+    public async Task Text_guards_report_a_code_and_a_cause_next_to_the_message()
+    {
+        string sync = ToolSafety.SafeInvoke(() => throw new TimeoutException("slow"));
+        string asynchronous = await ToolSafety.SafeInvokeAsync(
+            () => Task.FromException<string>(new TimeoutException("slow")));
+
+        foreach (string json in new[] { sync, asynchronous })
+        {
+            using JsonDocument document = JsonDocument.Parse(json);
+            JsonElement data = document.RootElement.GetProperty("data");
+            data.GetProperty("code").GetString().Should().Be("timeout");
+            data.GetProperty("cause").GetString().Should().StartWith(nameof(TimeoutException));
+            json.Should().NotContain(" at ");
+        }
+    }
+
+    [Fact]
     public void SafeInvoke_writes_trace_event_when_trace_directory_is_set()
     {
         string traceDir = Path.Combine(Path.GetTempPath(), "winsight-tests", Guid.NewGuid().ToString("N"));

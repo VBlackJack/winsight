@@ -17,6 +17,7 @@ using System.Drawing;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.Clipboard;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.Ocr;
@@ -201,7 +202,10 @@ public sealed class StepRunner
         }
         catch (Exception ex) when (!IsFatal(ex))
         {
-            return OperationResult.Failure($"{step.Action} step threw: {ex.Message}");
+            ClassifiedFailure failure = FailureClassifier.Classify(ex);
+            return OperationResult.FailureWith(
+                $"{step.Action} step threw: {FailureClassifier.Describe(ex)}",
+                new { code = failure.Code, cause = failure.Cause });
         }
     }
 
