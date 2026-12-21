@@ -260,7 +260,11 @@ Par défaut, Winsight attribue les entrées selon le temps sans installer de hoo
 global de bas niveau (que les produits de sécurité des postes peuvent signaler).
 Chaque processus Winsight de la session Windows enregistre la fenêtre temporelle
 de chaque injection dans un registre partagé; une entrée située dans cette
-fenêtre (plus 50 ms) appartient à Winsight, tout le reste est humain. Si des
+fenêtre (plus 50 ms) appartient à Winsight, tout le reste est humain. Le
+registre encadre aussi chaque envoi : au début de l'action suivante, une dernière
+entrée située près du dernier envoi reste attribuée à Winsight, de sorte que sa
+propre entrée ne passe pas pour celle d'une personne et ne fait pas refuser
+l'action suivante. Si des
 entrées fantômes réinitialisent `humanIdleMs`, consultez `diagnostics`
 (`cursorMoved`, `recentInputs`, `inputKind`), ou activez `WINSIGHT_INPUT_HOOK=1`
 dans l'environnement serveur pour activer le hook optionnel `WH_MOUSE_LL` /
@@ -288,6 +292,7 @@ excluant les entrées de Winsight lui-même, ou jusqu'à expiration complète de
 | `idleMs`    | int  | oui    | Période de calme requise, de 1 à 600000 |
 | `timeoutMs` | int  | oui    | Attente maximale, de 0 à 600000; 0 vérifie une seule fois |
 | `processId` | int? | non    | Comme pour `get_user_activity` |
+| `includeDiagnostics` | bool | non | `false` par défaut : `activity.diagnostics` est omis en cas de succès, et renvoyé sans `inputContext` ni `recentInputs` en cas d'expiration. `true` le renvoie en entier, comme `get_user_activity` |
 
 **Renvoie**: `{ idle, waitedMs, idleMs, activity }`, où `activity` est un
 instantané de `get_user_activity` et `waitedMs` la durée totale d'attente. En
@@ -2078,6 +2083,7 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `sessionLockSource` | `get_user_activity` | Indique la méthode ayant produit `sessionLocked`: `wts`, `input_desktop` ou `unknown`. |
 | `inputHookWarning` | `get_user_activity` (`diagnostics`) | Présent quand `WINSIGHT_INPUT_HOOK=1` n'a pas pu s'installer, s'est bloqué ou a été retiré silencieusement par Windows (`LowLevelHooksTimeout`), accompagné de `inputHookActive=false`. |
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Filtre anti-jiggler optionnel (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, `15` px par défaut, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, `25`% par défaut): les petits déplacements souris réguliers ne réinitialisent pas `humanIdleMs` et la période apprise est conservée après les interruptions Winsight ou humaines. Un échantillonneur léger en arrière-plan (`WINSIGHT_ACTIVITY_SAMPLE_MS`, `250` ms par défaut, `0` désactive) alimente le détecteur et `recentInputs` entre les appels d'outils. |
-| `session_locked` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Refuse les entrées UI tant que `sessionLocked` vaut `true`; les outils en lecture seule restent disponibles. |
+| `session_locked` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Refuse les entrées UI tant que `sessionLocked` vaut `true`; les outils en lecture seule restent disponibles. Quand un outil est refusé avant d'agir, `data` vaut `{ code, source }`. |
+| `user_active` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Une personne a utilisé le bureau plus récemment que `WINSIGHT_YIELD_TO_USER_MS`. Quand un outil est refusé avant d'agir, `data` vaut `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` valant `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Présent lorsqu'un lanceur relais ou alias d'exécution quitte avec le code `0` et passe la main à une nouvelle fenêtre de premier niveau dans un autre processus. |
 

@@ -246,7 +246,9 @@ By default Winsight attributes input by time without installing a global
 low-level hook (which endpoint security products may flag). Every Winsight
 process in the Windows session records the window of each injection in a shared
 ledger; input inside that window (plus 50 ms) is Winsight's, anything else is
-human. If phantom input keeps resetting `humanIdleMs`, inspect `diagnostics`
+human. The ledger also brackets each send: when the next action starts, a last
+input that sits beside the latest send stays Winsight's, so its own input does
+not turn into a person's and refuse the following action. If phantom input keeps resetting `humanIdleMs`, inspect `diagnostics`
 (`cursorMoved`, `recentInputs`, `inputKind`), or set `WINSIGHT_INPUT_HOOK=1` in
 the server environment to enable the opt-in `WH_MOUSE_LL` / `WH_KEYBOARD_LL`
 hook (checks `LLMHF_INJECTED` / `LLKHF_INJECTED` without recording key codes or
@@ -270,6 +272,7 @@ input excluded, or until the full `timeoutMs` elapses. Read-only.
 | `idleMs`    | int  | yes      | Required quiet period, 1 to 600000 |
 | `timeoutMs` | int  | yes      | Maximum wait, 0 to 600000; 0 checks once |
 | `processId` | int? | no       | As for `get_user_activity` |
+| `includeDiagnostics` | bool | no | Default `false`: `activity.diagnostics` is omitted on success, and on timeout is returned without `inputContext` and `recentInputs`. `true` returns it whole, as `get_user_activity` does |
 
 **Returns** - `{ idle, waitedMs, idleMs, activity }`, where `activity` is a
 `get_user_activity` snapshot and `waitedMs` is the full end-to-end wait
@@ -1958,6 +1961,7 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `sessionLockSource` | `get_user_activity` | Reports which method produced `sessionLocked`: `wts`, `input_desktop`, or `unknown`. |
 | `inputHookWarning` | `get_user_activity` (`diagnostics`) | Present when `WINSIGHT_INPUT_HOOK=1` failed to install, stalled, or was silently removed by Windows (`LowLevelHooksTimeout`), paired with `inputHookActive=false`. |
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Opt-in jiggler filter (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, default `15` px, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, default `25`%): regular small mouse-only moves do not reset `humanIdleMs`, and the learned period persists across Winsight and human interruptions. A lightweight background sampler (`WINSIGHT_ACTIVITY_SAMPLE_MS`, default `250` ms, `0` disables) feeds the detector and `recentInputs` between tool calls. |
-| `session_locked` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | Refuses UI input while `sessionLocked` is `true`; read-only tools keep working. |
+| `session_locked` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | Refuses UI input while `sessionLocked` is `true`; read-only tools keep working. When a tool is refused before acting, `data` is `{ code, source }`. |
+| `user_active` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS`. When a tool is refused before acting, `data` is `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` being `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Present when a stub launcher or app execution alias exited with code `0` and handed off to a new top-level window in another process. |
 
