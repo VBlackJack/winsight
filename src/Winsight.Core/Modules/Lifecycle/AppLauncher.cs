@@ -51,6 +51,10 @@ public sealed class AppLauncher
     private const int WindowPollIntervalMs = 150;
     private const int MaxHandoffCandidates = 10;
     private const string HandoffUnconfirmedCode = "handoff_unconfirmed";
+    private const string ExecutableNotFoundCode = "executable_not_found";
+    private const string StartFailedCode = "start_failed";
+    private const string ExitedDuringStartupCode = "exited_during_startup";
+    private const string WindowTimeoutCode = "window_timeout";
 
     private readonly ILaunchEnvironment _environment;
 
@@ -89,7 +93,8 @@ public sealed class AppLauncher
         }
         if (!_environment.FileExists(path))
         {
-            return OperationResult.Failure($"Executable not found: \"{path}\".");
+            return OperationResult.FailureWith(
+                $"Executable not found: \"{path}\".", new { code = ExecutableNotFoundCode });
         }
         if (timeoutMs <= 0 || timeoutMs > MaxLaunchTimeoutMs)
         {
@@ -122,7 +127,8 @@ public sealed class AppLauncher
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            return OperationResult.Failure($"Failed to start \"{path}\": {ex.Message}");
+            return OperationResult.FailureWith(
+                $"Failed to start \"{path}\": {ex.Message}", new { code = StartFailedCode });
         }
 
         using ILaunchedProcess process = startedProcess;
@@ -140,9 +146,7 @@ public sealed class AppLauncher
                 {
                     if (process.ExitCode != 0)
                     {
-                        return OperationResult.Failure(
-                            $"Process {process.Id} exited during startup with code {process.ExitCode} " +
-                            "before a window appeared.");
+                        return ExitedDuringStartup(process.Id, process.ExitCode);
                     }
                     exitedCleanly = true;
                     aliasFamily = _environment.AliasPackageFamily(path);
@@ -174,6 +178,20 @@ public sealed class AppLauncher
             _environment.Sleep(WindowPollIntervalMs);
         }
 
+        // The process may have ended since the last poll: do not report it as still running.
+        if (!exitedCleanly)
+        {
+            process.Refresh();
+            if (process.HasExited)
+            {
+                if (process.ExitCode != 0)
+                {
+                    return ExitedDuringStartup(process.Id, process.ExitCode);
+                }
+                exitedCleanly = true;
+            }
+        }
+
         if (appeared.Count > 0)
         {
             return HandoffUnconfirmed(process.Id, appeared);
@@ -181,15 +199,15 @@ public sealed class AppLauncher
 
         if (exitedCleanly)
         {
-            return OperationResult.Failure(
-                $"Process {process.Id} exited during startup with code 0 before a window appeared.");
+            return ExitedDuringStartup(process.Id, exitCode: 0);
         }
 
         string target = waitForWindowTitle is null
             ? "a main window"
             : $"a window whose title contains \"{waitForWindowTitle}\"";
-        return OperationResult.Failure(
-            $"Process {process.Id} started but {target} did not appear within {timeoutMs} ms.");
+        return OperationResult.FailureWith(
+            $"Process {process.Id} started but {target} did not appear within {timeoutMs} ms. It is still running.",
+            new { code = WindowTimeoutCode, processId = process.Id, stillRunning = true, retryable = false });
     }
 
     /// <summary>
@@ -290,6 +308,11 @@ public sealed class AppLauncher
             : appeared.FirstOrDefault(
                 w => w.Title.Contains(expectedExeName, StringComparison.OrdinalIgnoreCase));
     }
+
+    private static OperationResult ExitedDuringStartup(int processId, int exitCode) =>
+        OperationResult.FailureWith(
+            $"Process {processId} exited during startup with code {exitCode} before a window appeared.",
+            new { code = ExitedDuringStartupCode, processId, exitCode });
 
     // Titles are left out: these windows may have nothing to do with the launch.
     private static OperationResult HandoffUnconfirmed(int startedProcessId, IReadOnlyList<WindowDescriptor> appeared) =>

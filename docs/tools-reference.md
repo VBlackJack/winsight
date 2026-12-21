@@ -321,6 +321,15 @@ The call fails explicitly when the executable is missing, the process exits
 during startup with a non-zero code (the exit code is reported), or no matching
 window appears within `timeoutMs`.
 
+Each of these failures carries a `data.code`:
+
+| `code` | Other `data` fields |
+| ------ | ------------------- |
+| `executable_not_found` | none |
+| `start_failed` | none |
+| `exited_during_startup` | `processId`, `exitCode` |
+| `window_timeout` | `processId`, `stillRunning: true`, `retryable: false`: the process was left running, so use `processId` rather than launching it again |
+
 A process that exits with code `0` before showing a window is treated as a stub
 launcher or app execution alias that hands off to another process. A new window
 is bound, and `handedOffToProcessId` reported, only when it can be tied to the

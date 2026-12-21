@@ -343,6 +343,15 @@ processus se termine pendant le démarrage avec un code non nul (le code de
 sortie est indiqué), ou quand aucune fenêtre correspondante n'apparaît dans le
 délai `timeoutMs`.
 
+Chacun de ces échecs porte un `data.code` :
+
+| `code` | Autres champs de `data` |
+| ------ | ----------------------- |
+| `executable_not_found` | aucun |
+| `start_failed` | aucun |
+| `exited_during_startup` | `processId`, `exitCode` |
+| `window_timeout` | `processId`, `stillRunning: true`, `retryable: false` : le processus est laissé en cours d'exécution, réutilisez `processId` au lieu de le relancer |
+
 Un processus qui quitte avec le code `0` avant d'afficher une fenêtre est traité
 comme un lanceur relais ou un alias d'exécution qui passe la main à un autre
 processus. Une nouvelle fenêtre n'est liée, avec `handedOffToProcessId`, que si

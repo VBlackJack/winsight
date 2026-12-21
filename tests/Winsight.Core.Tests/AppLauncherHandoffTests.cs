@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -65,7 +66,9 @@ public sealed class AppLauncherHandoffTests
 
         public Dictionary<int, string> ProcessFamilies { get; } = [];
 
-        public bool FileExists(string path) => true;
+        public bool ExecutableExists { get; init; } = true;
+
+        public bool FileExists(string path) => ExecutableExists;
 
         public string? AliasPackageFamily(string path) => AliasFamily;
 
@@ -321,5 +324,77 @@ public sealed class AppLauncherHandoffTests
         writer.Write(payload);
         writer.Flush();
         return stream.ToArray();
+    }
+
+    [Fact]
+    public void Window_timeout_reports_the_still_running_process()
+    {
+        FakeLaunchEnvironment env = new(
+            _ => new FakeLaunchedProcess(id: 3200, exitCode: 0, exitAfterRefreshCount: -1),
+            _ => []);
+
+        OperationResult result = new AppLauncher(env).Launch(@"C:\app\slow.exe", timeoutMs: 300);
+
+        result.Success.Should().BeFalse();
+        result.Error.Should().Contain("3200");
+        JsonElement data = Data(result);
+        data.GetProperty("code").GetString().Should().Be("window_timeout");
+        data.GetProperty("processId").GetInt32().Should().Be(3200);
+        data.GetProperty("stillRunning").GetBoolean().Should().BeTrue();
+        data.GetProperty("retryable").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public void Process_that_exits_as_the_timeout_expires_is_not_reported_as_running()
+    {
+        FakeLaunchEnvironment env = new(
+            _ => new FakeLaunchedProcess(id: 3201, exitCode: 3, exitAfterRefreshCount: 4),
+            _ => []);
+
+        OperationResult result = new AppLauncher(env).Launch(@"C:\app\slow.exe", timeoutMs: 300);
+
+        Data(result).GetProperty("code").GetString().Should().Be("exited_during_startup");
+        Data(result).GetProperty("exitCode").GetInt32().Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Exit_during_startup_carries_its_code(int exitCode)
+    {
+        FakeLaunchEnvironment env = new(
+            _ => new FakeLaunchedProcess(id: 3202, exitCode, exitAfterRefreshCount: 1),
+            _ => []);
+
+        OperationResult result = new AppLauncher(env).Launch(@"C:\app\broken.exe", timeoutMs: 300);
+
+        JsonElement data = Data(result);
+        data.GetProperty("code").GetString().Should().Be("exited_during_startup");
+        data.GetProperty("processId").GetInt32().Should().Be(3202);
+        data.GetProperty("exitCode").GetInt32().Should().Be(exitCode);
+    }
+
+    [Fact]
+    public void Missing_executable_has_a_code()
+    {
+        FakeLaunchEnvironment env = new(_ => throw new InvalidOperationException(), _ => [])
+        {
+            ExecutableExists = false,
+        };
+
+        OperationResult result = new AppLauncher(env).Launch(@"C:\app\missing.exe");
+
+        Data(result).GetProperty("code").GetString().Should().Be("executable_not_found");
+    }
+
+    [Fact]
+    public void Start_failure_has_a_code()
+    {
+        FakeLaunchEnvironment env = new(_ => throw new Win32Exception(5), _ => []);
+
+        OperationResult result = new AppLauncher(env).Launch(@"C:\app\denied.exe");
+
+        result.Error.Should().Contain("Failed to start");
+        Data(result).GetProperty("code").GetString().Should().Be("start_failed");
     }
 }
