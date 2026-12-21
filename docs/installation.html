@@ -11,6 +11,12 @@
 <p>Aucune commande, clé API ou installation de .NET n'est nécessaire pour les outils de base.
 Les applications clientes doivent déjà être installées. Le setup détecte leurs dossiers de
 configuration ; vous pouvez aussi cocher manuellement une application.</p>
+<h2>Partager la souris et le clavier</h2>
+<p>La case <strong>Me laisser la souris et le clavier</strong> n'est pas cochée par défaut. Cochée,
+elle fait patienter Winsight : toute action qui modifie l'écran est refusée tant que vous avez
+utilisé la souris ou le clavier dans les 3 dernières secondes. Un délai plus long déjà réglé dans
+une application est conservé. Décocher la case plus tard ne retire pas le réglage : supprimez
+<code>WINSIGHT_YIELD_TO_USER_MS</code> dans les réglages MCP de l'application.</p>
 <h2>Votre première demande</h2>
 <p>Demandez : "Avec Winsight, liste les fenêtres ouvertes." Vous pourrez ensuite désigner
 l'application à inspecter. Les autorisations restent contrôlées par votre assistant.</p>
@@ -32,4 +38,8 @@ servers itself, so restart the clients that started them. No terminal command or
 Ask your assistant to list open windows with Winsight. Rerun setup to add a client. Uninstall
 through Windows Settings. Existing conflicting Winsight registrations are preserved: remove
 them in the client's MCP settings before retrying. Backups remain beside client settings.</p>
+<p lang="en">The optional, unchecked task <strong>Let me keep the mouse and keyboard</strong> makes Winsight
+refuse screen-changing actions while you have used the mouse or keyboard in the last 3 seconds.
+A longer delay already configured in a client is kept. Unchecking it later does not remove the
+setting: delete <code>WINSIGHT_YIELD_TO_USER_MS</code> from the client's MCP settings.</p>
 </html>
