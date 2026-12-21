@@ -21,6 +21,34 @@ que l'implémentation lève et le convertit dans cette forme: une seule exceptio
 incontrôlée ne peut donc ni abattre le processus hôte ni tuer le reste de la
 session de l'agent.
 
+## Contrat d'appel
+
+Les arguments sont vérifiés par rapport au schéma d'entrée de l'outil avant son
+exécution.
+
+- Un argument inconnu (à toute profondeur, par exemple `steps[2].dryRun`) est
+  refusé avec `unknown_argument` par un outil qui n'est pas en lecture seule :
+  rien n'est exécuté. Un outil en lecture seule s'exécute et ajoute un second
+  bloc texte `{ "warning": { "code": "unknown_argument_ignored", ... } }`.
+- Un argument obligatoire absent ou un type incorrect est refusé avec
+  `invalid_arguments`.
+- Un refus a la forme `{ success: false, error, data: { code, path, expected,
+  received, suggestion, accepted } }` avec `isError: true`. `received` donne le
+  type JSON, jamais la valeur.
+- Acceptés sans perte : un nom qui ne diffère que par la casse ; un nombre là où
+  seule une chaîne est admise ; `"true"`, `"false"` ou un nombre exact envoyé
+  comme chaîne ; un tableau ou un objet envoyé comme chaîne JSON ; une liste de
+  chaînes pour `launch_app.arguments`.
+
+Quand un outil lève une exception, l'échec porte aussi `data: { code, cause }`.
+`code` est le préfixe `some_code:` du message quand il en a un, sinon
+`element_gone`, `element_disabled`, `no_clickable_point`, `timeout`,
+`access_denied`, `invalid_arguments` ou `unexpected_error`. `cause` donne le type
+d'exception et le HRESULT. Une étape de `run_steps` qui a levé une exception
+porte les deux mêmes champs.
+Les outils qui renvoient une image (`capture_screenshot`, `capture_scene`,
+`compare_visual_baseline`) ne donnent que le message.
+
 ## Cible de session (`set_target` / `get_target` / `clear_target`)
 
 Chaque outil limité à un processus prend `processId`, mais vous n'avez pas à le
@@ -280,7 +308,7 @@ interrogation supplémentaire.
 | Nom                  | Type    | Obligatoire | Description                                                           |
 | -------------------- | ------- | ------ | --------------------------------------------------------------------- |
 | `path`               | string  | oui    | Chemin absolu de l'exécutable à lancer                                |
-| `arguments`          | string? | non    | Arguments de ligne de commande                                        |
+| `arguments`          | string? | non    | Arguments de ligne de commande. Une liste de chaînes est aussi acceptée : elle devient une seule ligne de commande, indiquée dans un second bloc texte |
 | `workingDirectory`   | string? | non    | Répertoire de travail; par défaut, le répertoire de l'exécutable     |
 | `waitForWindowTitle` | string? | non    | Sous-chaîne, insensible à la casse, du titre de fenêtre à attendre. Si omis, attend la fenêtre principale du processus |
 | `timeoutMs`          | int     | non    | Attente maximale de la fenêtre. Défaut 15000; maximum 120000         |

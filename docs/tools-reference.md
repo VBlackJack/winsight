@@ -19,6 +19,32 @@ implementation throws and converts it into that shape, so a single rogue
 exception cannot tear down the host process or kill the rest of the agent's
 session.
 
+## Call contract
+
+Arguments are checked against the tool input schema before the tool runs.
+
+- An unknown argument (at any depth, for example `steps[2].dryRun`) is refused
+  with `unknown_argument` by a tool that is not read-only: nothing is executed.
+  A read-only tool runs and appends a second text block
+  `{ "warning": { "code": "unknown_argument_ignored", ... } }`.
+- A missing required argument or a wrong type is refused with
+  `invalid_arguments`.
+- A refusal is `{ success: false, error, data: { code, path, expected,
+  received, suggestion, accepted } }` with `isError: true`. `received` is the
+  JSON type, never the value.
+- Accepted without loss: a name differing only by case; a number where only a
+  string is accepted; `"true"`, `"false"` or an exact number sent as a string; an
+  array or object sent as a JSON string; a list of strings for
+  `launch_app.arguments`.
+
+When a tool throws, the failure also carries `data: { code, cause }`. `code` is
+the `some_code:` prefix of the message when it has one, else `element_gone`,
+`element_disabled`, `no_clickable_point`, `timeout`, `access_denied`,
+`invalid_arguments` or `unexpected_error`. `cause` is the exception type and
+HRESULT. A failed `run_steps` step that threw carries the same two fields.
+Tools that return image content (`capture_screenshot`, `capture_scene`,
+`compare_visual_baseline`) report the message only.
+
 ## Session target (`set_target` / `get_target` / `clear_target`)
 
 Every process-scoped tool takes `processId`, but you do not have to repeat it on
@@ -263,7 +289,7 @@ without a follow-up `list_windows`/poll.
 | Name                 | Type    | Required | Description                                                            |
 | -------------------- | ------- | -------- | --------------------------------------------------------------------- |
 | `path`               | string  | yes      | Absolute path to the executable to launch                             |
-| `arguments`          | string? | no       | Command-line arguments                                                |
+| `arguments`          | string? | no       | Command-line arguments. A list of strings is also accepted: it is quoted into one command line, reported in a second text block |
 | `workingDirectory`   | string? | no       | Working directory; defaults to the executable's own directory         |
 | `waitForWindowTitle` | string? | no       | Case-insensitive substring of the window title to wait for. When omitted, waits for the process's main window |
 | `timeoutMs`          | int     | no       | Max wait for the window. Default 15000; max 120000                    |
