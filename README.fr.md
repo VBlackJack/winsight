@@ -336,6 +336,24 @@ courante est copiée comme référence et le verdict du résultat est
 | `WINSIGHT_VISUAL_PIXEL_THRESHOLD` | non         | `0.005`                                      |
 | `WINSIGHT_VISUAL_COLOR_THRESHOLD` | non         | `0.1`                                        |
 
+### Facultatif: autres réglages
+
+| Variable | Valeur par défaut | Rôle |
+| -------- | ----------------- | ---- |
+| `WINSIGHT_TOOL_PROFILE` | complet | `compact` n'expose que le jeu réduit d'outils autonomes |
+| `WINSIGHT_UIA_WAIT_TIMEOUT_MS` | `10000` | Délai d'attente UI Automation par défaut, jusqu'à `120000` |
+| `WINSIGHT_SCENE_TRAVERSAL_BUDGET_MS` | `5000` | Budget de temps d'un parcours de l'arbre UI, de `100` à `120000` |
+| `WINSIGHT_CDP_TIMEOUT_MS` | `10000` | Délai par défaut d'une commande WebView2 (CDP), jusqu'à `120000` |
+| `WINSIGHT_VISION_TIMEOUT_MS` | `60000` | Délai d'une requête du backend de vision `anthropic` |
+| `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` | `vmware,vmware-vmx,vmplayer` | Noms de processus (virgules ou points-virgules) connus pour refuser la saisie synthétique au premier plan |
+| `WINSIGHT_INPUT_HOOK` | désactivé | `1`/`true`/`yes`/`on` installe un crochet clavier et souris de bas niveau qui distingue la saisie matérielle de la saisie injectée |
+| `WINSIGHT_YIELD_OVERRIDE` | désactivé | `1`/`true`/`yes`/`on` contourne `user_active` pour la session et journalise chaque contournement; une session verrouillée reste bloquante |
+| `WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES` | désactivé | `1`/`true`/`yes`/`on` ne compte pas comme une personne les petits mouvements réguliers du curseur (simulateurs d'activité) |
+| `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX` | `15` | Plus grand déplacement traité comme un micro-mouvement, de `1` à `200` |
+| `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT` | `25` | Irrégularité tolérée de la période, de `5` à `50` |
+| `WINSIGHT_ACTIVITY_SAMPLE_MS` | `250` | Période d'échantillonnage de l'activité en arrière-plan, de `50` à `10000`; `0` la désactive |
+| `WINSIGHT_SOURCE_BUILD_DIR` | - | Sortie de build à comparer au serveur en cours, pour signaler un build plus récent; définie par `tools/run-mcp.ps1` |
+
 ## Outils exposés
 
 Consultez [docs/fr/tools-reference.md](docs/fr/tools-reference.md) pour le
