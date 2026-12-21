@@ -99,10 +99,17 @@ public sealed class ClipboardService
         });
 
     /// <summary>Replace the clipboard with <paramref name="text"/>, kept out of history and the cloud.</summary>
-    public OperationResult WriteText(string text)
+    public OperationResult WriteText(string text) => WriteText(text, out _);
+
+    /// <summary>
+    /// <see cref="WriteText(string)"/>, also giving the clipboard sequence number
+    /// left by the write (0 when unknown) for <see cref="Restore"/> to compare.
+    /// </summary>
+    internal OperationResult WriteText(string text, out uint sequenceNumber)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return Run(window =>
+        uint written = 0;
+        OperationResult result = Run(window =>
         {
             Open(window);
             try
@@ -115,8 +122,12 @@ public sealed class ClipboardService
             finally
             {
                 CloseClipboard();
+                // Read once closed: one write can raise the number several times.
+                written = GetClipboardSequenceNumber();
             }
         });
+        sequenceNumber = written;
+        return result;
     }
 
     internal ClipboardSnapshot Capture() =>
@@ -158,13 +169,23 @@ public sealed class ClipboardService
             }
         });
 
-    /// <summary>Put a snapshot back. The restored content is kept out of history, so it is not listed twice.</summary>
-    internal void Restore(ClipboardSnapshot snapshot) =>
+    /// <summary>
+    /// Put a snapshot back, unless the clipboard changed since
+    /// <paramref name="writtenSequence"/>: what someone copied meanwhile wins, and
+    /// false is returned. The restored content is kept out of history, so it is
+    /// not listed twice.
+    /// </summary>
+    internal bool Restore(ClipboardSnapshot snapshot, uint writtenSequence) =>
         Invoke(window =>
         {
             Open(window);
             try
             {
+                // Compared while the clipboard is open, so nothing can change it in between.
+                if (!ClipboardRestore.IsUnchangedSince(writtenSequence, GetClipboardSequenceNumber()))
+                {
+                    return false;
+                }
                 EmptyClipboard();
                 foreach (ClipboardFormatData format in snapshot.Formats)
                 {
@@ -285,6 +306,9 @@ public sealed class ClipboardService
 
     [DllImport("user32.dll")]
     private static extern uint EnumClipboardFormats(uint format);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetClipboardData(uint format);

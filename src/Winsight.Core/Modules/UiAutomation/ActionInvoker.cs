@@ -51,6 +51,7 @@ public sealed partial class ActionInvoker
     private const string RestoredFull = "full";
     private const string RestoredPartial = "partial";
     private const string RestoredFailed = "failed";
+    private const string RestoredSkipped = "skipped";
     private const string FocusedWindowChanged =
         "The target window changed while it was brought to the foreground. Observe again before retrying.";
 
@@ -339,7 +340,7 @@ public sealed partial class ActionInvoker
         }
 
         OperationResult outcome;
-        OperationResult written = clipboard.WriteText(text);
+        OperationResult written = clipboard.WriteText(text, out uint writtenSequence);
         if (!written.Success)
         {
             outcome = OperationResult.FailureWith(written.Error!, sent);
@@ -366,16 +367,14 @@ public sealed partial class ActionInvoker
             }
         }
 
-        string restored;
-        try
+        string restored = ClipboardRestore.Run(
+            () => clipboard.Restore(saved, writtenSequence), saved.Skipped.Count) switch
         {
-            clipboard.Restore(saved);
-            restored = saved.Skipped.Count == 0 ? RestoredFull : RestoredPartial;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
-        {
-            restored = RestoredFailed;
-        }
+            ClipboardRestoreOutcome.Full => RestoredFull,
+            ClipboardRestoreOutcome.Partial => RestoredPartial,
+            ClipboardRestoreOutcome.Skipped => RestoredSkipped,
+            _ => RestoredFailed,
+        };
         TypeKeysResult reported = sent with { Restored = restored, SkippedFormats = saved.Skipped.Count };
         return outcome.Success
             ? OperationResult.OkWith(reported)

@@ -1480,7 +1480,11 @@ sauvegarde chaque format du presse-papiers stocké dans un bloc mémoire, place
 le texte dans le presse-papiers (hors historique et hors presse-papiers
 cloud), envoie Ctrl+V, attend `restoreDelayMs`, puis remet en place les
 formats sauvegardés. `restored` vaut `full`, `partial` (les formats bitmap,
-métafichier ou à handle privé n'ont pas pu être sauvegardés) ou `failed`.
+métafichier ou à handle privé n'ont pas pu être sauvegardés), `skipped` (le
+presse-papiers a changé pendant l'attente, en général parce que quelqu'un a
+copié quelque chose : il est laissé tel quel) ou `failed`. Un collage envoyé
+reste un succès quelle que soit la valeur de `restored` : ne recollez pas pour
+cette raison.
 
 **Retour**: `{ mode, length, windowHandle, windowTitle, focusedElement, restored, skippedFormats }`.
 

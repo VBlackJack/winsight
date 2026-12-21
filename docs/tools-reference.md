@@ -1384,8 +1384,10 @@ window someone else just clicked. `paste` mode needs `WINSIGHT_ALLOW_CLIPBOARD`:
 it saves every clipboard format held in a memory block, puts the text on the
 clipboard (out of history and the cloud clipboard), sends Ctrl+V, waits
 `restoreDelayMs`, and puts the saved formats back. `restored` is `full`,
-`partial` (bitmap, metafile or private-handle formats could not be saved) or
-`failed`.
+`partial` (bitmap, metafile or private-handle formats could not be saved),
+`skipped` (the clipboard changed during the delay, typically because someone
+copied something, so it was left alone) or `failed`. A paste that was sent stays
+successful whatever `restored` says: do not paste again because of it.
 
 **Returns** - `{ mode, length, windowHandle, windowTitle, focusedElement, restored, skippedFormats }`.
 
