@@ -180,7 +180,7 @@ et dont le libellé visible se trouve dans un élément enfant, utilisez
 ## Régression de l'audit de sécurité et portes de validation de la vision
 
 Pour l'installation par l'utilisateur final, utilisez
-`Winsight-Setup-0.1.0-win-x64.exe` et le guide anglais/français
+`Winsight-Setup-<version>-win-x64.exe` et le guide anglais/français
 `docs/installation.html`. L'installation s'effectue par utilisateur. Pour
 l'empaquetage, installez Inno Setup 6 et lancez `tools/build-setup.ps1` depuis
 Windows PowerShell 5.1 ou ultérieur. Utilisez un `-OutputDirectory` neuf pour
