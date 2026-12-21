@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -23,26 +24,38 @@ namespace Winsight.Setup;
 /// <summary>Edits only the Winsight registration, preserving other client settings.</summary>
 public static class ClientConfiguration
 {
+    public const string ToolProfileVariable = "WINSIGHT_TOOL_PROFILE";
+    public const string YieldToUserVariable = "WINSIGHT_YIELD_TO_USER_MS";
+
     private const string ServerName = "winsight";
+    private const string EnvKey = "env";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
+    /// <summary>
+    /// Returns the client settings with Winsight added or removed. An existing entry for the same
+    /// executable only receives the requested environment variables; the input is returned as is
+    /// when there is nothing to change.
+    /// </summary>
+    /// <param name="kept">Receives the variables whose configured value was larger and stayed.</param>
     public static string Transform(
         string input,
         string executable,
         bool toml,
         bool remove = false,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null,
+        ICollection<string>? kept = null)
     {
         return toml
-            ? TransformToml(input, executable, remove, environment)
-            : TransformJson(input, executable, remove, environment);
+            ? TransformToml(input, executable, remove, environment, kept)
+            : TransformJson(input, executable, remove, environment, kept);
     }
 
     private static string TransformJson(
         string input,
         string executable,
         bool remove,
-        IReadOnlyDictionary<string, string>? environment)
+        IReadOnlyDictionary<string, string>? environment,
+        ICollection<string>? kept)
     {
         JsonObject root = string.IsNullOrWhiteSpace(input) ? new() :
             JsonNode.Parse(input) as JsonObject ?? throw new InvalidDataException("Expected a JSON object.");
@@ -57,8 +70,11 @@ public static class ClientConfiguration
                 if (remove) return input;
                 throw new InvalidDataException("Another Winsight registration already exists. Remove it in the client before retrying.");
             }
-            if (!remove) return input;
-            servers.Remove(ServerName);
+            if (!remove)
+            {
+                if (environment is not { Count: > 0 } || !MergeJson((JsonObject)existing, environment, kept)) return input;
+            }
+            else servers.Remove(ServerName);
         }
         else if (remove) return input;
         else
@@ -83,7 +99,8 @@ public static class ClientConfiguration
         string input,
         string executable,
         bool remove,
-        IReadOnlyDictionary<string, string>? environment)
+        IReadOnlyDictionary<string, string>? environment,
+        ICollection<string>? kept)
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(input) ?? new();
         TomlTable servers = root.TryGetValue("mcp_servers", out object? value)
@@ -96,7 +113,8 @@ public static class ClientConfiguration
                 if (remove) return input;
                 throw new InvalidDataException("Another Winsight registration already exists. Remove it in Codex before retrying.");
             }
-            if (!remove) return input;
+            // An existing entry is edited as text: serializing the model would drop every comment.
+            if (!remove) return environment is { Count: > 0 } ? MergeToml(input, root, (TomlTable)existing, environment, kept) : input;
             servers.Remove(ServerName);
         }
         else if (remove) return input;
@@ -118,20 +136,100 @@ public static class ClientConfiguration
         return TomlSerializer.Serialize(root);
     }
 
+    private static bool MergeJson(
+        JsonObject entry,
+        IReadOnlyDictionary<string, string> requested,
+        ICollection<string>? kept)
+    {
+        JsonObject env = !entry.TryGetPropertyValue(EnvKey, out JsonNode? node) ? new() :
+            node as JsonObject ?? throw new InvalidDataException("The env of the Winsight entry is not an object.");
+        List<KeyValuePair<string, string>> changes = SelectChanges(
+            env.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value?.ToString())), requested, kept);
+        foreach ((string name, string value) in changes)
+        {
+            env[name] = value;
+        }
+        if (node is null) entry[EnvKey] = env;
+        return changes.Count > 0;
+    }
+
+    private static string MergeToml(
+        string input,
+        TomlTable root,
+        TomlTable entry,
+        IReadOnlyDictionary<string, string> requested,
+        ICollection<string>? kept)
+    {
+        TomlTable? env = !entry.TryGetValue(EnvKey, out object? raw) ? null :
+            raw as TomlTable ?? throw new InvalidDataException("The env of the Winsight entry is not a table.");
+        List<KeyValuePair<string, string>> changes = SelectChanges(
+            env?.Select(p => new KeyValuePair<string, string?>(p.Key, Convert.ToString(p.Value, CultureInfo.InvariantCulture))) ?? [],
+            requested,
+            kept);
+        if (changes.Count == 0) return input;
+
+        string? output = TomlEnvironmentEditor.Apply(input, ServerName, env is not null, changes);
+        TomlTable expected = env ?? new TomlTable();
+        foreach ((string name, string value) in changes)
+        {
+            expected[name] = value;
+        }
+        if (env is null) entry[EnvKey] = expected;
+
+        // Never write a text edit that does not read back as exactly the intended settings.
+        if (output is null ||
+            TomlSerializer.Serialize(TomlSerializer.Deserialize<TomlTable>(output)!) != TomlSerializer.Serialize(root))
+        {
+            throw new InvalidDataException(
+                "The Winsight entry is laid out in a way setup cannot edit safely. Set these variables in its env by hand: " +
+                string.Join(", ", changes.Select(c => c.Key + "=" + c.Value)) + ".");
+        }
+        return output;
+    }
+
+    private static List<KeyValuePair<string, string>> SelectChanges(
+        IEnumerable<KeyValuePair<string, string?>> current,
+        IReadOnlyDictionary<string, string> requested,
+        ICollection<string>? kept)
+    {
+        List<KeyValuePair<string, string?>> configured = current.ToList();
+        List<KeyValuePair<string, string>> changes = new();
+        foreach ((string key, string value) in requested.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            // Windows environment variable names ignore case: two spellings would collide.
+            KeyValuePair<string, string?> match = configured.FirstOrDefault(
+                p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (match.Key is not null && match.Value == value) continue;
+
+            // A person who asked for a longer quiet delay keeps it.
+            if (key == YieldToUserVariable &&
+                long.TryParse(match.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long present) &&
+                long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long wanted) &&
+                present >= wanted)
+            {
+                if (present > wanted) kept?.Add(key);
+                continue;
+            }
+            changes.Add(new(match.Key ?? key, value));
+        }
+        return changes;
+    }
+
     /// <summary>Prepare all edits before writing; preserve backups and roll back only unchanged writes.</summary>
     public static void Apply(
         IReadOnlyList<string> paths,
         string executable,
         bool remove = false,
         string? manifestPath = null,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null,
+        ICollection<string>? kept = null)
     {
         List<Edit> edits = new();
         foreach (string path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             byte[]? original = File.Exists(path) ? File.ReadAllBytes(path) : null;
             string input = original is null ? string.Empty : new UTF8Encoding(false, true).GetString(original).TrimStart('\uFEFF');
-            string output = Transform(input, executable, path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase), remove, environment);
+            string output = Transform(input, executable, path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase), remove, environment, kept);
             if (input != output) edits.Add(new Edit(path, original, Encoding.UTF8.GetBytes(output)));
         }
         if (manifestPath is not null && !remove)

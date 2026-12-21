@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Tomlyn;
@@ -140,5 +141,194 @@ public sealed class ClientConfigurationTests
                     .Select(File.ReadAllBytes).Should().Contain(bytes => bytes.SequenceEqual(originals[i]));
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private const string YieldVariable = "WINSIGHT_YIELD_TO_USER_MS";
+    private const string ProfileVariable = "WINSIGHT_TOOL_PROFILE";
+    private static readonly string TomlCommand = "command = '" + Executable + "'";
+
+    private static Dictionary<string, string> Requested(params (string Key, string Value)[] pairs) =>
+        pairs.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+
+    private static string Lines(params string[] lines) => string.Join("\n", lines) + "\n";
+
+    [Fact]
+    public void Options_are_merged_into_an_existing_json_entry_and_nothing_else_changes()
+    {
+        string input = new JsonObject
+        {
+            ["theme"] = "dark",
+            ["mcpServers"] = new JsonObject
+            {
+                ["winsight"] = new JsonObject
+                {
+                    ["command"] = Executable,
+                    ["args"] = new JsonArray("--keep"),
+                    ["timeout"] = 5,
+                    ["env"] = new JsonObject { ["OTHER"] = "1", [ProfileVariable] = "full" },
+                },
+            },
+        }.ToJsonString();
+
+        string output = ClientConfiguration.Transform(input, Executable, toml: false,
+            environment: Requested((ProfileVariable, "compact"), (YieldVariable, "3000")));
+
+        JsonNode expected = JsonNode.Parse(input)!;
+        expected["mcpServers"]!["winsight"]!["env"]![ProfileVariable] = "compact";
+        expected["mcpServers"]!["winsight"]!["env"]![YieldVariable] = "3000";
+        JsonNode.DeepEquals(JsonNode.Parse(output), expected).Should().BeTrue(output);
+    }
+
+    [Fact]
+    public void Options_create_the_env_object_of_an_existing_json_entry()
+    {
+        string input = ClientConfiguration.Transform("", Executable, toml: false);
+
+        string output = ClientConfiguration.Transform(input, Executable, toml: false,
+            environment: Requested((YieldVariable, "3000")));
+
+        JsonNode.Parse(output)!["mcpServers"]!["winsight"]!["env"]![YieldVariable]!.GetValue<string>().Should().Be("3000");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Repeating_the_same_options_leaves_the_text_untouched(bool toml)
+    {
+        Dictionary<string, string> requested = Requested((ProfileVariable, "compact"), (YieldVariable, "3000"));
+        string installed = ClientConfiguration.Transform("", Executable, toml);
+        string merged = ClientConfiguration.Transform(installed, Executable, toml, environment: requested);
+
+        merged.Should().NotBe(installed);
+        ClientConfiguration.Transform(merged, Executable, toml, environment: requested).Should().BeSameAs(merged);
+        ClientConfiguration.Transform(merged, Executable, toml).Should().BeSameAs(merged);
+    }
+
+    [Theory]
+    [InlineData("\"env\":5")]
+    [InlineData("\"env\":[]")]
+    [InlineData("\"env\":null")]
+    public void An_env_that_is_not_a_json_object_is_refused(string env)
+    {
+        string input = "{\"mcpServers\":{\"winsight\":{\"command\":" + JsonValue.Create(Executable)!.ToJsonString() + "," + env + "}}}";
+        Action merge = () => ClientConfiguration.Transform(input, Executable, toml: false,
+            environment: Requested((YieldVariable, "3000")));
+        merge.Should().Throw<InvalidDataException>();
+    }
+
+    [Fact]
+    public void An_env_that_is_not_a_toml_table_is_refused()
+    {
+        string input = Lines("[mcp_servers.winsight]", TomlCommand, "env = 5");
+        Action merge = () => ClientConfiguration.Transform(input, Executable, toml: true,
+            environment: Requested((YieldVariable, "3000")));
+        merge.Should().Throw<InvalidDataException>();
+    }
+
+    [Fact]
+    public void A_toml_model_round_trip_would_drop_comments_and_blank_lines()
+    {
+        string input = Lines("# top", "model = 'x' # trailing", "", "[b]", "z = 1", "a = 2");
+
+        string roundTrip = TomlSerializer.Serialize(TomlSerializer.Deserialize<TomlTable>(input)!);
+
+        roundTrip.Should().NotContain("#", "this is why an existing entry is edited as text");
+        roundTrip.Should().NotContain("\n\n");
+        roundTrip.IndexOf("z =", StringComparison.Ordinal).Should().BeLessThan(
+            roundTrip.IndexOf("a =", StringComparison.Ordinal), "key order is kept");
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void Merging_into_a_toml_env_table_keeps_every_other_byte(string newline)
+    {
+        string input = Lines(
+            "# top", "model = 'x' # trailing", "",
+            "[mcp_servers.winsight] # header", TomlCommand, "",
+            "[mcp_servers.winsight.env]", "# mine", ProfileVariable + " = 'full' # why", "OTHER = 'o'", "",
+            "# next server", "[mcp_servers.other]", "command = 'o'").Replace("\n", newline, StringComparison.Ordinal);
+
+        string output = ClientConfiguration.Transform(input, Executable, toml: true,
+            environment: Requested((ProfileVariable, "compact"), (YieldVariable, "3000")));
+
+        output.Should().Be(input
+            .Replace("'full'", "\"compact\"", StringComparison.Ordinal)
+            .Replace("OTHER = 'o'" + newline, "OTHER = 'o'" + newline + YieldVariable + " = \"3000\"" + newline, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("env = { OTHER = 'o' } # mine", "env = { OTHER = 'o', WINSIGHT_YIELD_TO_USER_MS = \"3000\" } # mine")]
+    [InlineData("env = {} # mine", "env = { WINSIGHT_YIELD_TO_USER_MS = \"3000\" } # mine")]
+    [InlineData("env = { WINSIGHT_YIELD_TO_USER_MS = '10' }", "env = { WINSIGHT_YIELD_TO_USER_MS = \"3000\" }")]
+    public void Merging_into_a_toml_inline_env_keeps_every_other_byte(string before, string after)
+    {
+        string input = Lines("# top", "[mcp_servers.winsight]", TomlCommand, before);
+
+        string output = ClientConfiguration.Transform(input, Executable, toml: true,
+            environment: Requested((YieldVariable, "3000")));
+
+        output.Should().Be(input.Replace(before, after, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Merging_appends_a_toml_env_table_when_the_entry_has_none(bool endsWithNewline)
+    {
+        string input = Lines("# top", "[mcp_servers.winsight]", TomlCommand, "", "[other]", "a = 1 # keep");
+        input = endsWithNewline ? input : input.TrimEnd('\n');
+
+        string output = ClientConfiguration.Transform(input, Executable, toml: true,
+            environment: Requested((YieldVariable, "3000")));
+
+        output.Should().StartWith(input);
+        TomlTable model = TomlSerializer.Deserialize<TomlTable>(output)!;
+        TomlTable entry = (TomlTable)((TomlTable)model["mcp_servers"]!)["winsight"]!;
+        ((TomlTable)entry["env"]!)[YieldVariable].Should().Be("3000");
+    }
+
+    [Theory]
+    [InlineData("[mcp_servers.winsight]\n{0}\nenv.OTHER = 'o'\n")]
+    [InlineData("[mcp_servers]\nwinsight = {{ {0} }}\n")]
+    public void A_toml_layout_that_cannot_be_edited_safely_is_refused(string layout)
+    {
+        string input = string.Format(CultureInfo.InvariantCulture, layout, TomlCommand);
+        Action merge = () => ClientConfiguration.Transform(input, Executable, toml: true,
+            environment: Requested((YieldVariable, "3000")));
+        merge.Should().Throw<InvalidDataException>().WithMessage("*by hand*");
+    }
+
+    [Theory]
+    [InlineData(false, "10000", true)]
+    [InlineData(true, "10000", true)]
+    [InlineData(false, "3000", false)]
+    [InlineData(true, "3000", false)]
+    public void A_yield_delay_is_never_lowered(bool toml, string configured, bool reported)
+    {
+        string installed = ClientConfiguration.Transform("", Executable, toml,
+            environment: Requested((YieldVariable, configured)));
+        List<string> kept = new();
+
+        string output = ClientConfiguration.Transform(installed, Executable, toml,
+            environment: Requested((YieldVariable, "3000")), kept: kept);
+
+        output.Should().BeSameAs(installed);
+        kept.Should().Equal(reported ? [YieldVariable] : Array.Empty<string>());
+    }
+
+    [Theory]
+    [InlineData("10")]
+    [InlineData("0")]
+    [InlineData("soon")]
+    public void A_shorter_or_disabled_yield_delay_is_raised(string configured)
+    {
+        string installed = ClientConfiguration.Transform("", Executable, toml: false,
+            environment: Requested((YieldVariable, configured)));
+
+        string output = ClientConfiguration.Transform(installed, Executable, toml: false,
+            environment: Requested((YieldVariable, "3000")));
+
+        JsonNode.Parse(output)!["mcpServers"]!["winsight"]!["env"]![YieldVariable]!.GetValue<string>().Should().Be("3000");
     }
 }
