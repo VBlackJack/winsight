@@ -13,11 +13,11 @@
 // limitations under the License.
 
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using FlaUI.Core.AutomationElements;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -144,7 +144,7 @@ public sealed class ElementWaiter
             {
                 return OperationResult.FailureWith(
                     $"Condition '{condition}' not met for locator {locator} in process {processId} " +
-                    $"after {stopwatch.ElapsedMilliseconds} ms ({poll.MatchCount} match(es) on last poll).",
+                    $"after {stopwatch.ElapsedMilliseconds} ms ({poll.MatchCount} match(es) on last poll).{poll.Health}",
                     new WaitOutcome(
                         condition.ToString(), ConditionMet: false, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State,
                         poll.ChildCount));
@@ -159,7 +159,8 @@ public sealed class ElementWaiter
         ElementState? State,
         string? StrictError = null,
         IReadOnlyList<ElementCandidate>? Candidates = null,
-        int? ChildCount = null);
+        int? ChildCount = null,
+        string Health = "");
 
     private sealed record WaitExpectation(
         string? Text,
@@ -175,18 +176,20 @@ public sealed class ElementWaiter
         string? windowTitle,
         WaitExpectation expectation)
     {
+        WalkHealth health = new();
         List<ElementMatch> matches;
         try
         {
             IReadOnlyList<WindowRoot> windows =
-                ElementFinder.ResolveWindows(automation, processId, windowTitle);
-            matches = ElementFinder.CollectMatches(windows, locator);
+                ElementFinder.ResolveWindows(automation, processId, windowTitle, health);
+            matches = ElementFinder.CollectMatches(windows, locator, health);
         }
-        catch (COMException)
+        catch (Exception ex) when (UiaFailures.IsTransient(ex))
         {
             // The UI mutated mid-walk (window closing, popup tearing down).
             // Treat as an unmet condition and let the next poll retry.
-            return new PollResult(ConditionMet: false, MatchCount: 0, State: null);
+            health.Drop(ex);
+            return new PollResult(ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe());
         }
 
         if (locator.Index is int index)
@@ -201,10 +204,10 @@ public sealed class ElementWaiter
             case WaitCondition.Exists:
                 return matches.Count >= 1
                     ? new PollResult(true, matches.Count, ElementStateReader.BuildState(matches[0]))
-                    : new PollResult(false, 0, null);
+                    : new PollResult(false, 0, null, Health: health.Describe());
 
             case WaitCondition.NotExists:
-                return new PollResult(matches.Count == 0, matches.Count, null);
+                return new PollResult(matches.Count == 0, matches.Count, null, Health: health.Describe());
 
             case WaitCondition.Enabled:
             case WaitCondition.Visible:
@@ -225,7 +228,7 @@ public sealed class ElementWaiter
                 }
                 if (matches.Count == 0)
                 {
-                    return new PollResult(false, 0, null);
+                    return new PollResult(false, 0, null, Health: health.Describe());
                 }
                 ElementState state;
                 int? childCount = null;
@@ -240,10 +243,11 @@ public sealed class ElementWaiter
                             expectation.ChildControlType);
                     }
                 }
-                catch (COMException)
+                catch (Exception ex) when (UiaFailures.IsTransient(ex))
                 {
                     // The element changed while it was read; retry on the next poll.
-                    return new PollResult(false, 1, null);
+                    health.Drop(ex);
+                    return new PollResult(false, 1, null, Health: health.Describe());
                 }
                 bool met = condition switch
                 {

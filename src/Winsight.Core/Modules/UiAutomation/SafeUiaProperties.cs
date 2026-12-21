@@ -13,12 +13,12 @@
 // limitations under the License.
 
 using System.Drawing;
-using System.Runtime.InteropServices;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Exceptions;
 using FlaUI.Core.Patterns;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -26,7 +26,7 @@ namespace Winsight.Core.Modules.UiAutomation;
 /// Safe accessors for optional UI Automation properties and patterns.
 /// WinUI/XAML, Chromium, and custom providers frequently omit properties such
 /// as <c>IsOffscreen</c>, <c>BoundingRectangle</c>, or <c>ExpandCollapseState</c>
-/// and throw <see cref="PropertyNotSupportedException"/> or <see cref="COMException"/>
+/// and throw <see cref="PropertyNotSupportedException"/> or another UIA failure
 /// on direct reads. Every walker reads through these helpers with a sensible default.
 /// </summary>
 internal static class SafeUiaProperties
@@ -56,12 +56,7 @@ internal static class SafeUiaProperties
     }
 
     public static bool IsIgnorableUiaException(Exception ex) =>
-        ex is PropertyNotSupportedException
-            or PatternNotSupportedException
-            or FlaUI.Core.Exceptions.NotSupportedException
-            or System.NotSupportedException
-            or COMException
-            or InvalidOperationException;
+        UiaFailures.IsTransient(ex) || ex is System.NotSupportedException or InvalidOperationException;
 
     public static ControlType GetControlType(AutomationElement element) =>
         Read(() => ReadProperty(element.Properties.ControlType, ControlType.Unknown), ControlType.Unknown);
@@ -87,8 +82,26 @@ internal static class SafeUiaProperties
     public static bool GetHasKeyboardFocus(AutomationElement element) =>
         Read(() => ReadProperty(element.Properties.HasKeyboardFocus, false), false);
 
+    /// <summary>Fails closed: a flag that cannot be read makes the element a password field.</summary>
     public static bool GetIsPassword(AutomationElement element) =>
-        Read(() => ReadProperty(element.Properties.IsPassword, false), false);
+        ReadIsPassword(() => element.Properties.IsPassword.TryGetValue(out bool isPassword) && isPassword);
+
+    internal static bool ReadIsPassword(Func<bool> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (PropertyNotSupportedException)
+        {
+            // The provider has no such property, which is not a failed read.
+            return false;
+        }
+        catch (Exception ex) when (IsIgnorableUiaException(ex))
+        {
+            return true;
+        }
+    }
 
     public static bool GetIsKeyboardFocusable(AutomationElement element) =>
         Read(() => ReadProperty(element.Properties.IsKeyboardFocusable, false), false);

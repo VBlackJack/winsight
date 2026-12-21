@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-using System.Runtime.InteropServices;
 using FlaUI.Core.AutomationElements;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
@@ -60,7 +59,7 @@ public sealed class ElementStateReader
             IsEnabled: SafeUiaProperties.GetIsEnabled(element, fallback: false),
             IsVisible: !SafeUiaProperties.GetIsOffscreen(element, fallback: false),
             HasKeyboardFocus: SafeUiaProperties.GetHasKeyboardFocus(element),
-            Value: SafeUiaProperties.GetValue(element),
+            Value: SafeUiaProperties.GetIsPassword(element) ? null : SafeUiaProperties.GetValue(element),
             ToggleState: SafeUiaProperties.GetToggleState(element),
             IsSelected: SafeUiaProperties.GetIsSelected(element),
             SelectedItem: SafeRead(ReadSelectedItemName),
