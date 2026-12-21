@@ -76,21 +76,8 @@ public sealed class ClipboardService
             Open(window);
             try
             {
-                IntPtr data = GetClipboardData(CfUnicodeText);
-                if (data == IntPtr.Zero)
-                {
-                    return OperationResult.OkWith(new ClipboardTextResult(null, 0));
-                }
-                IntPtr text = GlobalLock(data);
-                try
-                {
-                    string value = Marshal.PtrToStringUni(text) ?? string.Empty;
-                    return OperationResult.OkWith(new ClipboardTextResult(value, value.Length));
-                }
-                finally
-                {
-                    GlobalUnlock(data);
-                }
+                string? value = ReadUnicodeText();
+                return OperationResult.OkWith(new ClipboardTextResult(value, value?.Length ?? 0));
             }
             finally
             {
@@ -171,18 +158,20 @@ public sealed class ClipboardService
 
     /// <summary>
     /// Put a snapshot back, unless the clipboard changed since
-    /// <paramref name="writtenSequence"/>: what someone copied meanwhile wins, and
+    /// <paramref name="writtenSequence"/> and no longer holds
+    /// <paramref name="writtenText"/>: what someone copied meanwhile wins, and
     /// false is returned. The restored content is kept out of history, so it is
     /// not listed twice.
     /// </summary>
-    internal bool Restore(ClipboardSnapshot snapshot, uint writtenSequence) =>
+    internal bool Restore(ClipboardSnapshot snapshot, uint writtenSequence, string writtenText) =>
         Invoke(window =>
         {
             Open(window);
             try
             {
                 // Compared while the clipboard is open, so nothing can change it in between.
-                if (!ClipboardRestore.IsUnchangedSince(writtenSequence, GetClipboardSequenceNumber()))
+                if (!ClipboardRestore.MayRestore(
+                        writtenSequence, GetClipboardSequenceNumber(), writtenText, ReadUnicodeText))
                 {
                     return false;
                 }
@@ -232,6 +221,25 @@ public sealed class ClipboardService
         }
         throw new InvalidOperationException(
             "clipboard_busy: another application keeps the clipboard open. Retry in a moment.");
+    }
+
+    // The clipboard must already be open.
+    private static string? ReadUnicodeText()
+    {
+        IntPtr data = GetClipboardData(CfUnicodeText);
+        if (data == IntPtr.Zero)
+        {
+            return null;
+        }
+        IntPtr text = GlobalLock(data);
+        try
+        {
+            return Marshal.PtrToStringUni(text) ?? string.Empty;
+        }
+        finally
+        {
+            GlobalUnlock(data);
+        }
     }
 
     private static byte[]? ReadBlock(uint format)

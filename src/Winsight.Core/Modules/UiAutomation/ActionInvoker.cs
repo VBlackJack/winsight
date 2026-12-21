@@ -368,7 +368,7 @@ public sealed partial class ActionInvoker
         }
 
         string restored = ClipboardRestore.Run(
-            () => clipboard.Restore(saved, writtenSequence), saved.Skipped.Count) switch
+            () => clipboard.Restore(saved, writtenSequence, text), saved.Skipped.Count) switch
         {
             ClipboardRestoreOutcome.Full => RestoredFull,
             ClipboardRestoreOutcome.Partial => RestoredPartial,

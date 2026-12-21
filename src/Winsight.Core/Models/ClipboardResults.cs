@@ -24,7 +24,7 @@ public sealed record ClipboardTextResult(string? Text, int Length);
 /// What <c>type_keys</c> sent. <see cref="Restored"/> is set in paste mode only:
 /// <c>full</c> when every saved clipboard format came back, <c>partial</c> when
 /// some formats could not be saved (bitmaps, metafiles, private handles),
-/// <c>skipped</c> when the clipboard changed after Winsight wrote it and was left
+/// <c>skipped</c> when the clipboard no longer held the pasted text and was left
 /// alone, and <c>failed</c> when the restore itself failed. It never turns a
 /// paste that was sent into a failure.
 /// </summary>

@@ -33,6 +33,16 @@ internal static class ClipboardRestore
         writtenSequence == 0 || writtenSequence == currentSequence;
 
     /// <summary>
+    /// Whether the saved clipboard may replace the current one. A clipboard
+    /// manager or a remote session can rewrite the pasted text, which moves the
+    /// sequence number without anyone copying: the text then tells them apart.
+    /// </summary>
+    public static bool MayRestore(
+        uint writtenSequence, uint currentSequence, string writtenText, Func<string?> readCurrentText) =>
+        IsUnchangedSince(writtenSequence, currentSequence) ||
+        string.Equals(readCurrentText(), writtenText, StringComparison.Ordinal);
+
+    /// <summary>
     /// Run <paramref name="restore"/>, which returns false when it left a newer
     /// clipboard alone. It never throws: the paste has already been sent by now,
     /// and a failure reported to the agent would make it paste a second time.

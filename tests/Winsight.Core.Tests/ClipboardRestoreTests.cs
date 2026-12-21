@@ -58,4 +58,16 @@ public sealed class ClipboardRestoreTests
             ClipboardRestore.Run(() => throw fault, 0).Should().Be(ClipboardRestoreOutcome.Failed);
         }
     }
+
+    [Theory]
+    [InlineData(41u, "copied by a person", true)]
+    [InlineData(42u, "pasted", true)]
+    [InlineData(42u, "copied by a person", false)]
+    [InlineData(42u, "Pasted", false)]
+    [InlineData(42u, null, false)]
+    public void A_changed_number_still_restores_when_the_text_is_the_one_written(
+        uint current, string? currentText, bool restore)
+    {
+        ClipboardRestore.MayRestore(41u, current, "pasted", () => currentText).Should().Be(restore);
+    }
 }

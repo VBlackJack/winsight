@@ -344,8 +344,8 @@ launcher or app execution alias that hands off to another process. A new window
 is bound, and `handedOffToProcessId` reported, only when it can be tied to the
 application: its title contains `waitForWindowTitle` when given; otherwise its
 process name equals the executable name, or its process belongs to the same
-package as the launched execution alias, or its title contains the executable
-name. When new windows appeared but none qualifies, the call fails with
+package as the launched execution alias, or a word of its title starts with the
+executable name. When new windows appeared but none qualifies, the call fails with
 `handoff_unconfirmed` and binds nothing:
 
 ```json
@@ -1449,8 +1449,8 @@ it saves every clipboard format held in a memory block, puts the text on the
 clipboard (out of history and the cloud clipboard), sends Ctrl+V, waits
 `restoreDelayMs`, and puts the saved formats back. `restored` is `full`,
 `partial` (bitmap, metafile or private-handle formats could not be saved),
-`skipped` (the clipboard changed during the delay, typically because someone
-copied something, so it was left alone) or `failed`. A paste that was sent stays
+`skipped` (the clipboard no longer holds the pasted text, typically because
+someone copied something during the delay, so it was left alone) or `failed`. A paste that was sent stays
 successful whatever `restored` says: do not paste again because of it.
 
 **Returns** - `{ mode, length, windowHandle, windowTitle, focusedElement, restored, skippedFormats }`.

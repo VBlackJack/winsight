@@ -368,7 +368,7 @@ processus. Une nouvelle fenêtre n'est liée, avec `handedOffToProcessId`, que s
 elle peut être rattachée à l'application : son titre contient
 `waitForWindowTitle` quand il est fourni ; sinon son nom de processus est celui
 de l'exécutable, ou son processus appartient au même package que l'alias
-d'exécution lancé, ou son titre contient le nom de l'exécutable. Quand de
+d'exécution lancé, ou un mot de son titre commence par le nom de l'exécutable. Quand de
 nouvelles fenêtres sont apparues mais qu'aucune ne convient, l'appel échoue avec
 `handoff_unconfirmed` et ne lie rien :
 
@@ -1549,8 +1549,8 @@ le texte dans le presse-papiers (hors historique et hors presse-papiers
 cloud), envoie Ctrl+V, attend `restoreDelayMs`, puis remet en place les
 formats sauvegardés. `restored` vaut `full`, `partial` (les formats bitmap,
 métafichier ou à handle privé n'ont pas pu être sauvegardés), `skipped` (le
-presse-papiers a changé pendant l'attente, en général parce que quelqu'un a
-copié quelque chose : il est laissé tel quel) ou `failed`. Un collage envoyé
+presse-papiers ne contient plus le texte collé, en général parce que quelqu'un
+a copié quelque chose pendant l'attente : il est laissé tel quel) ou `failed`. Un collage envoyé
 reste un succès quelle que soit la valeur de `restored` : ne recollez pas pour
 cette raison.
 
