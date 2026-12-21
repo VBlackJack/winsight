@@ -388,11 +388,11 @@ portent aucun titre de fenêtre.
 ## `close_app`
 
 Ferme un processus par son id. Par défaut, cela demande un arrêt propre
-(`CloseMainWindow`) et attend jusqu'à cinq secondes. Si l'application reste
-ouverte, l'appel renvoie un échec avec `stillRunning: true` et `closeRequested`.
-Terminez toute confirmation d'enregistrement avant de réessayer. Seul
-`force=true` tue l'arborescence du processus; une demande d'arrêt propre ne se
-transforme jamais en arrêt forcé.
+(`CloseMainWindow`) et attend jusqu'à `timeoutMs` (cinq secondes par défaut).
+Si l'application reste ouverte, l'appel échoue avec `still_running` et liste les
+fenêtres qui la retiennent peut-être. Terminez toute confirmation
+d'enregistrement avant de réessayer. Seul `force=true` tue l'arborescence du
+processus ; une demande d'arrêt propre ne se transforme jamais en arrêt forcé.
 
 **Paramètres**
 
@@ -400,10 +400,35 @@ transforme jamais en arrêt forcé.
 | ----------- | ---- | ------ | ------------------------------------------------------ |
 | `processId` | int  | oui    | Id du processus à fermer (issu de `launch_app` ou de `list_windows`) |
 | `force`     | bool | non    | Tue immédiatement l'arborescence du processus          |
+| `timeoutMs` | int  | non    | Délai d'un arrêt propre. 5000 par défaut ; de 1 à 30000 |
 
 **Renvoie**: `OperationResult` dont `data` indique `processId` et si le
 processus a été tué de force; un processus déjà terminé est signalé comme un
-succès (`alreadyExited: true`).
+succès (`alreadyExited: true`). `treeIncomplete: true` sur un arrêt forcé
+signifie que le processus est terminé mais que certains de ses descendants
+n'ont pas pu être arrêtés.
+
+Un arrêt propre qui n'aboutit pas renvoie :
+
+```json
+{
+  "code": "still_running",
+  "processId": 14820,
+  "stillRunning": true,
+  "closeRequested": true,
+  "forced": false,
+  "blockingWindows": [
+    { "windowHandle": 1247870, "title": "Save changes?", "kind": "dialog", "isModal": true }
+  ]
+}
+```
+
+`blockingWindows` ne contient que les fenêtres visibles de ce processus, les
+modales d'abord. `closeRequested: false` signifie qu'aucune fenêtre ne pouvait
+recevoir la demande (par exemple parce qu'une boîte de dialogue modale désactive
+la fenêtre principale), et l'appel n'a pas attendu. `access_denied` signifie que
+Winsight n'a pas le droit de fermer ou d'interroger le processus, en général
+parce qu'il est élevé ; `close_failed` couvre toute autre erreur Windows.
 
 ## `list_windows`
 

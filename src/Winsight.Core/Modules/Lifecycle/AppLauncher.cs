@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.ComponentModel;
 using System.Diagnostics;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.UiAutomation;
@@ -26,8 +27,17 @@ internal interface ILaunchedProcess : IDisposable
     void Refresh();
 }
 
+internal interface ICloseableProcess : IDisposable
+{
+    bool HasExited { get; }
+    bool CloseMainWindow();
+    bool WaitForExit(int milliseconds);
+    void KillTree();
+}
+
 internal interface ILaunchEnvironment
 {
+    ICloseableProcess? FindProcess(int processId);
     bool FileExists(string path);
     ILaunchedProcess Start(ProcessStartInfo startInfo);
     IReadOnlyList<WindowDescriptor> ListWindows(int? processId);
@@ -47,7 +57,13 @@ public sealed class AppLauncher
 {
     public const int DefaultLaunchTimeoutMs = 15_000;
     internal const int MaxLaunchTimeoutMs = 120_000;
-    internal const int DefaultCloseGraceMs = 5_000;
+    public const int DefaultCloseGraceMs = 5_000;
+    internal const int MaxCloseGraceMs = 30_000;
+    private const int CloseSliceMs = 100;
+    private const int AccessDeniedError = 5;
+    private const string StillRunningCode = "still_running";
+    private const string AccessDeniedCode = "access_denied";
+    private const string CloseFailedCode = "close_failed";
     private const int WindowPollIntervalMs = 150;
     private const int MaxHandoffCandidates = 10;
     private const string HandoffUnconfirmedCode = "handoff_unconfirmed";
@@ -125,7 +141,7 @@ public sealed class AppLauncher
         {
             startedProcess = _environment.Start(startInfo);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
         {
             return OperationResult.FailureWith(
                 $"Failed to start \"{path}\": {ex.Message}", new { code = StartFailedCode });
@@ -212,48 +228,136 @@ public sealed class AppLauncher
 
     /// <summary>
     /// Close a process. By default this requests a graceful shutdown
-    /// (CloseMainWindow) and reports a still-running process if it does not exit
-    /// within the grace window; only <paramref name="force"/> permits killing.
+    /// (CloseMainWindow) and reports a still-running process, with the windows
+    /// that may be holding it, if it does not exit within the grace window; only
+    /// <paramref name="force"/> permits killing.
     /// </summary>
-    public OperationResult Close(int processId, bool force = false)
+    public OperationResult Close(int processId, bool force = false, int timeoutMs = DefaultCloseGraceMs)
     {
-        Process process;
-        try
+        if (timeoutMs <= 0 || timeoutMs > MaxCloseGraceMs)
         {
-            process = Process.GetProcessById(processId);
+            return OperationResult.Failure($"timeoutMs must be between 1 and {MaxCloseGraceMs}.");
         }
-        catch (ArgumentException)
+
+        ICloseableProcess? found = _environment.FindProcess(processId);
+        if (found is null)
         {
             // No such process: the desired end state (gone) already holds.
-            return OperationResult.OkWith(new { processId, alreadyExited = true });
+            return AlreadyExited(processId);
         }
 
-        using (process)
+        using ICloseableProcess process = found;
+        try
         {
-            if (force)
-            {
-                process.Kill(entireProcessTree: true);
-                if (!process.WaitForExit(DefaultCloseGraceMs))
-                {
-                    return OperationResult.FailureWith(
-                        $"Process {processId} has not exited after the forced termination request.",
-                        new { processId, stillRunning = true, forced = true });
-                }
-                return OperationResult.OkWith(new { processId, forced = true });
-            }
-
-            bool requested = process.CloseMainWindow();
-            if (requested && process.WaitForExit(DefaultCloseGraceMs))
-            {
-                return OperationResult.OkWith(new { processId, forced = false });
-            }
-
-            return OperationResult.FailureWith(
-                $"Process {processId} is still running. Complete any close/save confirmation, " +
-                "or explicitly request force=true to terminate it.",
-                new { processId, stillRunning = true, closeRequested = requested, forced = false });
+            return force ? Kill(process, processId) : CloseGracefully(process, processId, timeoutMs);
+        }
+        catch (Exception ex) when (
+            ex is Win32Exception or InvalidOperationException or AggregateException or NotSupportedException)
+        {
+            return HasExitedOrGone(process, processId) ? AlreadyExited(processId) : CloseFault(processId, ex);
         }
     }
+
+    private OperationResult Kill(ICloseableProcess process, int processId)
+    {
+        AggregateException? treeFault = null;
+        try
+        {
+            process.KillTree();
+        }
+        catch (AggregateException ex)
+        {
+            // Some descendants refused to die: the root may still have been terminated.
+            treeFault = ex;
+        }
+
+        if (!WaitForExit(process, DefaultCloseGraceMs))
+        {
+            return treeFault is not null
+                ? CloseFault(processId, treeFault)
+                : OperationResult.FailureWith(
+                    $"Process {processId} has not exited after the forced termination request.",
+                    new { code = StillRunningCode, processId, stillRunning = true, forced = true });
+        }
+
+        bool? treeIncomplete = treeFault is null ? null : true;
+        return OperationResult.OkWith(new { processId, forced = true, treeIncomplete });
+    }
+
+    private OperationResult CloseGracefully(ICloseableProcess process, int processId, int timeoutMs)
+    {
+        bool requested = process.CloseMainWindow();
+        if ((requested && WaitForExit(process, timeoutMs)) || process.HasExited)
+        {
+            return OperationResult.OkWith(new { processId, forced = false });
+        }
+
+        // Titles are allowed here: these windows belong to the process being closed.
+        object[] blockingWindows = _environment
+            .ListWindows(processId)
+            .OrderByDescending(w => w.IsModal)
+            .Select(w => (object)new { windowHandle = w.WindowHandle, title = w.Title, kind = w.Kind, isModal = w.IsModal })
+            .ToArray();
+        return OperationResult.FailureWith(
+            $"Process {processId} is still running. Complete any close/save confirmation " +
+            "(see data.blockingWindows), or explicitly request force=true to terminate it.",
+            new
+            {
+                code = StillRunningCode,
+                processId,
+                stillRunning = true,
+                closeRequested = requested,
+                forced = false,
+                blockingWindows,
+            });
+    }
+
+    // Short slices rather than one blocking wait, so the grace period follows the environment clock.
+    private bool WaitForExit(ICloseableProcess process, int timeoutMs)
+    {
+        long startMs = _environment.ElapsedMs();
+        for (long remaining = timeoutMs; remaining > 0; remaining = timeoutMs - (_environment.ElapsedMs() - startMs))
+        {
+            if (process.WaitForExit((int)Math.Min(remaining, CloseSliceMs)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool HasExitedOrGone(ICloseableProcess process, int processId)
+    {
+        try
+        {
+            return process.HasExited;
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            // The handle cannot say (elevated or vanished process): ask whether the id still exists.
+            using ICloseableProcess? again = _environment.FindProcess(processId);
+            return again is null;
+        }
+    }
+
+    private static OperationResult AlreadyExited(int processId) =>
+        OperationResult.OkWith(new { processId, alreadyExited = true });
+
+    private static OperationResult CloseFault(int processId, Exception fault) =>
+        IsAccessDenied(fault)
+            ? OperationResult.FailureWith(
+                $"Access denied closing process {processId}: it probably runs with higher privileges than Winsight.",
+                new { code = AccessDeniedCode, processId })
+            : OperationResult.FailureWith(
+                $"Could not close process {processId}: {fault.Message}",
+                new { code = CloseFailedCode, processId });
+
+    private static bool IsAccessDenied(Exception fault) => fault switch
+    {
+        Win32Exception win32 => win32.NativeErrorCode == AccessDeniedError,
+        AggregateException aggregate => aggregate.InnerExceptions.Any(IsAccessDenied),
+        _ => false,
+    };
 
     private WindowDescriptor? PickWindow(int processId, string? waitForWindowTitle)
     {
@@ -340,8 +444,29 @@ public sealed class AppLauncher
         public void Dispose() => process.Dispose();
     }
 
+    private sealed class NativeCloseableProcess(Process process) : ICloseableProcess
+    {
+        public bool HasExited => process.HasExited;
+        public bool CloseMainWindow() => process.CloseMainWindow();
+        public bool WaitForExit(int milliseconds) => process.WaitForExit(milliseconds);
+        public void KillTree() => process.Kill(entireProcessTree: true);
+        public void Dispose() => process.Dispose();
+    }
+
     private sealed class NativeLaunchEnvironment(WindowDiscovery discovery) : ILaunchEnvironment
     {
+        public ICloseableProcess? FindProcess(int processId)
+        {
+            try
+            {
+                return new NativeCloseableProcess(Process.GetProcessById(processId));
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
         public bool FileExists(string path) => File.Exists(path);
 
         public ILaunchedProcess Start(ProcessStartInfo startInfo)

@@ -65,6 +65,8 @@ public sealed class LifecycleToolTests
                 : [new WindowDescriptor(
                     LaunchedPid, 0x50, "Fake", "fake", true, 0, 0, 800, 600, WindowClassifier.KindMain, "Window")];
 
+        public ICloseableProcess? FindProcess(int processId) => null;
+
         public string? AliasPackageFamily(string path) => null;
 
         public string? ProcessPackageFamily(int processId) => null;
@@ -185,5 +187,16 @@ public sealed class LifecycleToolTests
             },
             (ToolAccessPolicy.DryRunVariable, "1"),
             (ToolAccessPolicy.AllowedExecutablePathsVariable, AppPath));
+    }
+
+    [Fact]
+    public void Close_app_forwards_its_grace_period()
+    {
+        string json = LifecycleTool.CloseApp(
+            new AppLauncher(new FakeLaunchEnvironment()), new SessionTarget(), processId: LaunchedPid, timeoutMs: 0);
+
+        using JsonDocument document = JsonDocument.Parse(json);
+        document.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
+        document.RootElement.GetProperty("error").GetString().Should().Contain("timeoutMs");
     }
 }

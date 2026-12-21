@@ -70,6 +70,8 @@ public sealed class AppLauncherHandoffTests
 
         public bool FileExists(string path) => ExecutableExists;
 
+        public ICloseableProcess? FindProcess(int processId) => null;
+
         public string? AliasPackageFamily(string path) => AliasFamily;
 
         public string? ProcessPackageFamily(int processId) => ProcessFamilies.GetValueOrDefault(processId);

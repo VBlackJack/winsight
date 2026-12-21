@@ -95,8 +95,9 @@ public static class LifecycleTool
 
     [McpServerTool(Name = "close_app", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Close a process by id. By default requests a graceful shutdown (CloseMainWindow) and " +
-                 "reports stillRunning if it does not exit within the grace window; set force=true to " +
-                 "kill the process tree immediately. Returns an OperationResult; a process that is " +
+                 "fails with still_running and the process's blockingWindows (modal first) if it does not " +
+                 "exit within timeoutMs; set force=true to kill the process tree immediately. " +
+                 "access_denied means the process is out of reach (usually elevated). A process that is " +
                  "already gone is reported as success.")]
     public static string CloseApp(
         AppLauncher launcher,
@@ -104,7 +105,9 @@ public static class LifecycleTool
         [Description("Kill the process tree immediately instead of requesting a graceful close.")]
         bool force = false,
         [Description("Process id to close (from launch_app or list_windows). Optional; falls back to the session default set by set_target.")]
-        int? processId = null)
+        int? processId = null,
+        [Description("Milliseconds to wait for a graceful close. Default 5000; 1 to 30000.")]
+        int timeoutMs = AppLauncher.DefaultCloseGraceMs)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -112,11 +115,11 @@ public static class LifecycleTool
             {
                 return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
             }
-            if (ToolAccessPolicy.GuardMutation("close_app", new { processId = pid, force }) is { } gated)
+            if (ToolAccessPolicy.GuardMutation("close_app", new { processId = pid, force, timeoutMs }) is { } gated)
             {
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
-            OperationResult result = launcher.Close(pid, force);
+            OperationResult result = launcher.Close(pid, force, timeoutMs);
             if (result.Success && target.ProcessId == pid)
             {
                 target.Clear();

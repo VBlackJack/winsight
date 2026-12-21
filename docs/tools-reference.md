@@ -363,10 +363,11 @@ one: pick the right process with `set_target`. Candidates carry no window title.
 ## `close_app`
 
 Close a process by id. By default this requests a graceful shutdown
-(`CloseMainWindow`) and waits up to five seconds. If the application remains
-open, the call returns a failure with `stillRunning: true` and `closeRequested`.
-Complete any save confirmation before retrying. Only `force=true` kills the
-process tree; a graceful request never escalates to a kill.
+(`CloseMainWindow`) and waits up to `timeoutMs` (five seconds by default). If
+the application remains open, the call fails with `still_running` and lists the
+windows that may be holding it. Complete any save confirmation before retrying.
+Only `force=true` kills the process tree; a graceful request never escalates to
+a kill.
 
 **Parameters**
 
@@ -374,10 +375,34 @@ process tree; a graceful request never escalates to a kill.
 | ----------- | ---- | -------- | ------------------------------------------------------ |
 | `processId` | int  | yes      | Process id to close (from `launch_app` or `list_windows`) |
 | `force`     | bool | no       | Kill the process tree immediately                      |
+| `timeoutMs` | int  | no       | Grace period of a graceful close. Default 5000; 1 to 30000 |
 
 **Returns**: `OperationResult` whose `data` reports `processId` and whether the
 process was force-killed; a process that is already gone is reported as success
-(`alreadyExited: true`).
+(`alreadyExited: true`). `treeIncomplete: true` on a forced close means the
+process ended but some of its descendants could not be terminated.
+
+A graceful close that does not finish returns:
+
+```json
+{
+  "code": "still_running",
+  "processId": 14820,
+  "stillRunning": true,
+  "closeRequested": true,
+  "forced": false,
+  "blockingWindows": [
+    { "windowHandle": 1247870, "title": "Save changes?", "kind": "dialog", "isModal": true }
+  ]
+}
+```
+
+`blockingWindows` holds the visible windows of that process only, modal ones
+first. `closeRequested: false` means there was no window that could take the
+request (for example because a modal dialog disables the main window), and the
+call did not wait. `access_denied` means Winsight may not close or query the
+process, usually because it is elevated; `close_failed` covers any other
+Windows error.
 
 ## `list_windows`
 
