@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -30,6 +31,7 @@ using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.VisualRegression;
 using Winsight.Core.Modules.Vision;
 using Winsight.Core.Modules.WebView2;
+using Winsight.Mcp.Contract;
 
 namespace Winsight.Mcp;
 
@@ -50,16 +52,27 @@ public static class Program
 
         RegisterServices(builder.Services);
 
-        builder.Services
-            .AddMcpServer()
-            .WithStdioServerTransport()
-            .WithToolsFromAssembly()
-            .WithResourcesFromAssembly()
-            .WithPromptsFromAssembly();
-        builder.Services.AddSingleton<IConfigureOptions<McpServerOptions>, ToolListAnnouncer>();
-        builder.Services.AddSingleton<IConfigureOptions<McpServerOptions>, McpServerConfiguration>();
+        RegisterMcpServer(builder.Services).WithStdioServerTransport();
 
         await builder.Build().RunAsync();
+    }
+
+    /// <summary>
+    /// Registers the MCP server surface, everything but the transport; shared with
+    /// tests so a missing tool, filter or option fails there.
+    /// </summary>
+    internal static IMcpServerBuilder RegisterMcpServer(IServiceCollection services)
+    {
+        Assembly assembly = typeof(Program).Assembly;
+        IMcpServerBuilder server = services
+            .AddMcpServer()
+            .WithToolsFromAssembly(assembly)
+            .WithResourcesFromAssembly(assembly)
+            .WithPromptsFromAssembly(assembly)
+            .WithRequestFilters(filters => filters.AddCallToolFilter(CallContractFilter.Apply));
+        services.AddSingleton<IConfigureOptions<McpServerOptions>, ToolListAnnouncer>();
+        services.AddSingleton<IConfigureOptions<McpServerOptions>, McpServerConfiguration>();
+        return server;
     }
 
     /// <summary>Registers the host's singleton services; shared with tests so a missing registration fails there.</summary>
