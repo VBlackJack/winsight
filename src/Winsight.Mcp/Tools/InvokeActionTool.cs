@@ -170,8 +170,15 @@ public static class InvokeActionTool
                     "click_point",
                     new
                     {
-                        processId = pid, x, y, clickStyle, windowTitle, coordinateSpace, allowOutOfWindow,
-                        focusWindow, settleMs,
+                        processId = pid,
+                        x,
+                        y,
+                        clickStyle,
+                        windowTitle,
+                        coordinateSpace,
+                        allowOutOfWindow,
+                        focusWindow,
+                        settleMs,
                     })
                 is { } gated)
             {

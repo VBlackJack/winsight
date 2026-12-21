@@ -107,62 +107,62 @@ public sealed class StepRunner
         try
         {
 
-        for (int i = 0; i < steps.Count; i++)
-        {
-            if (maxDurationMs is int budget && stopwatch.ElapsedMilliseconds >= budget)
+            for (int i = 0; i < steps.Count; i++)
             {
-                timedOut = true;
-                break;
-            }
-
-            BatchStep step = steps[i];
-            bool screenStep = IsScreenAction(Normalize(step.Action));
-            if (guardForeground && screenStep)
-            {
-                ForegroundSample current = _foreground.Read();
-                if (!ForegroundGuard.Accepts(baseline, current, _foreground.Exists(baseline.Handle), batchProcessIds))
+                if (maxDurationMs is int budget && stopwatch.ElapsedMilliseconds >= budget)
                 {
-                    results.Add(new StepResult(
-                        i, step.Action ?? string.Empty, step.Label, false,
-                        ForegroundGuard.Describe(baseline, current),
-                        new { expectedForeground = baseline, actualForeground = current }));
+                    timedOut = true;
+                    break;
+                }
+
+                BatchStep step = steps[i];
+                bool screenStep = IsScreenAction(Normalize(step.Action));
+                if (guardForeground && screenStep)
+                {
+                    ForegroundSample current = _foreground.Read();
+                    if (!ForegroundGuard.Accepts(baseline, current, _foreground.Exists(baseline.Handle), batchProcessIds))
+                    {
+                        results.Add(new StepResult(
+                            i, step.Action ?? string.Empty, step.Label, false,
+                            ForegroundGuard.Describe(baseline, current),
+                            new { expectedForeground = baseline, actualForeground = current }));
+                        failedAtIndex ??= i;
+                        foregroundChanged = true;
+                        break;
+                    }
+                }
+
+                // A visual-change wait must compare against the screen before the
+                // action that precedes it, or a fast change happens before its reference.
+                if (screenStep && !dryRun && i + 1 < steps.Count &&
+                    Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
+                {
+                    reference?.Dispose();
+                    reference = TryCaptureReference(steps[i + 1], defaultProcessId);
+                }
+
+                OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference);
+                if (Normalize(step.Action) == WaitVisualChangeAction)
+                {
+                    reference?.Dispose();
+                    reference = null;
+                }
+                results.Add(new StepResult(
+                    i, step.Action ?? string.Empty, step.Label, outcome.Success, outcome.Error, outcome.Data));
+                if (guardForeground && screenStep)
+                {
+                    baseline = _foreground.Read();
+                }
+
+                if (!outcome.Success)
+                {
                     failedAtIndex ??= i;
-                    foregroundChanged = true;
-                    break;
+                    if (stopOnError)
+                    {
+                        break;
+                    }
                 }
             }
-
-            // A visual-change wait must compare against the screen before the
-            // action that precedes it, or a fast change happens before its reference.
-            if (screenStep && !dryRun && i + 1 < steps.Count &&
-                Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
-            {
-                reference?.Dispose();
-                reference = TryCaptureReference(steps[i + 1], defaultProcessId);
-            }
-
-            OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference);
-            if (Normalize(step.Action) == WaitVisualChangeAction)
-            {
-                reference?.Dispose();
-                reference = null;
-            }
-            results.Add(new StepResult(
-                i, step.Action ?? string.Empty, step.Label, outcome.Success, outcome.Error, outcome.Data));
-            if (guardForeground && screenStep)
-            {
-                baseline = _foreground.Read();
-            }
-
-            if (!outcome.Success)
-            {
-                failedAtIndex ??= i;
-                if (stopOnError)
-                {
-                    break;
-                }
-            }
-        }
 
         }
         finally

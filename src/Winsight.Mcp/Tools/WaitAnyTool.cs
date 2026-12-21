@@ -175,48 +175,48 @@ public static class WaitAnyTool
         switch (branch.Kind)
         {
             case "element_exists":
-            {
-                OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
-                return (read.Success, read.Data);
-            }
+                {
+                    OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
+                    return (read.Success, read.Data);
+                }
             case "element_not_exists":
-            {
-                OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
-                return (!read.Success, read.Error);
-            }
+                {
+                    OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
+                    return (!read.Success, read.Error);
+                }
             case "value_contains":
-            {
-                OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
-                if (!read.Success || read.Data is not ElementState state) return (false, null);
-                bool hit = (state.Value?.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                           state.Name.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase);
-                return (hit, state);
-            }
+                {
+                    OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
+                    if (!read.Success || read.Data is not ElementState state) return (false, null);
+                    bool hit = (state.Value?.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                               state.Name.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase);
+                    return (hit, state);
+                }
             case "window_open":
-            {
-                IReadOnlyList<WindowDescriptor> windows = services.Windows.List(pid);
-                WindowDescriptor? found = windows.FirstOrDefault(w => w.Title.Contains(branch.WindowTitle!, StringComparison.OrdinalIgnoreCase));
-                return (found is not null, found);
-            }
+                {
+                    IReadOnlyList<WindowDescriptor> windows = services.Windows.List(pid);
+                    WindowDescriptor? found = windows.FirstOrDefault(w => w.Title.Contains(branch.WindowTitle!, StringComparison.OrdinalIgnoreCase));
+                    return (found is not null, found);
+                }
             case "window_closed":
-            {
-                IReadOnlyList<WindowDescriptor> windows = services.Windows.List(pid);
-                bool stillOpen = windows.Any(w => w.Title.Contains(branch.WindowTitle!, StringComparison.OrdinalIgnoreCase));
-                return (!stillOpen, windows);
-            }
+                {
+                    IReadOnlyList<WindowDescriptor> windows = services.Windows.List(pid);
+                    bool stillOpen = windows.Any(w => w.Title.Contains(branch.WindowTitle!, StringComparison.OrdinalIgnoreCase));
+                    return (!stillOpen, windows);
+                }
             case "ocr_contains":
-            {
-                OperationResult ocr = services.Ocr.Read(pid, branch.WindowTitle);
-                if (!ocr.Success || ocr.Data is not VisualTextResult text) return (false, null);
-                return (text.Text.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase), text);
-            }
+                {
+                    OperationResult ocr = services.Ocr.Read(pid, branch.WindowTitle);
+                    if (!ocr.Success || ocr.Data is not VisualTextResult text) return (false, null);
+                    return (text.Text.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase), text);
+                }
             case "visual_change":
-            {
-                if (visualBaseline is null) return (false, null);
-                using CapturedFrame current = services.Capture.CaptureFrame(pid, branch.WindowTitle);
-                VisualDiffResult diff = services.VisualDiffer.Compare(visualBaseline.Bitmap, current.Bitmap, VisualDiffOptions.FromEnvironment());
-                return (!diff.Passed, new { diff.Ssim, diff.LocalSsimMin, diff.PixelDiffRatio });
-            }
+                {
+                    if (visualBaseline is null) return (false, null);
+                    using CapturedFrame current = services.Capture.CaptureFrame(pid, branch.WindowTitle);
+                    VisualDiffResult diff = services.VisualDiffer.Compare(visualBaseline.Bitmap, current.Bitmap, VisualDiffOptions.FromEnvironment());
+                    return (!diff.Passed, new { diff.Ssim, diff.LocalSsimMin, diff.PixelDiffRatio });
+                }
             default:
                 return (false, null);
         }
