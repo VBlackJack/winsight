@@ -31,6 +31,8 @@ internal interface ILaunchEnvironment
     bool FileExists(string path);
     ILaunchedProcess Start(ProcessStartInfo startInfo);
     IReadOnlyList<WindowDescriptor> ListWindows(int? processId);
+    string? AliasPackageFamily(string path);
+    string? ProcessPackageFamily(int processId);
     long ElapsedMs();
     void Sleep(int milliseconds);
 }
@@ -47,6 +49,8 @@ public sealed class AppLauncher
     internal const int MaxLaunchTimeoutMs = 120_000;
     internal const int DefaultCloseGraceMs = 5_000;
     private const int WindowPollIntervalMs = 150;
+    private const int MaxHandoffCandidates = 10;
+    private const string HandoffUnconfirmedCode = "handoff_unconfirmed";
 
     private readonly ILaunchEnvironment _environment;
 
@@ -66,7 +70,11 @@ public sealed class AppLauncher
     /// window whose title contains it; otherwise it waits for the process's main
     /// window. When a stub launcher or app execution alias exits with code 0
     /// before showing a window, waits for a newly created top-level window in
-    /// another process and binds to it, reporting <c>handedOffToProcessId</c>.
+    /// another process that can be tied to the application (requested title,
+    /// executable name, or the package of the execution alias) and binds to it,
+    /// reporting <c>handedOffToProcessId</c>. Other new windows are only listed as
+    /// candidates of a <c>handoff_unconfirmed</c> failure: any of them may be one
+    /// the person at the desktop just opened.
     /// </summary>
     public OperationResult Launch(
         string path,
@@ -121,6 +129,8 @@ public sealed class AppLauncher
 
         long startMs = _environment.ElapsedMs();
         bool exitedCleanly = false;
+        string? aliasFamily = null;
+        List<WindowDescriptor> appeared = [];
         while (_environment.ElapsedMs() - startMs <= timeoutMs)
         {
             if (!exitedCleanly)
@@ -135,6 +145,7 @@ public sealed class AppLauncher
                             "before a window appeared.");
                     }
                     exitedCleanly = true;
+                    aliasFamily = _environment.AliasPackageFamily(path);
                 }
             }
 
@@ -148,11 +159,9 @@ public sealed class AppLauncher
             }
             else
             {
+                appeared = ListAppearedWindows(baselineHandles, process.Id);
                 WindowDescriptor? handedOff = PickHandedOffWindow(
-                    baselineHandles,
-                    process.Id,
-                    waitForWindowTitle,
-                    expectedExeName);
+                    appeared, waitForWindowTitle, expectedExeName, aliasFamily);
                 if (handedOff is not null)
                 {
                     return OperationResult.OkWith(new LaunchResult(
@@ -163,6 +172,11 @@ public sealed class AppLauncher
             }
 
             _environment.Sleep(WindowPollIntervalMs);
+        }
+
+        if (appeared.Count > 0)
+        {
+            return HandoffUnconfirmed(process.Id, appeared);
         }
 
         if (exitedCleanly)
@@ -236,42 +250,63 @@ public sealed class AppLauncher
             ?? windows.FirstOrDefault(w => !string.IsNullOrEmpty(w.Title));
     }
 
-    private WindowDescriptor? PickHandedOffWindow(
-        HashSet<long> baselineHandles,
-        int exitedProcessId,
-        string? waitForWindowTitle,
-        string expectedExeName)
-    {
-        List<WindowDescriptor> appeared = _environment
+    private List<WindowDescriptor> ListAppearedWindows(HashSet<long> baselineHandles, int exitedProcessId) =>
+        _environment
             .ListWindows(processId: null)
             .Where(w => w.ProcessId != exitedProcessId && !baselineHandles.Contains(w.WindowHandle))
             .ToList();
 
-        if (appeared.Count == 0)
-        {
-            return null;
-        }
-
+    private WindowDescriptor? PickHandedOffWindow(
+        IReadOnlyList<WindowDescriptor> appeared,
+        string? waitForWindowTitle,
+        string expectedExeName,
+        string? aliasFamily)
+    {
         if (waitForWindowTitle is not null)
         {
             return appeared.FirstOrDefault(
                 w => w.Title.Contains(waitForWindowTitle, StringComparison.OrdinalIgnoreCase));
         }
 
-        if (!string.IsNullOrWhiteSpace(expectedExeName))
+        WindowDescriptor? byProcessName = appeared.FirstOrDefault(
+            w => string.Equals(w.ProcessName, expectedExeName, StringComparison.OrdinalIgnoreCase));
+        if (byProcessName is not null)
         {
-            WindowDescriptor? byProcessOrTitle = appeared.FirstOrDefault(w =>
-                string.Equals(w.ProcessName, expectedExeName, StringComparison.OrdinalIgnoreCase) ||
-                w.Title.Contains(expectedExeName, StringComparison.OrdinalIgnoreCase));
-            if (byProcessOrTitle is not null)
+            return byProcessName;
+        }
+
+        if (aliasFamily is not null)
+        {
+            WindowDescriptor? byPackage = appeared.FirstOrDefault(w => string.Equals(
+                _environment.ProcessPackageFamily(w.ProcessId), aliasFamily, StringComparison.OrdinalIgnoreCase));
+            if (byPackage is not null)
             {
-                return byProcessOrTitle;
+                return byPackage;
             }
         }
 
-        return appeared.FirstOrDefault(w => w.Kind == WindowClassifier.KindMain)
-            ?? appeared.FirstOrDefault(w => !string.IsNullOrEmpty(w.Title));
+        return string.IsNullOrWhiteSpace(expectedExeName)
+            ? null
+            : appeared.FirstOrDefault(
+                w => w.Title.Contains(expectedExeName, StringComparison.OrdinalIgnoreCase));
     }
+
+    // Titles are left out: these windows may have nothing to do with the launch.
+    private static OperationResult HandoffUnconfirmed(int startedProcessId, IReadOnlyList<WindowDescriptor> appeared) =>
+        OperationResult.FailureWith(
+            $"Process {startedProcessId} exited with code 0 and none of the new windows could be confirmed as " +
+            "the application. The application was started: calling launch_app again would start a second one. " +
+            "Pick the right process from data.candidates with set_target.",
+            new
+            {
+                code = HandoffUnconfirmedCode,
+                launched = true,
+                retryable = false,
+                candidates = appeared
+                    .Take(MaxHandoffCandidates)
+                    .Select(w => new { processId = w.ProcessId, processName = w.ProcessName, windowHandle = w.WindowHandle })
+                    .ToList(),
+            });
 
     private sealed class NativeLaunchedProcess(Process process) : ILaunchedProcess
     {
@@ -294,6 +329,10 @@ public sealed class AppLauncher
         }
 
         public IReadOnlyList<WindowDescriptor> ListWindows(int? processId) => discovery.List(processId);
+
+        public string? AliasPackageFamily(string path) => PackageIdentity.FromAlias(path);
+
+        public string? ProcessPackageFamily(int processId) => PackageIdentity.FromProcess(processId);
 
         public long ElapsedMs() => Environment.TickCount64;
 

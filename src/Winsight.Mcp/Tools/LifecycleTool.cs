@@ -31,8 +31,9 @@ public static class LifecycleTool
                  "Returns an OperationResult whose data carries the new processId and a classified window " +
                  "descriptor (kind, bounds, etc.) ready to drive, with no follow-up list_windows/poll needed. " +
                  "When a stub launcher or app execution alias exits with code 0 and hands off to another " +
-                 "process (for example Windows 11 Notepad), binds to the newly appeared window and reports " +
-                 "handedOffToProcessId. Fails if the process exits with a non-zero code or no window appears within the timeout.")]
+                 "process (for example Windows 11 Notepad), binds to a new window matching the title, executable " +
+                 "name or package and reports handedOffToProcessId. A handoff_unconfirmed failure means the app " +
+                 "was started but not identified: use set_target on one of data.candidates, do not relaunch.")]
     public static string LaunchApp(
         AppLauncher launcher,
         SessionTarget target,

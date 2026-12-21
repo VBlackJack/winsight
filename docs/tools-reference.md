@@ -318,8 +318,29 @@ without a follow-up `list_windows`/poll.
 ```
 
 The call fails explicitly when the executable is missing, the process exits
-during startup (the exit code is reported), or no matching window appears within
-`timeoutMs`.
+during startup with a non-zero code (the exit code is reported), or no matching
+window appears within `timeoutMs`.
+
+A process that exits with code `0` before showing a window is treated as a stub
+launcher or app execution alias that hands off to another process. A new window
+is bound, and `handedOffToProcessId` reported, only when it can be tied to the
+application: its title contains `waitForWindowTitle` when given; otherwise its
+process name equals the executable name, or its process belongs to the same
+package as the launched execution alias, or its title contains the executable
+name. When new windows appeared but none qualifies, the call fails with
+`handoff_unconfirmed` and binds nothing:
+
+```json
+{
+  "code": "handoff_unconfirmed",
+  "launched": true,
+  "retryable": false,
+  "candidates": [{ "processId": 5200, "processName": "Updater", "windowHandle": 1247868 }]
+}
+```
+
+The application was started, so calling `launch_app` again would start a second
+one: pick the right process with `set_target`. Candidates carry no window title.
 
 ## `close_app`
 
@@ -1966,4 +1987,5 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `session_locked` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | Refuses UI input while `sessionLocked` is `true`; read-only tools keep working. When a tool is refused before acting, `data` is `{ code, source }`. |
 | `user_active` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS`. When a tool is refused before acting, `data` is `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` being `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Present when a stub launcher or app execution alias exited with code `0` and handed off to a new top-level window in another process. |
+| `handoff_unconfirmed` | `launch_app` | The started process exited with code `0` and no new window could be tied to the application. Do not relaunch: pick a process from `candidates` with `set_target`. |
 

@@ -339,8 +339,32 @@ interrogation supplémentaire.
 ```
 
 L'appel échoue explicitement quand l'exécutable est introuvable, quand le
-processus se termine pendant le démarrage (le code de sortie est indiqué), ou
-quand aucune fenêtre correspondante n'apparaît dans le délai `timeoutMs`.
+processus se termine pendant le démarrage avec un code non nul (le code de
+sortie est indiqué), ou quand aucune fenêtre correspondante n'apparaît dans le
+délai `timeoutMs`.
+
+Un processus qui quitte avec le code `0` avant d'afficher une fenêtre est traité
+comme un lanceur relais ou un alias d'exécution qui passe la main à un autre
+processus. Une nouvelle fenêtre n'est liée, avec `handedOffToProcessId`, que si
+elle peut être rattachée à l'application : son titre contient
+`waitForWindowTitle` quand il est fourni ; sinon son nom de processus est celui
+de l'exécutable, ou son processus appartient au même package que l'alias
+d'exécution lancé, ou son titre contient le nom de l'exécutable. Quand de
+nouvelles fenêtres sont apparues mais qu'aucune ne convient, l'appel échoue avec
+`handoff_unconfirmed` et ne lie rien :
+
+```json
+{
+  "code": "handoff_unconfirmed",
+  "launched": true,
+  "retryable": false,
+  "candidates": [{ "processId": 5200, "processName": "Updater", "windowHandle": 1247868 }]
+}
+```
+
+L'application a été démarrée : rappeler `launch_app` en démarrerait une
+deuxième. Choisissez le bon processus avec `set_target`. Les candidats ne
+portent aucun titre de fenêtre.
 
 ## `close_app`
 
@@ -2090,4 +2114,5 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `session_locked` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Refuse les entrées UI tant que `sessionLocked` vaut `true`; les outils en lecture seule restent disponibles. Quand un outil est refusé avant d'agir, `data` vaut `{ code, source }`. |
 | `user_active` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Une personne a utilisé le bureau plus récemment que `WINSIGHT_YIELD_TO_USER_MS`. Quand un outil est refusé avant d'agir, `data` vaut `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` valant `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Présent lorsqu'un lanceur relais ou alias d'exécution quitte avec le code `0` et passe la main à une nouvelle fenêtre de premier niveau dans un autre processus. |
+| `handoff_unconfirmed` | `launch_app` | Le processus démarré a quitté avec le code `0` et aucune nouvelle fenêtre n'a pu être rattachée à l'application. Ne relancez pas : choisissez un processus de `candidates` avec `set_target`. |
 
