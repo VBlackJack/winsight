@@ -317,6 +317,7 @@ interrogation supplémentaire.
 | `workingDirectory`   | string? | non    | Répertoire de travail; par défaut, le répertoire de l'exécutable     |
 | `waitForWindowTitle` | string? | non    | Sous-chaîne, insensible à la casse, du titre de fenêtre à attendre. Si omis, attend la fenêtre principale du processus |
 | `timeoutMs`          | int     | non    | Attente maximale de la fenêtre. Défaut 15000; maximum 120000         |
+| `setAsTarget`        | bool    | non    | Lie le processus lancé comme cible de la session. true par défaut     |
 
 **Renvoie**: `OperationResult` qui enveloppe un `LaunchResult`:
 
@@ -333,10 +334,19 @@ interrogation supplémentaire.
       "isForeground": true,
       "x": 750, "y": 400, "width": 420, "height": 280,
       "kind": "main", "className": "HwndWrapper[...]", "ownerHandle": 0, "isModal": false
-    }
+    },
+    "targetSet": true
   }
 }
 ```
+
+`targetSet` indique si le processus lancé est maintenant la cible de la session.
+Il vaut `false` avec `setAsTarget=false`. Il vaut aussi `false`, avec
+`targetError`, quand la politique d'accès refuse le nouveau processus : la cible
+de session précédente est alors effacée (les alias nommés sont conservés), pour
+que rien n'agisse sur la mauvaise application. La liste des exécutables
+autorisés est vérifiée avant l'aperçu en dry-run : un aperçu ne réussit donc
+jamais pour un lancement qui serait refusé.
 
 L'appel échoue explicitement quand l'exécutable est introuvable, quand le
 processus se termine pendant le démarrage avec un code non nul (le code de

@@ -28,6 +28,7 @@ public static class LifecycleTool
     [Description("Start an application and wait until its window is actually present before returning, " +
                  "so you never race a still-initializing UI. Automatically binds the launched process as the " +
                  "session target unless setAsTarget=false, so follow-up tools need no set_target call. " +
+                 "targetSet=false with targetError means the target was refused and none is set. " +
                  "Returns an OperationResult whose data carries the new processId and a classified window " +
                  "descriptor (kind, bounds, etc.) ready to drive, with no follow-up list_windows/poll needed. " +
                  "When a stub launcher or app execution alias exits with code 0 and hands off to another " +
@@ -54,28 +55,39 @@ public static class LifecycleTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (ToolAccessPolicy.GuardMutation("launch_app", new { path, arguments, workingDirectory }) is { } gated)
-            {
-                return JsonSerializer.Serialize(gated, JsonOptions.Default);
-            }
+            // Authorized first, so a dry run never previews a launch the real call would refuse.
             if (!ToolAccessPolicy.TryAuthorizeLaunch(path, out string policyError))
             {
                 return JsonSerializer.Serialize(OperationResult.Failure(policyError), JsonOptions.Default);
+            }
+            if (ToolAccessPolicy.GuardMutation("launch_app", new { path, arguments, workingDirectory }) is { } gated)
+            {
+                return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
             OperationResult result = launcher.Launch(
                 path, arguments, workingDirectory, waitForWindowTitle, timeoutMs);
             if (result.Success && result.Data is LaunchResult launched)
             {
+                bool targetSet = false;
+                string? targetError = null;
                 if (setAsTarget)
                 {
-                    target.TrySet(launched.ProcessId, out _);
+                    targetSet = target.TrySet(launched.ProcessId, out string refusal);
+                    if (!targetSet)
+                    {
+                        // Keeping the old target would let the next call act on the wrong application.
+                        target.ClearDefault();
+                        targetError = $"{refusal} The previous session target was cleared.";
+                    }
                 }
 
                 IReadOnlyList<string> matchingProfiles = profiles.FindMatchingNames(launched.ProcessId);
-                if (matchingProfiles.Count > 0)
+                result = OperationResult.OkWith(launched with
                 {
-                    result = OperationResult.OkWith(launched with { MatchingProfiles = matchingProfiles });
-                }
+                    MatchingProfiles = matchingProfiles.Count > 0 ? matchingProfiles : null,
+                    TargetSet = targetSet,
+                    TargetError = targetError,
+                });
             }
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });

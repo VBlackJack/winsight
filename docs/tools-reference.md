@@ -296,6 +296,7 @@ without a follow-up `list_windows`/poll.
 | `workingDirectory`   | string? | no       | Working directory; defaults to the executable's own directory         |
 | `waitForWindowTitle` | string? | no       | Case-insensitive substring of the window title to wait for. When omitted, waits for the process's main window |
 | `timeoutMs`          | int     | no       | Max wait for the window. Default 15000; max 120000                    |
+| `setAsTarget`        | bool    | no       | Bind the launched process as the session target. Default true         |
 
 **Returns**: `OperationResult` wrapping a `LaunchResult`:
 
@@ -312,10 +313,18 @@ without a follow-up `list_windows`/poll.
       "isForeground": true,
       "x": 750, "y": 400, "width": 420, "height": 280,
       "kind": "main", "className": "HwndWrapper[...]", "ownerHandle": 0, "isModal": false
-    }
+    },
+    "targetSet": true
   }
 }
 ```
+
+`targetSet` says whether the launched process is now the session target. It is
+`false` with `setAsTarget=false`. It is also `false`, with `targetError`, when
+the access policy refuses the new process: the previous session target is then
+cleared (named aliases are kept), so nothing acts on the wrong application.
+The executable allow-list is checked before the dry-run preview, so a preview
+never succeeds for a launch that would be denied.
 
 The call fails explicitly when the executable is missing, the process exits
 during startup with a non-zero code (the exit code is reported), or no matching
