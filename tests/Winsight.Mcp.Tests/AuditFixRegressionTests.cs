@@ -146,14 +146,14 @@ public sealed class AuditFixRegressionTests
     public async Task Act_verified_blocks_without_consuming_observation_when_user_yield_triggers()
     {
         string? priorYield = Environment.GetEnvironmentVariable(UserActivityPolicy.YieldToUserVariable);
-        // Very large yield window guarantees the current interactive session looks active
-        // unless idle for > 24 hours; skip assertion only if machine has truly been idle > 24h.
+        // A one day yield window makes any session with a person at it look active.
         Environment.SetEnvironmentVariable(UserActivityPolicy.YieldToUserVariable, "86400000");
         try
         {
             if (UserActivityPolicy.CheckYield() is null)
             {
-                return;
+                Assert.Skip("No human input in the last 24 hours, or the yield override is on: " +
+                    "the user_active block cannot be observed on this machine.");
             }
 
             using Process self = Process.GetCurrentProcess();
