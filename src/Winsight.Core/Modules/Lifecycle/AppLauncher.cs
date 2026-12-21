@@ -409,8 +409,22 @@ public sealed class AppLauncher
 
         return string.IsNullOrWhiteSpace(expectedExeName)
             ? null
-            : appeared.FirstOrDefault(
-                w => w.Title.Contains(expectedExeName, StringComparison.OrdinalIgnoreCase));
+            : appeared.FirstOrDefault(w => HasWordStartingWith(w.Title, expectedExeName));
+    }
+
+    // A plain substring would let a short name such as "wt" match "Growth report".
+    private static bool HasWordStartingWith(string title, string prefix)
+    {
+        for (int at = title.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+             at >= 0;
+             at = title.IndexOf(prefix, at + 1, StringComparison.OrdinalIgnoreCase))
+        {
+            if (at == 0 || !char.IsLetterOrDigit(title[at - 1]))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static OperationResult ExitedDuringStartup(int processId, int exitCode) =>

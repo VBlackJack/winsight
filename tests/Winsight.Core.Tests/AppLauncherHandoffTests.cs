@@ -399,4 +399,22 @@ public sealed class AppLauncherHandoffTests
         result.Error.Should().Contain("Failed to start");
         Data(result).GetProperty("code").GetString().Should().Be("start_failed");
     }
+
+    [Theory]
+    [InlineData("Calculator", "calc", true)]
+    [InlineData("Calculatrice", "calc", true)]
+    [InlineData("Document - WT", "wt", true)]
+    [InlineData("(wt) session", "wt", true)]
+    [InlineData("Growth report", "wt", false)]
+    [InlineData("Recalc sheet", "calc", false)]
+    [InlineData("Build2wt", "wt", false)]
+    public void Title_matches_only_when_a_word_starts_with_the_executable_name(
+        string title, string executable, bool bound)
+    {
+        AppLauncher launcher = new(Stub(Window(5300, 0x44, title, "host")));
+
+        OperationResult result = launcher.Launch($@"C:\app\{executable}.exe", timeoutMs: 600);
+
+        result.Success.Should().Be(bound);
+    }
 }
