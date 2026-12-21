@@ -59,8 +59,8 @@ internal static class AgentRecipeCatalog
             [
                 "capture_screenshot or observe includeScreenshot=true",
                 "find_element_visually",
-                "click_point coordinateSpace=window dryRun=true through run_steps",
-                "act_and_observe or click_point dryRun=false",
+                "run_steps dryRun=true with a click_point step (coordinateSpace=window)",
+                "click_point to act (it has no preview of its own), then assert or observe",
             ],
             "act_and_observe reports a structural or visual change, or assertion succeeds.",
             "Retry with windowTitle and a more specific visual query."),
