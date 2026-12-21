@@ -16,6 +16,7 @@ using System.Drawing;
 using System.Globalization;
 using FlaUI.Core.Input;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -69,19 +70,19 @@ internal sealed class NativePointerDriver : IPointerDriver
 
     public void Wait(int milliseconds) => Thread.Sleep(milliseconds);
 
-    public void Click(MouseButton button) => Mouse.Click(button);
+    public void Click(MouseButton button) => SyntheticInput.Send(() => Mouse.Click(button));
 
-    public void DoubleClick(MouseButton button) => Mouse.DoubleClick(button);
+    public void DoubleClick(MouseButton button) => SyntheticInput.Send(() => Mouse.DoubleClick(button));
 
     public void Scroll(int notches, bool horizontal)
     {
         if (horizontal)
         {
-            Mouse.HorizontalScroll(notches);
+            SyntheticInput.Send(() => Mouse.HorizontalScroll(notches));
         }
         else
         {
-            Mouse.Scroll(notches);
+            SyntheticInput.Send(() => Mouse.Scroll(notches));
         }
     }
 }

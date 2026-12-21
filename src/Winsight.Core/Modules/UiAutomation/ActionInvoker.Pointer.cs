@@ -21,6 +21,7 @@ using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Clipboard;
+using Winsight.Core.Modules.UserActivity;
 using FlaUIControlType = FlaUI.Core.Definitions.ControlType;
 
 namespace Winsight.Core.Modules.UiAutomation;
@@ -373,7 +374,7 @@ public sealed partial class ActionInvoker
 
             NativePointerDriver.Instance.MoveTo(from);
             Thread.Sleep(pacing.StepDelayMs);
-            Mouse.Down(MouseButton.Left);
+            SyntheticInput.Send(() => Mouse.Down(MouseButton.Left));
             try
             {
                 Thread.Sleep(pacing.HoldMs);
@@ -386,7 +387,7 @@ public sealed partial class ActionInvoker
             }
             finally
             {
-                Mouse.Up(MouseButton.Left);
+                SyntheticInput.Send(() => Mouse.Up(MouseButton.Left));
             }
             return OperationResult.OkWith(new DragResult(from.X, from.Y, to.X, to.Y, moves.Count));
         }

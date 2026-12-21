@@ -22,6 +22,7 @@ using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Clipboard;
+using Winsight.Core.Modules.UserActivity;
 using FlaUIControlType = FlaUI.Core.Definitions.ControlType;
 
 namespace Winsight.Core.Modules.UiAutomation;
@@ -153,7 +154,7 @@ public sealed partial class ActionInvoker
             string? foregroundWarning = ForegroundInputPolicy.BuildKeyboardWarning("type_text");
             try
             {
-                Keyboard.Type(text);
+                SyntheticInput.Send(() => Keyboard.Type(text));
             }
             catch (Win32Exception ex)
             {

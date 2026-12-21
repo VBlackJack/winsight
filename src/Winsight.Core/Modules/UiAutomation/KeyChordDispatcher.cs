@@ -15,6 +15,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using FlaUI.Core.WindowsAPI;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -177,9 +178,7 @@ internal static class KeyChordDispatcher
             UnicodeInput(unit, KeyEventUnicode),
             UnicodeInput(unit, KeyEventUnicode | KeyEventKeyUp),
         };
-        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
-        int lastError = sent == inputs.Length ? 0 : Marshal.GetLastWin32Error();
-        return new KeySendResult(sent, (uint)inputs.Length, lastError);
+        return SendRecorded(inputs);
     }
 
     private static NativeInput UnicodeInput(char unit, uint flags) =>
@@ -232,10 +231,17 @@ internal static class KeyChordDispatcher
                 },
             },
         };
-        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
-        int lastError = sent == inputs.Length ? 0 : Marshal.GetLastWin32Error();
-        return new KeySendResult(sent, (uint)inputs.Length, lastError);
+        return SendRecorded(inputs);
     }
+
+    // The last error is read inside the bracket, before recording it can disturb it.
+    private static KeySendResult SendRecorded(NativeInput[] inputs) =>
+        SyntheticInput.Send(() =>
+        {
+            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
+            int lastError = sent == inputs.Length ? 0 : Marshal.GetLastWin32Error();
+            return new KeySendResult(sent, (uint)inputs.Length, lastError);
+        });
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, NativeInput[] pInputs, int cbSize);

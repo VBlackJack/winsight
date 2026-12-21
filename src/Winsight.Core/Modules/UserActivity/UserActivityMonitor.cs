@@ -181,6 +181,38 @@ public sealed class UserActivityMonitor : IDisposable
             SharedMicroMoveDetector,
             SharedHookHealthTracker).HumanIdleMs;
 
+    /// <summary>
+    /// Open an injection window unless <paramref name="checkYield"/> refuses. The
+    /// yield check and the confirmation of Winsight's own last input use one and
+    /// the same sample, so nothing can slip between them.
+    /// </summary>
+    internal static string? BeginSessionInjection(Func<long?, string?> checkYield) =>
+        BeginInjection(
+            NativeUserActivityBackend.Instance,
+            NativeUserActivityBackend.Instance.ReadCursorPosition(),
+            SharedMicroMoveDetector,
+            SharedHookHealthTracker,
+            checkYield);
+
+    internal string? BeginInjection(Func<long?, string?> checkYield) =>
+        BeginInjection(_backend, _backend.ReadCursorPosition(), _microMoveDetector, _hookHealthTracker, checkYield);
+
+    private static string? BeginInjection(
+        IUserActivityBackend backend,
+        CursorPoint? cursor,
+        PeriodicMicroMoveDetector microMoveDetector,
+        InputHookHealthTracker hookHealthTracker,
+        Func<long?, string?> checkYield)
+    {
+        SampleResult sample = Sample(backend, cursor, cursorMoved: false, microMoveDetector, hookHealthTracker);
+        string? refusal = checkYield(sample.HumanIdleMs);
+        if (refusal is null)
+        {
+            backend.MarkInjectionStart(backend.TickNow(), sample.SettledTick);
+        }
+        return refusal;
+    }
+
     private static SampleResult Sample(
         IUserActivityBackend backend,
         CursorPoint? cursor,
@@ -301,7 +333,8 @@ public sealed class UserActivityMonitor : IDisposable
             microMoveConfig.Enabled,
             microMoveConfig.Enabled ? microMoveConfig.MaxDisplacementPx : null,
             ignoredAsPeriodicMicroMove,
-            inputHookWarning);
+            inputHookWarning,
+            InputAttributor.SettledTick(lastInput, attribution.LastInputIsWinsight, ledger, hook));
     }
 
     private static uint? ResolveHardwareHumanTick(
@@ -424,7 +457,8 @@ public sealed class UserActivityMonitor : IDisposable
         bool PeriodicMicroMoveFilterEnabled,
         int? PeriodicMicroMoveThresholdPx,
         bool IgnoredAsPeriodicMicroMove,
-        string? InputHookWarning);
+        string? InputHookWarning,
+        uint? SettledTick);
 
     private readonly record struct RecordedInputTick(
         uint Tick,
@@ -560,6 +594,9 @@ public sealed class UserActivityMonitor : IDisposable
         public LedgerState ReadLedger() => InputLedger.Read();
 
         public void RecordHuman(uint tick) => InputLedger.RecordHuman(tick);
+
+        public void MarkInjectionStart(uint tick, uint? settledTick) =>
+            InputLedger.MarkInjectionStart(tick, settledTick);
 
         public ForegroundWindowInfo? ReadForeground(IReadOnlyCollection<int>? revealTitleFor) =>
             UserActivityMonitor.ReadForeground(revealTitleFor);

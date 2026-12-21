@@ -17,6 +17,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -363,8 +364,12 @@ internal static class PointerDiagnostics
                 },
             },
         };
-        uint sent = NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
-        int lastError = sent == inputs.Length ? 0 : Marshal.GetLastWin32Error();
+        // The last error is read inside the bracket, before recording it can disturb it.
+        (uint sent, int lastError) = SyntheticInput.Send(() =>
+        {
+            uint count = NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeInput>());
+            return (count, count == inputs.Length ? 0 : Marshal.GetLastWin32Error());
+        });
         return new PointerMoveResult(sent, lastError, dx, dy, bounds, method);
     }
 

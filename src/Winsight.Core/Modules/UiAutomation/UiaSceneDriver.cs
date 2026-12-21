@@ -22,6 +22,7 @@ using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -196,17 +197,17 @@ public sealed class UiaSceneDriver : ISceneDriver
             case "double_click": if (PointerDispatch.Click(Center(node), ClickStyle.DoubleClick) is { } doubleRefused) return doubleRefused; break;
             case "drag_to":
                 Point from = Center(node); Point to = Center(additional[0]);
-                Mouse.MoveTo(from);
-                Mouse.Down(MouseButton.Left);
+                SyntheticInput.Send(() => Mouse.MoveTo(from));
+                SyntheticInput.Send(() => Mouse.Down(MouseButton.Left));
                 try
                 {
                     for (int i = 1; i <= DragSteps; i++)
                     {
-                        Mouse.MoveTo(new Point(from.X + (to.X - from.X) * i / DragSteps, from.Y + (to.Y - from.Y) * i / DragSteps));
+                        SyntheticInput.Send(() => Mouse.MoveTo(new Point(from.X + (to.X - from.X) * i / DragSteps, from.Y + (to.Y - from.Y) * i / DragSteps)));
                         Thread.Sleep(20);
                     }
                 }
-                finally { Mouse.Up(MouseButton.Left); }
+                finally { SyntheticInput.Send(() => Mouse.Up(MouseButton.Left)); }
                 break;
             default: return OperationResult.Failure("Unsupported action.");
         }
