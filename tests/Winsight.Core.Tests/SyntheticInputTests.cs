@@ -118,6 +118,22 @@ public sealed partial class SyntheticInputTests
         bare.Should().BeEmpty();
     }
 
+    [Fact]
+    public void No_bracket_in_Core_spans_an_animated_move_or_a_whole_string()
+    {
+        string core = Path.Combine(RepositoryRoot(), "src", "Winsight.Core", "Modules", "UiAutomation");
+
+        foreach (string file in new[] { "UiaSceneDriver.cs", "ActionInvoker.cs" })
+        {
+            string code = CommentsAndStrings().Replace(File.ReadAllText(Path.Combine(core, file)), string.Empty);
+
+            LongDispatch().Matches(code).Should().BeEmpty($"{file} must send one input per bracket");
+        }
+    }
+
+    [GeneratedRegex(@"\bMouse\.MoveTo\s*\(|\bKeyboard\.Type\s*\(\s*text\s*\)")]
+    private static partial Regex LongDispatch();
+
     // The argument list of each helper call, found by matching parentheses.
     private static List<(int From, int To)> HelperSpans(string code)
     {

@@ -31,6 +31,9 @@ public sealed class UiaSceneDriver : ISceneDriver
 {
     private const int MaximumText = 512;
     private const int DragSteps = 12;
+    // Let the target process the pointer around the press and the release, and each step of the path.
+    private const int DragSettleMs = 100;
+    private const int DragStepDelayMs = 120;
     private readonly WindowDiscovery _discovery;
 
     public UiaSceneDriver(WindowDiscovery? discovery = null)
@@ -197,15 +200,17 @@ public sealed class UiaSceneDriver : ISceneDriver
             case "double_click": if (PointerDispatch.Click(Center(node), ClickStyle.DoubleClick) is { } doubleRefused) return doubleRefused; break;
             case "drag_to":
                 Point from = Center(node); Point to = Center(additional[0]);
-                SyntheticInput.Send(() => Mouse.MoveTo(from));
+                NativePointerDriver.Instance.MoveTo(from);
+                Thread.Sleep(DragSettleMs);
                 SyntheticInput.Send(() => Mouse.Down(MouseButton.Left));
                 try
                 {
                     for (int i = 1; i <= DragSteps; i++)
                     {
-                        SyntheticInput.Send(() => Mouse.MoveTo(new Point(from.X + (to.X - from.X) * i / DragSteps, from.Y + (to.Y - from.Y) * i / DragSteps)));
-                        Thread.Sleep(20);
+                        NativePointerDriver.Instance.MoveTo(new Point(from.X + (to.X - from.X) * i / DragSteps, from.Y + (to.Y - from.Y) * i / DragSteps));
+                        Thread.Sleep(DragStepDelayMs);
                     }
+                    Thread.Sleep(DragSettleMs);
                 }
                 finally { SyntheticInput.Send(() => Mouse.Up(MouseButton.Left)); }
                 break;

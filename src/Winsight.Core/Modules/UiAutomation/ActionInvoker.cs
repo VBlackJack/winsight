@@ -154,7 +154,12 @@ public sealed partial class ActionInvoker
             string? foregroundWarning = ForegroundInputPolicy.BuildKeyboardWarning("type_text");
             try
             {
-                SyntheticInput.Send(() => Keyboard.Type(text));
+                // One bracket per character (what Keyboard.Type(string) loops over),
+                // so a person's key pressed during a long text stays theirs.
+                foreach (char character in text)
+                {
+                    SyntheticInput.Send(() => Keyboard.Type(character));
+                }
             }
             catch (Win32Exception ex)
             {
