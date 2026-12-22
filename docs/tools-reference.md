@@ -36,6 +36,8 @@ Arguments are checked against the tool input schema before the tool runs.
   string is accepted; `"true"`, `"false"` or an exact number sent as a string; an
   array or object sent as a JSON string; a list of strings for
   `launch_app.arguments`.
+- In a `region`, `x` and `y` may be omitted (0). The members of an
+  `ignoreRegions` entry may all be omitted (0).
 
 When a tool throws, the failure also carries `data: { code, cause }`. `code` is
 the `some_code:` prefix of the message when it has one, else `element_gone`,

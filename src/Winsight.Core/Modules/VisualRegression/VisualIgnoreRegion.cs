@@ -16,7 +16,7 @@ using System.Drawing;
 
 namespace Winsight.Core.Modules.VisualRegression;
 
-public sealed record VisualIgnoreRegion(int X, int Y, int Width, int Height)
+public sealed record VisualIgnoreRegion(int X = 0, int Y = 0, int Width = 0, int Height = 0)
 {
     public Rectangle ToRectangle() => new(X, Y, Width, Height);
 }

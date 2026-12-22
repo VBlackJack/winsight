@@ -39,6 +39,8 @@ exécution.
   seule une chaîne est admise ; `"true"`, `"false"` ou un nombre exact envoyé
   comme chaîne ; un tableau ou un objet envoyé comme chaîne JSON ; une liste de
   chaînes pour `launch_app.arguments`.
+- Dans une `region`, `x` et `y` peuvent être omis (0). Les membres d'une entrée
+  de `ignoreRegions` peuvent tous être omis (0).
 
 Quand un outil lève une exception, l'échec porte aussi `data: { code, cause }`.
 `code` est le préfixe `some_code:` du message quand il en a un, sinon

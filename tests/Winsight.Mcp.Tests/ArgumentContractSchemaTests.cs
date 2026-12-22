@@ -34,14 +34,10 @@ public sealed class ArgumentContractSchemaTests
     [Fact]
     public void A_minimal_and_a_complete_call_of_every_tool_pass_unchanged()
     {
-        ServiceCollection services = new();
-        Program.RegisterServices(services);
-        Program.RegisterMcpServer(services);
-        using ServiceProvider provider = services.BuildServiceProvider();
-        McpServerOptions options = provider.GetRequiredService<IOptions<McpServerOptions>>().Value;
-        options.ToolCollection!.Count.Should().Be(ToolCount);
+        using ServiceProvider provider = BuildServer();
+        Tools(provider).Should().HaveCount(ToolCount);
 
-        foreach (McpServerTool tool in options.ToolCollection)
+        foreach (McpServerTool tool in Tools(provider))
         {
             JsonElement schema = tool.ProtocolTool.InputSchema;
             foreach (bool complete in new[] { false, true })
@@ -56,6 +52,71 @@ public sealed class ArgumentContractSchemaTests
                 result.Changed.Should().BeFalse(because: tool.ProtocolTool.Name);
             }
         }
+    }
+
+    // What a caller must send inside an object. Adding a line here refuses calls
+    // that omit it: give the member a default instead unless the call could only fail.
+    private static readonly string[] RequiredNestedMembers =
+    [
+        "act_and_observe: step.action",
+        "act_and_observe: step.region.height",
+        "act_and_observe: step.region.width",
+        "act_verified: request.action",
+        "act_verified: request.expect",
+        "act_verified: request.expect.kind",
+        "act_verified: request.observation",
+        "act_verified: request.target",
+        "read_text_visually: region.height",
+        "read_text_visually: region.width",
+        "run_steps: steps[].action",
+        "run_steps: steps[].region.height",
+        "run_steps: steps[].region.width",
+        "run_verified_steps: steps[].action",
+        "run_verified_steps: steps[].expect",
+        "run_verified_steps: steps[].expect.kind",
+        "run_verified_steps: steps[].target",
+        "save_app_profile: steps[].action",
+        "save_app_profile: steps[].expect",
+        "save_app_profile: steps[].expect.kind",
+        "save_app_profile: steps[].target",
+        "wait_any: conditions[].kind",
+        "wait_for_visual_change: region.height",
+        "wait_for_visual_change: region.width",
+        "wait_for_visual_stable: region.height",
+        "wait_for_visual_stable: region.width",
+    ];
+
+    [Fact]
+    public void Required_nested_members_are_a_conscious_choice()
+    {
+        using ServiceProvider provider = BuildServer();
+        List<string> found = [];
+        foreach (McpServerTool tool in Tools(provider))
+        {
+            Collect(tool.ProtocolTool.InputSchema, tool.ProtocolTool.Name + ": ", string.Empty, found);
+        }
+
+        found.Should().BeEquivalentTo(RequiredNestedMembers);
+    }
+
+    // Each of these was bound, and the call worked, before arguments were checked.
+    [Theory]
+    [InlineData("read_text_visually", """{"region":{"width":400,"height":200}}""")]
+    [InlineData("wait_for_visual_change", """{"region":{"width":400,"height":200}}""")]
+    [InlineData("compare_visual_baseline", """{"baselineKey":"b","ignoreRegions":[{},{"x":1,"y":2,"width":3}]}""")]
+    [InlineData("read_text_visually", """{"region":{"x":"+5","y":"007","width":"400","height":"200"}}""")]
+    [InlineData("wait_for_visual_change", """{"threshold":".5","localThreshold":"+1.5"}""")]
+    [InlineData("wait_any", """{"conditions":[{"kind":"element_exists","locator":{"name":"a","isEmpty":null}}]}""")]
+    [InlineData("wait_any", """{"conditions":[{"kind":"element_exists","locator":{"name":"a","isEmpty":"no"}}]}""")]
+    public void A_call_the_binder_accepted_is_not_refused(string name, string arguments)
+    {
+        using ServiceProvider provider = BuildServer();
+        McpServerTool tool = Tools(provider).Single(candidate => candidate.ProtocolTool.Name == name);
+        using JsonDocument call = JsonDocument.Parse(arguments);
+
+        ContractResult result = ArgumentContract.Check(name, tool.ProtocolTool.InputSchema, Arguments(call));
+
+        result.Issues.Should().BeEmpty();
     }
 
     [Fact]
@@ -85,6 +146,37 @@ public sealed class ArgumentContractSchemaTests
         using JsonDocument call = JsonDocument.Parse("""{"map":{"x":"1"},"any":{"y":{"z":2}}}""");
 
         ArgumentContract.Check("t", schema.RootElement, Arguments(call)).Issues.Should().BeEmpty();
+    }
+
+    private static ServiceProvider BuildServer()
+    {
+        ServiceCollection services = new();
+        Program.RegisterServices(services);
+        Program.RegisterMcpServer(services);
+        return services.BuildServiceProvider();
+    }
+
+    private static List<McpServerTool> Tools(ServiceProvider provider) =>
+        provider.GetRequiredService<IOptions<McpServerOptions>>().Value.ToolCollection!.ToList();
+
+    private static void Collect(JsonElement schema, string tool, string path, List<string> found)
+    {
+        if (schema.TryGetProperty("items", out JsonElement items))
+        {
+            Collect(items, tool, path + "[]", found);
+        }
+        if (!schema.TryGetProperty("properties", out JsonElement properties))
+        {
+            return;
+        }
+        if (path.Length > 0 && schema.TryGetProperty("required", out JsonElement required))
+        {
+            found.AddRange(required.EnumerateArray().Select(name => $"{tool}{path}.{name.GetString()}"));
+        }
+        foreach (JsonProperty property in properties.EnumerateObject())
+        {
+            Collect(property.Value, tool, path.Length == 0 ? property.Name : $"{path}.{property.Name}", found);
+        }
     }
 
     private static Dictionary<string, JsonElement> Arguments(JsonDocument document) =>

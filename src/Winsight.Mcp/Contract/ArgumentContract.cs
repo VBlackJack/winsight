@@ -14,6 +14,7 @@
 
 using System.Buffers;
 using System.Text.Json;
+using ModelContextProtocol;
 
 namespace Winsight.Mcp.Contract;
 
@@ -53,6 +54,8 @@ internal sealed record ContractResult(
 internal static class ArgumentContract
 {
     private const string MetaArgument = "_meta";
+    // ElementLocator.IsEmpty is computed: the schema lists it, the binder ignores whatever is sent.
+    private const string ComputedMember = "isEmpty";
     private const string LaunchTool = "launch_app";
     private const string LaunchArgumentsName = "arguments";
     private const string NullType = "null";
@@ -150,8 +153,8 @@ internal static class ArgumentContract
         {
             string text = value.GetString()!;
             // The binder already reads numbers from text; only the shape is checked here.
-            if ((types.Contains(NumberType) && IsNumber(text)) ||
-                (types.Contains(IntegerType) && IsNumber(text) && IsIntegral(text)))
+            if ((types.Contains(NumberType) && BindsAs<double>(value)) ||
+                (types.Contains(IntegerType) && BindsAs<long>(value)))
             {
                 return value;
             }
@@ -245,6 +248,12 @@ internal static class ArgumentContract
                     JoinedCommandLine = CommandLineQuoting.Join(input.EnumerateArray().Select(item => item.GetString()!));
                     input = JsonSerializer.SerializeToElement(JoinedCommandLine);
                     Changed = true;
+                }
+
+                if (canonical == ComputedMember)
+                {
+                    members.Add((name, input));
+                    continue;
                 }
 
                 members.Add((name, Visit(
@@ -396,10 +405,19 @@ internal static class ArgumentContract
 
     private static bool IsIntegral(string number) => number.AsSpan().IndexOfAny('.', 'e', 'E') < 0;
 
-    // The JSON number grammar: invariant, no spaces, no group or decimal commas.
-    private static bool IsNumber(string text) =>
-        text.Length > 0 && !char.IsWhiteSpace(text[0]) && !char.IsWhiteSpace(text[^1]) &&
-        TryParse(text, out JsonElement parsed) && parsed.ValueKind == JsonValueKind.Number;
+    // Asked of the binder's own options, so that no text it reads today is refused.
+    private static bool BindsAs<T>(JsonElement value)
+    {
+        try
+        {
+            value.Deserialize<T>(McpJsonUtilities.DefaultOptions);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     private static bool TryParse(string text, out JsonElement parsed)
     {
