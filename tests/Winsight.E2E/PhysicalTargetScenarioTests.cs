@@ -71,7 +71,8 @@ public class PhysicalTargetScenarioTests
         {
             ElementWaiter waiter = new();
             OperationResult ready = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists,
+                cancellationToken: TestContext.Current.CancellationToken);
             ready.Success.Should().BeTrue(ready.Error);
             WindowGeometry.TryResolveTopmostBounds(process.Id, null, out WindowBounds bounds, out string? error)
                 .Should().BeTrue(error);
@@ -79,7 +80,8 @@ public class PhysicalTargetScenarioTests
             OperationResult opened = invoker.Click(process.Id, new ElementLocator(AutomationId: OpenDialogId));
             opened.Success.Should().BeTrue(opened.Error);
             OperationResult shown = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: NotePromptId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: NotePromptId), WaitCondition.Exists,
+                cancellationToken: TestContext.Current.CancellationToken);
             shown.Success.Should().BeTrue(shown.Error);
             OperationResult moved = new WindowManager().Apply(
                 process.Id, WindowAction.SetBounds, bounds.Left, bounds.Top, bounds.Width, bounds.Height,
@@ -132,7 +134,8 @@ public class PhysicalTargetScenarioTests
             lab.ProcessId, new ElementLocator(AutomationId: MenuHostId), ClickStyle.RightClick);
         opened.Success.Should().BeTrue(opened.Error);
         OperationResult shown = new ElementWaiter().Wait(
-            lab.ProcessId, new ElementLocator(AutomationId: MenuItemId), WaitCondition.Exists);
+            lab.ProcessId, new ElementLocator(AutomationId: MenuItemId), WaitCondition.Exists,
+                cancellationToken: TestContext.Current.CancellationToken);
         shown.Success.Should().BeTrue(shown.Error);
 
         OperationResult chosen = invoker.Click(

@@ -68,7 +68,8 @@ public sealed class ChangedBlocksTests
 
         OperationResult result = VisualWaiter.RunChange(
             reference, () => Frame(70, 50, new Point(0, 0)), (_, _) => Diff(false),
-            new VisualWaitOptions(1000, 100), Origin, new ImmediateClock());
+            new VisualWaitOptions(1000, 100), Origin, new ImmediateClock(),
+            TestContext.Current.CancellationToken);
 
         ((VisualWaitResult)result.Data!).ChangedRegion.Should().Be(new WindowRegion(100, 200, 16, 16));
     }
@@ -81,7 +82,8 @@ public sealed class ChangedBlocksTests
 
         OperationResult result = VisualWaiter.RunStable(
             first, () => ++grabbed % 2 == 0 ? Frame(70, 50) : Frame(70, 50, new Point(0, 0)),
-            (_, _) => Diff(false), new VisualWaitOptions(300, 100), Origin, new ImmediateClock());
+            (_, _) => Diff(false), new VisualWaitOptions(300, 100), Origin, new ImmediateClock(),
+            TestContext.Current.CancellationToken);
 
         result.Success.Should().BeFalse();
         ((VisualWaitResult)result.Data!).ChangingRegion.Should().Be(new WindowRegion(100, 200, 16, 16));
