@@ -57,11 +57,14 @@ internal static class ElementPointer
     }
 
     /// <summary>
-    /// Whether two peers show the same element: same process, control type, name
-    /// and rectangle. A cover cannot share all four.
+    /// Whether two peers of a list item show the same element: same process, name
+    /// and rectangle. Only for that case, where runtime ids differ: elsewhere a
+    /// covering window can share all of it (two maximized windows each hold a
+    /// full-size pane and a "Close" button).
     /// </summary>
     internal static bool IsSameElement(ElementIdentity target, ElementIdentity candidate) =>
-        target.ProcessId != 0 && target.ControlType is not null && target.Name is not null &&
+        target.ProcessId != 0 && target.ControlType == FlaUI.Core.Definitions.ControlType.ListItem &&
+        !string.IsNullOrEmpty(target.Name) &&
         !target.Bounds.IsEmpty && target == candidate;
 
     /// <summary>

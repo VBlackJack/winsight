@@ -389,6 +389,17 @@ public sealed class ElementIdentityTests
         ElementPointer.IsSameElement(Item, other).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(ControlType.Pane, "")]
+    [InlineData(ControlType.Button, "Close")]
+    [InlineData(ControlType.ListItem, "")]
+    public void A_cover_can_show_the_same_identity_so_only_a_named_list_item_is_accepted(ControlType type, string name)
+    {
+        ElementIdentity fullWindow = new(42, type, name, new Rectangle(0, 0, 1920, 1040));
+
+        ElementPointer.IsSameElement(fullWindow, fullWindow with { }).Should().BeFalse();
+    }
+
     [Fact]
     public void An_empty_rectangle_never_matches()
     {
