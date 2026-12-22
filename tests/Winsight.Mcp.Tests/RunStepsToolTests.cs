@@ -35,7 +35,7 @@ public class RunStepsToolTests
     public void Empty_steps_is_a_clear_failure()
     {
         string json = RunStepsTool.RunSteps(
-            NewRunner(), new DiagnosticsObserver(), new SessionTarget(), Array.Empty<BatchStep>());
+            NewRunner(), new DiagnosticsObserver(), new SessionTarget(), Array.Empty<BatchStep>(), cancellationToken: TestContext.Current.CancellationToken);
 
         using JsonDocument document = JsonDocument.Parse(json);
         document.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
@@ -54,7 +54,7 @@ public class RunStepsToolTests
             new[] { new BatchStep("click", AutomationId: "X", ProcessId: 123) },
             processId: null,
             stopOnError: true,
-            captureExceptions: true);
+            captureExceptions: true, cancellationToken: TestContext.Current.CancellationToken);
 
         using JsonDocument document = JsonDocument.Parse(json);
         document.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
@@ -76,7 +76,7 @@ public class RunStepsToolTests
                 new SessionTarget(),
                 new[] { new BatchStep("click", AutomationId: "X", ProcessId: Environment.ProcessId) },
                 dryRun: true,
-                traceRun: true);
+                traceRun: true, cancellationToken: TestContext.Current.CancellationToken);
 
             using JsonDocument document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;

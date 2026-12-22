@@ -136,7 +136,8 @@ public static class ElementStateTool
         [Description("For child_count, count only children of this UIA control type (e.g. TabItem, TreeItem, ListItem).")]
         string? childControlType = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -155,6 +156,8 @@ public static class ElementStateTool
 
             ElementLocator locator = LocatorFactory.From(
                 automationId, name, className, controlType, nameContains, index, descendantText);
+            int requestedMs = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
+            int? capMs = CallCapPolicy.CapFor(requestedMs);
             OperationResult result = waiter.Wait(
                 pid,
                 locator,
@@ -165,8 +168,10 @@ public static class ElementStateTool
                 expectedValue,
                 stableForMs,
                 expectedCount,
-                childControlType);
-            return JsonSerializer.Serialize(result, JsonOptions.Default);
-        });
+                childControlType,
+                capMs,
+                cancellationToken);
+            return JsonSerializer.Serialize(CallCapPolicy.Report(result, capMs, requestedMs), JsonOptions.Default);
+        }, cancellationToken: cancellationToken);
     }
 }

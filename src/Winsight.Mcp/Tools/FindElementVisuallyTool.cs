@@ -125,7 +125,7 @@ public static class FindElementVisuallyTool
                 return JsonSerializer.Serialize(
                     gated.Success
                         ? OperationResult.OkWith(new { grounded, click = gated.Data })
-                        : OperationResult.FailureWith(gated.Error!, new { grounded }),
+                        : OperationResult.FailureWith(gated.Error!, new { grounded, refusal = gated.Data }),
                     JsonOptions.Default);
             }
 
@@ -137,7 +137,7 @@ public static class FindElementVisuallyTool
                     ? OperationResult.OkWith(new { grounded, click })
                     : OperationResult.FailureWith(click.Error!, new { grounded, click }),
                 JsonOptions.Default);
-        });
+        }, cancellationToken: cancellationToken);
     }
 
     internal static OperationResult? ValidateMinimumConfidence(

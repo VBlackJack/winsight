@@ -54,24 +54,10 @@ internal sealed class ClipboardThread
         {
             throw new InvalidOperationException("The clipboard owner window could not be created.", _startFailure);
         }
-        TaskCompletionSource<T> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        _work.Enqueue(() =>
-        {
-            try
-            {
-                completion.SetResult(work(_window));
-            }
-            catch (Exception ex)
-            {
-                completion.SetException(ex);
-            }
-        });
+        ClipboardWorkItem<T> item = new(() => work(_window));
+        _work.Enqueue(item.Run);
         PostMessage(_window, WorkMessage, IntPtr.Zero, IntPtr.Zero);
-        if (!completion.Task.Wait(timeoutMs))
-        {
-            throw new TimeoutException($"The clipboard did not answer within {timeoutMs} ms.");
-        }
-        return completion.Task.Result;
+        return item.WaitForResult(timeoutMs);
     }
 
     private void Pump(ManualResetEventSlim ready)

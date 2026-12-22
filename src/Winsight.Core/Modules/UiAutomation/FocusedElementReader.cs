@@ -16,8 +16,10 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Exceptions;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -32,6 +34,7 @@ public sealed class FocusedElementReader
     private const int MaxClassNameLength = 256;
     private const int MaxTitleLength = 512;
     private const uint RootAncestor = 2;
+    private const string FocusUnknownCode = "focus_unknown";
 
     /// <summary>Describe the focused element relative to the target process.</summary>
     public OperationResult Read(int processId)
@@ -43,20 +46,58 @@ public sealed class FocusedElementReader
             : OperationResult.OkWith(info);
     }
 
-    /// <summary>The focused element, or null when UIA reports none.</summary>
+    /// <summary>
+    /// The focused element, or null when UIA reports none. Throws with
+    /// <c>focus_unknown</c> when it cannot be read.
+    /// </summary>
     internal static FocusedElementInfo? ReadFocus(UIA3Automation automation, int targetProcessId)
     {
-        AutomationElement? focused;
-        try
+        AutomationElement? focused = RequireFocus(() =>
         {
-            focused = automation.FocusedElement();
-        }
-        catch (COMException)
-        {
-            focused = null;
-        }
+            AutomationElement? element = automation.FocusedElement();
+            // A vanished element answers no property, which would pass the guard unexamined.
+            _ = element?.Properties.ProcessId.ValueOrDefault;
+            return element;
+        });
         string win32FocusClass = ReadClassName(ReadWin32Focus());
         return focused is null ? null : Describe(automation, focused, targetProcessId, win32FocusClass);
+    }
+
+    /// <summary>
+    /// The focus of a caller about to type. Unreadable, it stops the input, since
+    /// the WebView2 guard must not be skipped because the read failed; a caller
+    /// that waived the guard goes on without it.
+    /// </summary>
+    internal static T? FocusBeforeInput<T>(Func<T?> read, bool allowWebView2Input) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith(FocusUnknownCode, StringComparison.Ordinal))
+        {
+            if (allowWebView2Input)
+            {
+                return null;
+            }
+            throw new InvalidOperationException(
+                $"{ex.Message} The WebView2 check cannot be applied, so no input was sent.", ex);
+        }
+    }
+
+    internal static T? RequireFocus<T>(Func<T?> read) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex) when (UiaFailures.IsTransient(ex))
+        {
+            ClassifiedFailure failure = FailureClassifier.Classify(ex);
+            throw new InvalidOperationException(
+                $"{FocusUnknownCode}: the focused element could not be read ({failure.Code} from {failure.Cause}).",
+                ex);
+        }
     }
 
     /// <summary>
@@ -194,7 +235,7 @@ public sealed class FocusedElementReader
         {
             return read();
         }
-        catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.PropertyNotSupportedException)
+        catch (Exception ex) when (UiaFailures.IsTransient(ex) || ex is PropertyNotSupportedException)
         {
             return fallback;
         }

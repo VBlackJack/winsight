@@ -39,6 +39,8 @@ public partial class MainWindow : Window
     private const int AddTabDelayMs = 700;
     private const string TabDragFormat = "Winsight.WpfLab.TabHeader";
     private const string PointerProbeArgument = "--pointer-probe";
+    private const string ToolWindowArgument = "--covering-tool-window";
+    private const string ToolWindowTitle = "Winsight Lab - Tool window";
     private const int PointerProbeWidth = 480;
     private const int PointerProbeHeight = 320;
     private static readonly TimeSpan ClockInterval = TimeSpan.FromSeconds(1);
@@ -92,6 +94,7 @@ public partial class MainWindow : Window
     // change which window the other scenarios focus and capture by default.
     private void OnContentRendered(object? sender, EventArgs e)
     {
+        ShowCoveringToolWindow();
         if (!Environment.GetCommandLineArgs().Contains(PointerProbeArgument, StringComparer.OrdinalIgnoreCase) ||
             !NativeMethods.GetWindowRect(new WindowInteropHelper(this).Handle, out NativeRect frame))
         {
@@ -101,6 +104,25 @@ public partial class MainWindow : Window
         int top = frame.Top + (frame.Bottom - frame.Top - PointerProbeHeight) / 2;
         _pointerProbe = PointerProbeWindow.Open(
             left, top, PointerProbeWidth, PointerProbeHeight, OnProbePress, OnProbeText, OnProbeWheel, OnProbeHover);
+    }
+
+    // A modeless window owned by the main one and lying over all of it, on request only.
+    private void ShowCoveringToolWindow()
+    {
+        if (!Environment.GetCommandLineArgs().Contains(ToolWindowArgument, StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        Window tool = new()
+        {
+            Owner = this,
+            Title = ToolWindowTitle,
+            Left = Left,
+            Top = Top,
+            Width = ActualWidth,
+            Height = ActualHeight,
+        };
+        tool.Show();
     }
 
     private void OnProbeWheel(int vertical, int horizontal) =>
@@ -185,6 +207,17 @@ public partial class MainWindow : Window
             LastWpfChord.Text = FormatChord(Keyboard.Modifiers, key);
         }
     }
+
+    private void OnComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (LabCombo.SelectedItem is ComboBoxItem item)
+        {
+            ComboSelection.Text = $"Selected: {item.Content}";
+        }
+    }
+
+    private void OnContextItemClick(object sender, RoutedEventArgs e) =>
+        DropStatus.Text = "Context item chosen";
 
     private void AppendLog(string line)
     {

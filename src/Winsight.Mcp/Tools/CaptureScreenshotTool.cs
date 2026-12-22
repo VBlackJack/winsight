@@ -40,18 +40,21 @@ public static class CaptureScreenshotTool
                  "window unless allowOccluded=true; the invisible resize border of the window is left transparent " +
                  "(only the visible frame is copied, to its window-relative offset). " +
                  "Use windowTitle to target modal dialogs, popups, and secondary windows. " +
+                 "To save tokens, scale and region shrink the image; its pixels are then not window " +
+                 "coordinates: pass the returned captureId to click_point, hover_point or scroll_point. " +
                  "If outputPath is omitted, the file is written under WINSIGHT_OUTPUT_DIR " +
                  "(default %TEMP%\\winsight) with a timestamped name. " +
                  "Returns a text block with the OperationResult JSON (success/error; on success, data " +
-                 "carries { path, width, height, capturedAtUtc, window, captureSource, warning? }; warning starts with region_uniform " +
+                 "carries { path, width, height, capturedAtUtc, window, captureSource, warning?, scale?, region?, captureId?, hint? }; warning starts with region_uniform " +
                  "when the capture is a single color: check the application, for example a stale session, " +
                  "before concluding nothing is displayed) and, unless includeImage=false, " +
                  "the captured PNG as an inline image so you can see the UI directly without reading the file.")]
     public static CallToolResult CaptureScreenshot(
         WindowCapture capture,
         SessionTarget target,
-        [Description("Optional absolute output path. Defaults to a timestamped file under " +
-                     "WINSIGHT_OUTPUT_DIR (default %TEMP%\\winsight).")]
+        [Description("Optional absolute output path ending in .png; an existing file that is not a PNG " +
+                     "is not overwritten. Defaults to a timestamped file under WINSIGHT_OUTPUT_DIR " +
+                     "(default %TEMP%\\winsight).")]
         string? outputPath = null,
         [Description("Optional case-insensitive substring of the target window title. " +
                      "Use this to capture modal dialogs, popups, or secondary windows.")]
@@ -69,7 +72,12 @@ public static class CaptureScreenshotTool
                      "occludes the target window (default false). Minimized or invisible targets are still refused.")]
         bool allowOccluded = false,
         [Description("Target process id (from list_windows). Optional; falls back to the session default set by set_target.")]
-        int? processId = null)
+        int? processId = null,
+        [Description("Image scale, 0.1 to 1 (default 1).")]
+        double scale = CaptureImage.FullScale,
+        [Description("Optional area { x, y, width, height } of the window, in window pixels. Default: the whole window.")]
+        WindowRegion? region = null,
+        CaptureStore? captures = null)
     {
         return ToolSafety.SafeInvokeContent(() =>
         {
@@ -84,6 +92,21 @@ public static class CaptureScreenshotTool
                         {
                             Text = JsonSerializer.Serialize(
                                 OperationResult.Failure(sourceError!), JsonOptions.Default),
+                        },
+                    },
+                };
+            }
+            if (CaptureImage.ValidateScale(scale) is { } scaleError)
+            {
+                return new CallToolResult
+                {
+                    IsError = true,
+                    Content =
+                    {
+                        new TextContentBlock
+                        {
+                            Text = JsonSerializer.Serialize(
+                                OperationResult.Failure(scaleError), JsonOptions.Default),
                         },
                     },
                 };
@@ -112,7 +135,10 @@ public static class CaptureScreenshotTool
                 windowTitle,
                 mainWindow,
                 parsedSource,
-                allowOccluded);
+                allowOccluded,
+                region,
+                scale);
+            screenshot = Remember(screenshot, captures);
             string json = JsonSerializer.Serialize(OperationResult.OkWith(screenshot), JsonOptions.Default);
 
             CallToolResult result = new()
@@ -127,4 +153,7 @@ public static class CaptureScreenshotTool
             return result;
         });
     }
+
+    internal static ScreenshotResult Remember(ScreenshotResult screenshot, CaptureStore? captures) =>
+        CaptureStore.Remember(screenshot, captures);
 }

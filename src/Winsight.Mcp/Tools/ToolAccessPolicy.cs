@@ -91,7 +91,7 @@ internal static class ToolAccessPolicy
     /// a human is using the desktop, else null (proceed).
     /// </summary>
     public static OperationResult? GuardMutation(string action, object? preview) =>
-        GuardMutation(action, preview, UserActivityPolicy.CheckSessionLocked, UserActivityPolicy.CheckYield);
+        GuardMutation(action, preview, UserActivityPolicy.EvaluateSessionLock, UserActivityPolicy.EvaluateYield);
 
     internal static OperationResult? GuardMutation(
         string action,
@@ -101,6 +101,15 @@ internal static class ToolAccessPolicy
         DryRunMutation(action, preview) ??
         (checkSessionLocked() is { } sessionLocked ? OperationResult.Failure(sessionLocked) : null) ??
         (checkYield() is { } userActive ? OperationResult.Failure(userActive) : null);
+
+    internal static OperationResult? GuardMutation(
+        string action,
+        object? preview,
+        Func<SessionLockRefusal?> checkSessionLocked,
+        Func<YieldRefusal?> checkYield) =>
+        DryRunMutation(action, preview) ??
+        (checkSessionLocked() is { } sessionLocked ? UserActivityRefusals.ToResult(sessionLocked) : null) ??
+        (checkYield() is { } userActive ? UserActivityRefusals.ToResult(userActive) : null);
 
     public static bool TryAuthorizeLaunch(string executablePath, out string error)
     {

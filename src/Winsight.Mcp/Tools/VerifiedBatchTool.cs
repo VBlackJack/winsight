@@ -94,18 +94,20 @@ public static class VerifiedBatchTool
                 });
             }
 
-            if (UserActivityPolicy.CheckSessionLocked() is { } sessionLocked)
+            if (store.Services.EvaluateSessionLock() is { } sessionLocked)
             {
-                return VerifiedSceneTool.Serialize(OperationResult.Failure(sessionLocked));
+                return VerifiedSceneTool.Serialize(UserActivityRefusals.ToResult(sessionLocked));
             }
-            if (!backgroundOnly && UserActivityPolicy.CheckYield() is { } userActive)
+            if (!backgroundOnly && store.Services.EvaluateYield() is { } userActive)
             {
+                OperationResult refused = UserActivityRefusals.ToResult(userActive);
                 return VerifiedSceneTool.Serialize(new
                 {
                     status = "blocked",
                     verified = false,
-                    message = userActive,
-                    hint = AgentFailure.BuildHint("run_verified_steps", "blocked", userActive, store.Services.Memory),
+                    message = refused.Error,
+                    hint = AgentFailure.BuildHint("run_verified_steps", "blocked", refused.Error!, store.Services.Memory),
+                    data = refused.Data,
                 });
             }
 
@@ -219,7 +221,7 @@ public static class VerifiedBatchTool
                 results,
                 nextObservation,
             });
-        });
+        }, cancellationToken: cancellationToken);
 
     internal static string? ValidateStep(VerifiedBatchStep step)
     {

@@ -52,7 +52,7 @@ public class AssertScenarioTests
         {
             var stateReader = new ElementStateReader();
             OperationResult appeared = new ElementWaiter().Wait(
-                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             var target = new SessionTarget();
@@ -69,7 +69,7 @@ public class AssertScenarioTests
                     new BatchStep("click", AutomationId: IncrementButtonId),
                     new BatchStep("assert", Label: "count-is-1",
                         AutomationId: CountLabelId, Operator: "contains", ExpectedValue: "1"),
-                });
+                }, cancellationToken: TestContext.Current.CancellationToken);
             using (JsonDocument okDoc = JsonDocument.Parse(okJson))
             {
                 okDoc.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
@@ -83,7 +83,7 @@ public class AssertScenarioTests
                 {
                     new BatchStep("assert", Label: "wrong",
                         AutomationId: CountLabelId, Operator: "equals", ExpectedValue: "Count: 999"),
-                });
+                }, cancellationToken: TestContext.Current.CancellationToken);
             using (JsonDocument failDoc = JsonDocument.Parse(failJson))
             {
                 failDoc.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();

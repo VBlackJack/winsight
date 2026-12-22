@@ -51,7 +51,7 @@ public class WindowCatalogScenarioTests
             var discovery = new WindowDiscovery();
 
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             // Before the dialog, the process exposes a single main window.
@@ -65,7 +65,7 @@ public class WindowCatalogScenarioTests
             openDialog.Success.Should().BeTrue(openDialog.Error);
             OperationResult dialogShown = waiter.Wait(
                 process.Id, new ElementLocator(AutomationId: NoteInputId), WaitCondition.Exists,
-                windowTitle: DialogTitleFragment);
+                windowTitle: DialogTitleFragment, cancellationToken: TestContext.Current.CancellationToken);
             dialogShown.Success.Should().BeTrue(dialogShown.Error);
 
             // The per-process listing now surfaces the dialog, classified and modal.

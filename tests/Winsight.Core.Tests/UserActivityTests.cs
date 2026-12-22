@@ -568,6 +568,27 @@ public sealed class UserActivityTests
 
         public void RecordHuman(uint tick) => _ledger = _ledger with { HasHuman = true, HumanTick = tick };
 
+        public LedgerState Ledger => _ledger;
+
+        public void MarkInjectionStart(uint tick, uint? settledTick) => _ledger = _ledger with
+        {
+            HasInjection = true,
+            InjectionActive = true,
+            InjectionStartTick = tick,
+            HasSettled = settledTick is not null,
+            SettledTick = settledTick ?? _ledger.SettledTick,
+        };
+
+        public void MarkInjectionEnd() =>
+            _ledger = _ledger with { InjectionActive = false, InjectionEndTick = _tick };
+
+        public void RecordDispatch(uint startTick, uint endTick) => _ledger = _ledger with
+        {
+            HasDispatch = true,
+            DispatchStartTick = startTick,
+            DispatchEndTick = endTick,
+        };
+
         public ForegroundWindowInfo? ReadForeground(IReadOnlyCollection<int>? revealTitleFor) => null;
 
         public SessionLockReading ReadSessionLock() => new(SessionLocked, SessionLockSource);
@@ -575,6 +596,10 @@ public sealed class UserActivityTests
         public CursorPoint? ReadCursorPosition() => Cursor;
 
         public HookInputState ReadHookState() => HookState;
+
+        public SilentWait Wait { get; } = new();
+
+        public uint? SilentWaitSince => Wait.Since;
 
         public void Sleep(int milliseconds)
         {

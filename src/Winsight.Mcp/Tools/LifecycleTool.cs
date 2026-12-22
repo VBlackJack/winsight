@@ -28,11 +28,13 @@ public static class LifecycleTool
     [Description("Start an application and wait until its window is actually present before returning, " +
                  "so you never race a still-initializing UI. Automatically binds the launched process as the " +
                  "session target unless setAsTarget=false, so follow-up tools need no set_target call. " +
+                 "targetSet=false with targetError means the target was refused and none is set. " +
                  "Returns an OperationResult whose data carries the new processId and a classified window " +
                  "descriptor (kind, bounds, etc.) ready to drive, with no follow-up list_windows/poll needed. " +
                  "When a stub launcher or app execution alias exits with code 0 and hands off to another " +
-                 "process (for example Windows 11 Notepad), binds to the newly appeared window and reports " +
-                 "handedOffToProcessId. Fails if the process exits with a non-zero code or no window appears within the timeout.")]
+                 "process (for example Windows 11 Notepad), binds to a new window matching the title, executable " +
+                 "name or package and reports handedOffToProcessId. A handoff_unconfirmed failure means the app " +
+                 "was started but not identified: use set_target on one of data.candidates, do not relaunch.")]
     public static string LaunchApp(
         AppLauncher launcher,
         SessionTarget target,
@@ -53,28 +55,39 @@ public static class LifecycleTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (ToolAccessPolicy.GuardMutation("launch_app", new { path, arguments, workingDirectory }) is { } gated)
-            {
-                return JsonSerializer.Serialize(gated, JsonOptions.Default);
-            }
+            // Authorized first, so a dry run never previews a launch the real call would refuse.
             if (!ToolAccessPolicy.TryAuthorizeLaunch(path, out string policyError))
             {
                 return JsonSerializer.Serialize(OperationResult.Failure(policyError), JsonOptions.Default);
+            }
+            if (ToolAccessPolicy.GuardMutation("launch_app", new { path, arguments, workingDirectory }) is { } gated)
+            {
+                return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
             OperationResult result = launcher.Launch(
                 path, arguments, workingDirectory, waitForWindowTitle, timeoutMs);
             if (result.Success && result.Data is LaunchResult launched)
             {
+                bool targetSet = false;
+                string? targetError = null;
                 if (setAsTarget)
                 {
-                    target.TrySet(launched.ProcessId, out _);
+                    targetSet = target.TrySet(launched.ProcessId, out string refusal);
+                    if (!targetSet)
+                    {
+                        // Keeping the old target would let the next call act on the wrong application.
+                        target.ClearDefault();
+                        targetError = $"{refusal} The previous session target was cleared.";
+                    }
                 }
 
                 IReadOnlyList<string> matchingProfiles = profiles.FindMatchingNames(launched.ProcessId);
-                if (matchingProfiles.Count > 0)
+                result = OperationResult.OkWith(launched with
                 {
-                    result = OperationResult.OkWith(launched with { MatchingProfiles = matchingProfiles });
-                }
+                    MatchingProfiles = matchingProfiles.Count > 0 ? matchingProfiles : null,
+                    TargetSet = targetSet,
+                    TargetError = targetError,
+                });
             }
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
@@ -82,8 +95,9 @@ public static class LifecycleTool
 
     [McpServerTool(Name = "close_app", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Close a process by id. By default requests a graceful shutdown (CloseMainWindow) and " +
-                 "reports stillRunning if it does not exit within the grace window; set force=true to " +
-                 "kill the process tree immediately. Returns an OperationResult; a process that is " +
+                 "fails with still_running and the process's blockingWindows (modal first) if it does not " +
+                 "exit within timeoutMs; set force=true to kill the process tree immediately. " +
+                 "access_denied means the process is out of reach (usually elevated). A process that is " +
                  "already gone is reported as success.")]
     public static string CloseApp(
         AppLauncher launcher,
@@ -91,7 +105,9 @@ public static class LifecycleTool
         [Description("Kill the process tree immediately instead of requesting a graceful close.")]
         bool force = false,
         [Description("Process id to close (from launch_app or list_windows). Optional; falls back to the session default set by set_target.")]
-        int? processId = null)
+        int? processId = null,
+        [Description("Milliseconds to wait for a graceful close. Default 5000; 1 to 30000.")]
+        int timeoutMs = AppLauncher.DefaultCloseGraceMs)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -99,11 +115,11 @@ public static class LifecycleTool
             {
                 return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
             }
-            if (ToolAccessPolicy.GuardMutation("close_app", new { processId = pid, force }) is { } gated)
+            if (ToolAccessPolicy.GuardMutation("close_app", new { processId = pid, force, timeoutMs }) is { } gated)
             {
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
-            OperationResult result = launcher.Close(pid, force);
+            OperationResult result = launcher.Close(pid, force, timeoutMs);
             if (result.Success && target.ProcessId == pid)
             {
                 target.Clear();

@@ -171,7 +171,7 @@ public sealed class AuditSafetyScenarioTests : IDisposable
             grounder, new WindowCapture(), new ActionInvoker(), new SessionTarget(), "increment", windowTitle: MainTitle, act: "single", processId: process.Id, cancellationToken: TestContext.Current.CancellationToken);
         using JsonDocument result = JsonDocument.Parse(json);
         result.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(json);
-        new ElementWaiter().Wait(process.Id, new ElementLocator(Name: "Count: 1"), WaitCondition.Exists)
+        new ElementWaiter().Wait(process.Id, new ElementLocator(Name: "Count: 1"), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken)
             .Success.Should().BeTrue();
     }
 
@@ -185,7 +185,7 @@ public sealed class AuditSafetyScenarioTests : IDisposable
             new BatchStep("click", AutomationId: "IncrementButton"),
             new BatchStep("wait", Name: "Count: 1", Condition: "exists"),
             new BatchStep("screenshot", WindowTitle: MainTitle),
-        }, processId: process.Id);
+        }, processId: process.Id, cancellationToken: TestContext.Current.CancellationToken);
         using JsonDocument result = JsonDocument.Parse(json);
         result.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(json);
         JsonElement steps = result.RootElement.GetProperty("steps");

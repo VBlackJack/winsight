@@ -19,6 +19,48 @@ implementation throws and converts it into that shape, so a single rogue
 exception cannot tear down the host process or kill the rest of the agent's
 session.
 
+## Call contract
+
+Arguments are checked against the tool input schema before the tool runs.
+
+- An unknown argument (at any depth, for example `steps[2].dryRun`) is refused
+  with `unknown_argument` by a tool that is not read-only: nothing is executed.
+  A read-only tool runs and appends a second text block
+  `{ "warning": { "code": "unknown_argument_ignored", ... } }`.
+- A missing required argument or a wrong type is refused with
+  `invalid_arguments`.
+- A refusal is `{ success: false, error, data: { code, path, expected,
+  received, suggestion, accepted } }` with `isError: true`. `received` is the
+  JSON type, never the value.
+- Accepted without loss: a name differing only by case; a number where only a
+  string is accepted; `"true"`, `"false"` or an exact number sent as a string; an
+  array or object sent as a JSON string; a list of strings for
+  `launch_app.arguments`.
+- In a `region`, `x` and `y` may be omitted (0). The members of an
+  `ignoreRegions` entry may all be omitted (0).
+
+When a tool throws, the failure also carries `data: { code, cause }`. `code` is
+the `some_code:` prefix of the message when it has one, else `element_gone`,
+`element_disabled`, `no_clickable_point`, `timeout`, `access_denied`,
+`invalid_arguments` or `unexpected_error`. `cause` is the exception type and
+HRESULT. A failed `run_steps` step that threw carries the same two fields.
+Tools that return image content (`capture_screenshot`, `capture_scene`,
+`compare_visual_baseline`) report the message only.
+
+## Cancellation and call cap
+
+When the client cancels a request, waiting tools stop polling and `run_steps` /
+`replay_steps` start no further step. Input already sent is not undone.
+
+Some clients give up on a request after 60 s. Set `WINSIGHT_MAX_CALL_MS` (1000
+or more; unset, `0` or invalid means no cap) to answer before that:
+`wait_for_user_idle`, `wait_for_element`, `wait_any`, `wait_for_visual_change`,
+`wait_for_visual_stable` and `click_and_wait` stop at the cap when asked for
+longer and fail with `call_capped:` and `data: { code: "call_capped", waitedMs,
+requestedMs, retryable: true, retryWith?, last? }`. This is not `timed_out`: the
+requested time has not elapsed. `run_steps` and `replay_steps` use the cap as
+their budget when `maxDurationMs` is omitted, so they report `timedOut`.
+
 ## Session target (`set_target` / `get_target` / `clear_target`)
 
 Every process-scoped tool takes `processId`, but you do not have to repeat it on
@@ -176,10 +218,15 @@ click, type, select, or hover.
 | `condition` | string | `stable_for` | Wait condition after the click |
 | `expectedValue` | string? | null | Required for `value_equals` / `value_contains` |
 | `waitAutomationId` / `waitName` / `waitControlType` | locator fields | click locator | Optional distinct wait target |
+| `expectedCount` / `childControlType` | int? / string? | null | As for `wait_for_element` with `child_count` |
 | `timeoutMs` | int? | default wait timeout | Wait budget |
 | `stableForMs` | int? | `350` for `stable_for`, capped by `timeoutMs` | Required unchanged-state duration |
 | `windowTitle` | string? | null | Scope to a window title substring |
 | `processId` | int? | session target | Target process |
+
+The wait arguments are validated before the click: a bad condition sends no
+input. Under a call cap, the failure says the click was already sent and names
+`wait_for_element` in `retryWith`; do not call `click_and_wait` again.
 
 #### `type_and_assert`
 
@@ -220,7 +267,9 @@ By default Winsight attributes input by time without installing a global
 low-level hook (which endpoint security products may flag). Every Winsight
 process in the Windows session records the window of each injection in a shared
 ledger; input inside that window (plus 50 ms) is Winsight's, anything else is
-human. If phantom input keeps resetting `humanIdleMs`, inspect `diagnostics`
+human. The ledger also brackets each send: when the next action starts, a last
+input that sits beside the latest send stays Winsight's, so its own input does
+not turn into a person's and refuse the following action. If phantom input keeps resetting `humanIdleMs`, inspect `diagnostics`
 (`cursorMoved`, `recentInputs`, `inputKind`), or set `WINSIGHT_INPUT_HOOK=1` in
 the server environment to enable the opt-in `WH_MOUSE_LL` / `WH_KEYBOARD_LL`
 hook (checks `LLMHF_INJECTED` / `LLKHF_INJECTED` without recording key codes or
@@ -234,6 +283,9 @@ silently. On hosts with a hardware USB mouse jiggler, set
 movements are classified as `periodic_micro_move` and do not reset
 `humanIdleMs`; keyboard input, clicks, and larger moves always count as `human`.
 
+With `WINSIGHT_ALLOWED_PROCESS_*` set, a title is never returned for a process
+outside the allow-list, even when its id is passed as `processId`.
+
 ## `wait_for_user_idle`
 
 Wait until nobody has used the mouse or keyboard for `idleMs`, Winsight's own
@@ -244,12 +296,15 @@ input excluded, or until the full `timeoutMs` elapses. Read-only.
 | `idleMs`    | int  | yes      | Required quiet period, 1 to 600000 |
 | `timeoutMs` | int  | yes      | Maximum wait, 0 to 600000; 0 checks once |
 | `processId` | int? | no       | As for `get_user_activity` |
+| `includeDiagnostics` | bool | no | Default `false`: `activity.diagnostics` is omitted on success, and on timeout is returned without `inputContext` and `recentInputs`. `true` returns it whole, as `get_user_activity` does |
 
 **Returns** - `{ idle, waitedMs, idleMs, activity }`, where `activity` is a
 `get_user_activity` snapshot and `waitedMs` is the full end-to-end wait
 duration. On timeout the call fails with `timed_out` and the same data. After a
 `user_active` refusal, call `wait_for_user_idle` with a real timeout (for
 example `idleMs=3000, timeoutMs=30000`), then `observe_scene`, then act.
+
+Cancellation and [the call cap](#cancellation-and-call-cap) apply.
 
 ## `launch_app`
 
@@ -263,10 +318,11 @@ without a follow-up `list_windows`/poll.
 | Name                 | Type    | Required | Description                                                            |
 | -------------------- | ------- | -------- | --------------------------------------------------------------------- |
 | `path`               | string  | yes      | Absolute path to the executable to launch                             |
-| `arguments`          | string? | no       | Command-line arguments                                                |
+| `arguments`          | string? | no       | Command-line arguments. A list of strings is also accepted: it is quoted into one command line, reported in a second text block |
 | `workingDirectory`   | string? | no       | Working directory; defaults to the executable's own directory         |
 | `waitForWindowTitle` | string? | no       | Case-insensitive substring of the window title to wait for. When omitted, waits for the process's main window |
 | `timeoutMs`          | int     | no       | Max wait for the window. Default 15000; max 120000                    |
+| `setAsTarget`        | bool    | no       | Bind the launched process as the session target. Default true         |
 
 **Returns**: `OperationResult` wrapping a `LaunchResult`:
 
@@ -283,22 +339,61 @@ without a follow-up `list_windows`/poll.
       "isForeground": true,
       "x": 750, "y": 400, "width": 420, "height": 280,
       "kind": "main", "className": "HwndWrapper[...]", "ownerHandle": 0, "isModal": false
-    }
+    },
+    "targetSet": true
   }
 }
 ```
 
+`targetSet` says whether the launched process is now the session target. It is
+`false` with `setAsTarget=false`. It is also `false`, with `targetError`, when
+the access policy refuses the new process: the previous session target is then
+cleared (named aliases are kept), so nothing acts on the wrong application.
+The executable allow-list is checked before the dry-run preview, so a preview
+never succeeds for a launch that would be denied.
+
 The call fails explicitly when the executable is missing, the process exits
-during startup (the exit code is reported), or no matching window appears within
-`timeoutMs`.
+during startup with a non-zero code (the exit code is reported), or no matching
+window appears within `timeoutMs`.
+
+Each of these failures carries a `data.code`:
+
+| `code` | Other `data` fields |
+| ------ | ------------------- |
+| `executable_not_found` | none |
+| `start_failed` | none |
+| `exited_during_startup` | `processId`, `exitCode` |
+| `window_timeout` | `processId`, `stillRunning: true`, `retryable: false`: the process was left running, so use `processId` rather than launching it again |
+
+A process that exits with code `0` before showing a window is treated as a stub
+launcher or app execution alias that hands off to another process. A new window
+is bound, and `handedOffToProcessId` reported, only when it can be tied to the
+application: its title contains `waitForWindowTitle` when given; otherwise its
+process name equals the executable name, or its process belongs to the same
+package as the launched execution alias, or a word of its title starts with the
+executable name. When new windows appeared but none qualifies, the call fails with
+`handoff_unconfirmed` and binds nothing:
+
+```json
+{
+  "code": "handoff_unconfirmed",
+  "launched": true,
+  "retryable": false,
+  "candidates": [{ "processId": 5200, "processName": "Updater", "windowHandle": 1247868 }]
+}
+```
+
+The application was started, so calling `launch_app` again would start a second
+one: pick the right process with `set_target`. Candidates carry no window title.
 
 ## `close_app`
 
 Close a process by id. By default this requests a graceful shutdown
-(`CloseMainWindow`) and waits up to five seconds. If the application remains
-open, the call returns a failure with `stillRunning: true` and `closeRequested`.
-Complete any save confirmation before retrying. Only `force=true` kills the
-process tree; a graceful request never escalates to a kill.
+(`CloseMainWindow`) and waits up to `timeoutMs` (five seconds by default). If
+the application remains open, the call fails with `still_running` and lists the
+windows that may be holding it. Complete any save confirmation before retrying.
+Only `force=true` kills the process tree; a graceful request never escalates to
+a kill.
 
 **Parameters**
 
@@ -306,10 +401,34 @@ process tree; a graceful request never escalates to a kill.
 | ----------- | ---- | -------- | ------------------------------------------------------ |
 | `processId` | int  | yes      | Process id to close (from `launch_app` or `list_windows`) |
 | `force`     | bool | no       | Kill the process tree immediately                      |
+| `timeoutMs` | int  | no       | Grace period of a graceful close. Default 5000; 1 to 30000 |
 
 **Returns**: `OperationResult` whose `data` reports `processId` and whether the
 process was force-killed; a process that is already gone is reported as success
-(`alreadyExited: true`).
+(`alreadyExited: true`). `treeIncomplete: true` on a forced close means the
+process ended but some of its descendants could not be terminated.
+
+A graceful close that does not finish returns:
+
+```json
+{
+  "code": "still_running",
+  "processId": 14820,
+  "stillRunning": true,
+  "closeRequested": true,
+  "forced": false,
+  "blockingWindows": [
+    { "windowHandle": 1247870, "title": "Save changes?", "kind": "dialog", "isModal": true }
+  ]
+}
+```
+
+`blockingWindows` holds the visible windows of that process only, modal ones
+first. `closeRequested: false` means there was no window that could take the
+request (for example because a modal dialog disables the main window), and the
+call did not wait. `access_denied` means Winsight may not close or query the
+process, usually because it is elevated; `close_failed` covers any other
+Windows error.
 
 ## `list_windows`
 
@@ -366,6 +485,9 @@ action that may open a dialog or menu; pick the entry whose `kind` is `dialog`
 `capture_screenshot`, etc. to it with `windowTitle`. The topmost overlay is the
 first matching entry, since the list is ordered front-to-back.
 
+With `WINSIGHT_ALLOWED_PROCESS_*` set, the titles of processes outside the
+allow-list are withheld even with `includeTitles=true`.
+
 ## Locator semantics (shared by the UIA tools)
 
 `click_element`, `type_text`, `select_item`, `get_element_state`,
@@ -400,7 +522,8 @@ All provided criteria combine with AND. At least one criterion other than
 - **Descendant text**: `descendantText` checks descendants up to depth 5.
   It targets WPF controls whose parent exposes a non-human `Name`
   (for example a view-model type name) while the useful label is carried
-  by a child `TextBlock` or value-bearing descendant.
+  by a child `TextBlock` or value-bearing descendant. Only elements accepted by the
+  other criteria are searched, and the search stops at the first hit.
 - **Off-screen elements** are scrolled into view (ScrollItem pattern)
   before any physical mouse action.
 
@@ -499,6 +622,10 @@ ready to feed `click_element` / `type_text` / `select_item`:
 The walk is breadth-first over the process windows, so a `controlType=...
 index=N` recommendation uses the same index the locator tools do.
 
+Beside `data`, `truncated` says the list is partial and `truncationReason`
+why: `max_results`, `time_budget` or `com_error` (part of the tree could not be
+read).
+
 ## `snapshot_ui` / `diff_ui`
 
 The feedback sense: see what an action changed without re-inspecting everything.
@@ -543,10 +670,13 @@ captures a baseline and returns `verdict: "baseline_captured"`.
 }
 ```
 
-`verdict` is `no_change` when nothing differs. Windows are matched by handle;
+`verdict` is `no_change` when nothing differs and both captures were complete. Windows are matched by handle;
 elements by a stable key (window + unique AutomationId, else control type + name,
 with duplicate occurrences matched in order); persisting elements are compared on
 name, value, toggle, selection, enabled, and visible.
+
+`data.truncated` and `data.truncationReason` report a partial capture on either
+side; the verdict is then `inconclusive` instead of `no_change`.
 
 ## `click_element`
 
@@ -570,6 +700,21 @@ and click it.
 
 **Resolution order** (`single`): Invoke pattern → Toggle pattern → mouse
 click on center. `double` and `right` are always physical mouse actions.
+
+**Physical click checks** - `double`, `right`, and `single` on an element
+without Invoke or Toggle are sent only when they reach the element. The root
+window under the point must be the one hosting the element. A window linked to
+it by the owner chain is accepted only when UI Automation reports the element,
+or one of its descendants, at that point: a popup of the element's window
+passes, a dialog, drop-down or menu covering the element does not. This is
+checked before the pointer moves and again after it settles, and the pointer is
+read once more just before the press. Refusals: `point_occluded` (`data`:
+`occluderHandle`, `occluderProcessId`, `occluderProcessName`; the advice names
+a modal dialog when the element's window is disabled),
+`element_has_no_bounds` and `point_off_desktop`. Invoke and Toggle are not
+checked, so they still work on a covered or minimized window. The
+`right_click`, `double_click` and `drag_to` actions of `act_verified` follow
+the same rule.
 
 **Returns**: `OperationResult`:
 
@@ -608,6 +753,18 @@ on it.
 | `allowOutOfWindow` | bool   | no       | With `coordinateSpace=screen`, allow points outside the target window bounds. Default false. |
 | `focusWindow`     | bool    | no       | Raise the target window and verify it owns the foreground before the point is validated. Default false. |
 | `settleMs`        | int?    | no       | Milliseconds the pointer rests on the point before the press, 0 to 2000. Default 150. |
+| `captureId`       | string? | no       | `captureId` of a scaled or cropped `capture_screenshot`: `x,y` are then pixels of that image |
+
+**Pixels of a smaller capture** - with `captureId`, the server converts `x,y`
+(the center of that image pixel) into window coordinates and sends the input to
+the captured window, even if it has moved. Refused, with nothing sent:
+`coordinateSpace=screen` (`invalid_arguments`); a pixel outside the image
+(`point_out_of_bounds`, `data.width` / `data.height` of the image);
+`capture_unknown` when the id is unknown or expired (the last 64 captures are
+kept, per server); `capture_stale` when the capture no longer describes the
+target, with `data.reason` `window_closed`, `process_changed`,
+`window_resized` or `window_title` (`windowTitle` given and not matching the
+captured window). Both carry `data.code` and `data.captureId`.
 
 `coordinateSpace=window` interprets `x,y` in the target window's coordinate
 space, the **same origin as a full-window screenshot**, so the `x,y` returned
@@ -651,6 +808,13 @@ including another window of the same process, is refused. With
 `send_key_chord` and `drag`), its frame is resolved again, and the call fails
 if the window changed while it was raised.
 
+**Refusals** - a covered point fails with `point_occluded`; `data` gives
+`occluderHandle`, `occluderProcessId` and `occluderProcessName` (never the
+window title). A window-relative point outside the window fails with
+`point_out_of_bounds` and `data.width` / `data.height`. `scroll_point` and
+`hover_point` do the same. Two separate clicks at one place are spaced past the
+double-click time, so they never merge into a double click.
+
 **Returns**: `OperationResult` whose `data` reports the absolute screen point
 that was clicked:
 
@@ -672,7 +836,7 @@ the window size, so the agent can correct the coordinate.
 Turn the mouse wheel, or rest the pointer, at a coordinate, for lists, canvases
 and hover effects that UI Automation cannot reach. Both take the `click_point`
 parameters except `clickStyle` (`x`, `y`, `windowTitle`, `coordinateSpace`,
-`allowOutOfWindow`, `focusWindow`, `settleMs`, `processId`) and run the same
+`allowOutOfWindow`, `focusWindow`, `settleMs`, `captureId`, `processId`) and run the same
 checks: the point must reach a visible target window, and the pointer settles
 on it and is read back before anything else happens.
 
@@ -705,6 +869,13 @@ synthetic keyboard input into WebView2 has crashed `ctfmon`, the text input
 host. Use `type_into_webview` (CDP) for web content; see `get_focused_element`
 for the detection signals.
 
+**Keyboard fallback** - after focusing the element, typing starts only when its
+window is in the foreground, or a window that owns it (a popup that does not
+take activation), checked again before every character. A dialog the
+application opens over it while typing stops the typing. Otherwise the call fails with
+`foreground_changed` and `data.sentCharacters` / `data.totalCharacters`. Pass
+`focusWindow=true` to raise the window.
+
 **Returns**: `OperationResult` (same shape as `click_element`).
 
 ## `send_key_chord`
@@ -719,6 +890,15 @@ then send a keyboard chord through `SendInput`. This tool does not use
 | `chord`       | string  | yes      | Chord such as `Ctrl+Shift+N`, `Alt+F4`, `Ctrl+Enter` |
 | `windowTitle` | string? | no       | Scope focus to windows whose title contains this text |
 | `allowWebView2Input` | bool | no    | Send even when keyboard focus is inside a WebView2 surface (default false) |
+
+Raising a window (here and in every tool that does it) restores it only when it
+is minimized: a maximized window stays maximized. A busy window is waited for up
+to 5 seconds; one that still does not answer messages is refused with
+`target_not_responding`, and one that stays minimized
+with `window_not_restored`. When that wait happened, the session lock and
+`WINSIGHT_YIELD_TO_USER_MS` are checked again before the foreground is taken:
+input from a person that arrived meanwhile refuses the call with `user_active` and its usual
+`data`.
 
 The focus step restores the selected window (an open tooltip or menu is
 skipped, see `inspect_ui_tree`), calls `SetForegroundWindow`, then polls
@@ -752,6 +932,10 @@ receives Ctrl+PageUp instead of Ctrl+Shift+PageUp. The WPF lab sample
   }
 }
 ```
+
+If the focused element cannot be read, nothing is sent and the call fails with
+`focus_unknown:`, since the WebView2 check cannot be applied. With
+`allowWebView2Input=true` that check is not needed and the input is sent.
 
 ## `get_focused_element`
 
@@ -902,20 +1086,66 @@ Each end is either an element or a point:
 | `allowOutOfWindow` | bool | Let the target lie outside the target process windows (drop into another application) |
 | `windowTitle` | string? | Scope element lookup and window-relative points |
 
-The target window is brought to the foreground first (an open tooltip or menu
-is skipped), since a window left on top of it would swallow the press. Both
-points must then reach a window of the target process (checked with
-`WindowFromPoint`) unless `allowOutOfWindow` releases the target check. As
-with `click_point`, a cross-process child hosted by that window (a WebView2
-surface) belongs to it.
+The source's window is brought to the foreground first (an open tooltip or menu
+is skipped), since a window left on top of it would swallow the press. An
+element end must then be reached as for `click_element`; a window-relative
+point must reach the very window it refers to; a screen point must reach a
+window of the target process. A cross-process child hosted by that window (a
+WebView2 surface) belongs to it. `allowOutOfWindow` releases the check of the
+target end.
 Verify the outcome with `wait_for_element` or `get_element_state`: the
 application decides what a drop means.
+
+The button is pressed only after the pointer reached the source and the source
+was checked again; otherwise nothing is pressed (`cursor_moved`,
+`move_not_applied` or `point_occluded`).
 
 **Returns**
 
 ```json
 { "success": true, "data": { "fromX": 2162, "fromY": 410, "toX": 1926, "toY": 410, "moves": 15 } }
 ```
+
+## `select_file_dialog`
+
+Enters a path in an open Windows Open, Save or folder dialog of the target
+process and confirms it.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `filePath` | string | yes | Full path or file name, without control characters. |
+| `dialogTitle` | string | no | Title substring. A `#32770` window wins over other matches. |
+| `timeoutMs` | int | no | Wait for the dialog to close after each confirm, 1..30000 (default 5000). |
+| `processId` | int | no | Falls back to `set_target`. |
+
+The dialog is chosen among the process windows (class `#32770` first, and among
+them the first that holds a file name input, so a message box is not taken for
+the file dialog) and then addressed by its window handle. A dialog disabled by a
+question or message box in front of it is not written to. Two routes are tried:
+
+1. `background`: the file name input is set through the UI Automation Value
+   pattern, read back, and the confirm button is invoked. No focus, no input.
+2. `focused`: only if that did not close the dialog. The dialog is brought to the
+   foreground; if the value still cannot be set, the path is typed, and typing
+   stops as soon as the dialog is no longer the foreground window. This route is
+   skipped when the confirm raised a new dialog (overwrite question, error).
+
+A success carries `method` (`background` or `focused`), `windowHandle`,
+`dialogTitle`, `filePath`, `closed` and `elapsedMs`. A failure carries
+`data.code`:
+
+| Code | Meaning |
+| --- | --- |
+| `dialog_not_found` | No file dialog is open in the target process. |
+| `dialog_blocked` | A box in front of the dialog must be answered first. |
+| `filename_not_accepted` | No file name input, it did not take focus, or it holds another value. |
+| `foreground_changed` | The dialog could not be kept in the foreground. |
+| `dialog_still_open` | The dialog did not close, or its button could not be pressed. |
+
+Except for `dialog_not_found`, the data also lists `windows` (the windows now
+open for the target process), `windowHandle` (the file dialog, to tell it from a
+box in `windows`) and `currentValue` (the content of the file name input, when
+readable).
 
 ## `manage_window`
 
@@ -1039,6 +1269,12 @@ timeout failures):
 }
 ```
 
+`not_exists` succeeds only when the UI Automation walk was complete and matched
+nothing. An incomplete walk is retried, and the timeout error says when it never
+completed. An element whose password flag cannot be read is treated as a
+password field: no value is returned. See
+[Cancellation and call cap](#cancellation-and-call-cap).
+
 ## `assert_element`
 
 Assert a condition on a located element and get a clear pass/fail: an immediate
@@ -1104,7 +1340,7 @@ in the journal.
 | `action`      | Maps to              | Step-specific fields                                            |
 | ------------- | -------------------- | -------------------------------------------------------------- |
 | `click`       | `click_element`      | `clickStyle`                                                   |
-| `click_point` | `click_point`        | `x`, `y`, `clickStyle`, `coordinateSpace`, `allowOutOfWindow`, `focusWindow`, `settleMs` |
+| `click_point` | `click_point`        | `x`, `y`, `clickStyle`, `coordinateSpace`, `allowOutOfWindow`, `focusWindow`, `settleMs`, `captureId` |
 | `type`        | `type_text`          | `text`, `focusWindow`                                          |
 | `scroll_point` | `scroll_point`     | `x`, `y`, `delta`, `horizontal`, and the `click_point` fields except `clickStyle` |
 | `hover_point` | `hover_point`        | `x`, `y`, `holdMs`, and the `click_point` fields except `clickStyle` |
@@ -1117,7 +1353,15 @@ in the journal.
 | `wait_visual_stable` | `wait_for_visual_stable` | `region`, `threshold`, `localThreshold`, `stableComparisons`, `timeoutMs`, `pollIntervalMs` |
 | `assert`      | `assert_element`     | `operator`, `expectedValue`: immediate pass/fail; a failing assert fails the step. Operator `text_visible` reads `expectedValue` with OCR inside `region` |
 | `get_state`   | `get_element_state`  | (locator only)                                                |
-| `screenshot`  | `capture_screenshot` | `outputPath` (a timestamped default is used when omitted)      |
+| `screenshot`  | `capture_screenshot` | `outputPath` (a timestamped default is used when omitted), `scale`, `region` |
+
+**Smaller captures in a batch** - `click_point`, `scroll_point` and `hover_point`
+steps accept `captureId`, with the same conversion and refusals as
+[`click_point`](#click_point). It is resolved when the step runs, so a window
+moved by an earlier step is followed; a dry run validates it too. A `screenshot`
+step accepts `scale` and `region` and returns a `captureId` in its data. That id
+serves a later call: a step cannot refer to a capture taken earlier in the same
+batch.
 
 A `wait_visual_change` step that follows a screen-changing step compares
 against a capture the runner takes just before that step, so a change faster
@@ -1196,6 +1440,13 @@ managed process) and adds a short settle/drain overhead.
 }
 ```
 
+**Waits and refusals** - a `wait` with condition `child_count` takes
+`expectedCount` and optionally `childControlType`; a wait with missing arguments
+is refused before it runs. A waiting step is shortened to what remains of
+`maxDurationMs`, and its error says that the batch budget cut it. A step refused
+with `user_active` carries `data: { code, humanIdleMs, retryAfterMs,
+suggestedTool, suggestedArgs }`; `session_locked` carries `data: { code, source }`.
+
 ## `replay_steps`
 
 Replay a `run_steps` artifact. It is a dry run by default so an agent can
@@ -1209,6 +1460,11 @@ inspect the recorded actions without repeating clicks or keystrokes.
 
 The return shape is the same `BatchResult` as `run_steps` and writes a new replay
 artifact for the replay attempt.
+
+An explicit `processId` replaces only the steps recorded for the trace's default
+process; steps aimed at other processes keep theirs. When the trace has no
+default and targets several processes, the call fails with
+`replay_target_ambiguous` and `data: { code, processIds }`.
 
 ## `read_managed_state`
 
@@ -1263,6 +1519,19 @@ result is often a black rectangle.
 | `mainWindow`  | bool   | no       | Capture the process main window even when a dialog or overlay is on top of it; ignored with `windowTitle` |
 | `captureSource` | string | no     | `window` (default, `PrintWindow` on one HWND) or `screen` (DWM-composited desktop rectangle of the target window bounds, so floating popups, menus, dropdowns, and tooltips appear while keeping window-relative coordinates for `click_point`) |
 | `allowOccluded` | bool | no       | When `captureSource="screen"`, allow capturing even when another process window occludes the target window (default `false`). Minimized, cloaked, or hidden targets are still refused. |
+| `scale`       | number | no       | Image scale, 0.1 to 1 (default 1), high-quality downscale of the image written and returned |
+| `region`      | object | no       | `{ x, y, width, height }` in window pixels, inside the window. Default: the whole window |
+
+**Smaller captures** - with `scale` below 1 or a `region`, `width` and `height`
+are the pixel size of the image, and the result adds `scale`, `region`,
+`captureId` and a one-sentence `hint`. Pixels of such an image are **not** window
+coordinates: pass `captureId` with `x`,`y` to `click_point`, `hover_point` or
+`scroll_point`. A full-size capture has none of these fields.
+
+**Output path** - `outputPath` must end in `.png` (`output_path_not_png`), and an
+existing non-empty file that is not a PNG image is never overwritten
+(`output_path_not_overwritten`). A failed write leaves an existing file as it
+was. The same holds for a `run_steps` `screenshot` step.
 
 With `captureSource="screen"`, only the DWM extended frame of the window is
 copied: the invisible resize-border strips stay transparent, so no foreign
@@ -1354,11 +1623,18 @@ otherwise typing stops with `foreground_changed`, so the rest never lands in a
 window someone else just clicked. `paste` mode needs `WINSIGHT_ALLOW_CLIPBOARD`:
 it saves every clipboard format held in a memory block, puts the text on the
 clipboard (out of history and the cloud clipboard), sends Ctrl+V, waits
-`restoreDelayMs`, and puts the saved formats back. `restored` is `full`,
-`partial` (bitmap, metafile or private-handle formats could not be saved) or
-`failed`.
+`restoreDelayMs`, and puts the saved formats back. `restored` is `untouched`
+(the text never reached the clipboard, so nothing was restored), `full`,
+`partial` (bitmap, metafile or private-handle formats could not be saved),
+`skipped` (the clipboard no longer holds the pasted text, typically because
+someone copied something during the delay, so it was left alone) or `failed`. A paste that was sent stays
+successful whatever `restored` says: do not paste again because of it.
 
 **Returns** - `{ mode, length, windowHandle, windowTitle, focusedElement, restored, skippedFormats }`.
+
+If the focused element cannot be read, nothing is sent and the call fails with
+`focus_unknown:`, since the WebView2 check cannot be applied. With
+`allowWebView2Input=true` that check is not needed and the input is sent.
 
 ## `set_clipboard_text` / `read_clipboard_text`
 
@@ -1393,7 +1669,15 @@ effect of an action, put a `run_steps` `wait_visual_change` step right after it:
 the runner captures the reference before the action.
 
 **Returns** - `{ condition, met, elapsedMs, frames, ssim, localSsimMin, pixelDiffRatio, region }`;
-on timeout the call fails with `timed_out` and the same data.
+on timeout the call fails with `timed_out` and the same data. Two more fields
+locate the difference, as a box in window coordinates around the 16x16 blocks
+that differ: `changedRegion` on a successful `wait_for_visual_change` (against
+the reference), and `changingRegion` on a `wait_for_visual_stable` timeout
+(between the last two captures; absent when they are identical). Pass a `region`
+that excludes `changingRegion` (a clock, a spinner) to wait for the rest.
+
+Both stop when the client cancels and honour
+[the call cap](#cancellation-and-call-cap).
 
 ## `read_text_visually`
 
@@ -1923,6 +2207,8 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `move_not_applied` | `click_point`, `hover_point`, `scroll_point`, physical clicks | Pointer remained at its pre-move starting position after settle (distinct from `cursor_moved`, which now means the pointer moved somewhere else than both start and target). Includes `SendInput` result, `attemptTraces`, `foregroundWindow`, `clipCursor`, `cursorInfo`, `integrity`, and `inputContext`. |
 | `foreground_rejects_synthetic_input` | Pointer input failures | Move was not applied and either a `SetCursorPos` probe returned `FALSE` with `GetLastError() == 0` or the foreground process is listed in `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` (for example VMware Workstation while a powered-on VM is shown in the active tab; VMware host UI with no running VM in the active tab accepts synthetic input). |
 | `warning` (`foreground_may_reject_synthetic_input`) | `send_key_chord`, `type_keys`, `type_text` keyboard fallback | Non-blocking warning attached to successful keyboard results when the foreground process is listed in `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS`. |
+| `output_path_not_png` / `output_path_not_overwritten` | `capture_screenshot`, `run_steps` `screenshot` step | `outputPath` does not end in `.png`, or names an existing non-empty file that is not a PNG. Nothing is captured or written. |
+| `capture_unknown` / `capture_stale` | `click_point`, `hover_point`, `scroll_point` with `captureId` | The capture id is unknown or expired, or the window, its size or its process changed. Capture again. Nothing is sent. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` captures the DWM-composited desktop rectangle of the target window bounds (showing floating popups, menus, and tooltips while preserving window-relative coordinates); refused when not visible or occluded by another process unless `allowOccluded=true`. `ScreenshotResult.captureSource` reports the mode used. Only the DWM extended frame is copied (resize-border strips stay transparent; the image keeps the window-rectangle size), falling back to the full rectangle when the frame is unavailable. |
 | `warning` (`region_uniform`) | `capture_screenshot`, `capture_scene`, `read_text_visually` | Present when the captured or read area is a single color (sampled): check the application (stale or disconnected session) before concluding nothing is displayed. A legitimately blank window also triggers it. Joined with `" | "` when another warning applies. |
 | `warning` (`ocr_language_fallback`), `requestedLanguage` | `read_text_visually` | The requested OCR language was not installed and a recognizer of the same script was used; `language` is the one used. |
@@ -1932,6 +2218,8 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `sessionLockSource` | `get_user_activity` | Reports which method produced `sessionLocked`: `wts`, `input_desktop`, or `unknown`. |
 | `inputHookWarning` | `get_user_activity` (`diagnostics`) | Present when `WINSIGHT_INPUT_HOOK=1` failed to install, stalled, or was silently removed by Windows (`LowLevelHooksTimeout`), paired with `inputHookActive=false`. |
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Opt-in jiggler filter (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, default `15` px, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, default `25`%): regular small mouse-only moves do not reset `humanIdleMs`, and the learned period persists across Winsight and human interruptions. A lightweight background sampler (`WINSIGHT_ACTIVITY_SAMPLE_MS`, default `250` ms, `0` disables) feeds the detector and `recentInputs` between tool calls. |
-| `session_locked` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | Refuses UI input while `sessionLocked` is `true`; read-only tools keep working. |
+| `session_locked` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | Refuses UI input while `sessionLocked` is `true`; read-only tools keep working. When a tool is refused before acting, `data` is `{ code, source }`. |
+| `user_active` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS`. When a tool is refused before acting, `data` is `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` being `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Present when a stub launcher or app execution alias exited with code `0` and handed off to a new top-level window in another process. |
+| `handoff_unconfirmed` | `launch_app` | The started process exited with code `0` and no new window could be tied to the application. Do not relaunch: pick a process from `candidates` with `set_target`. |
 

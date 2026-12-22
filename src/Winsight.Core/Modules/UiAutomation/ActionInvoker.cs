@@ -22,6 +22,7 @@ using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Clipboard;
+using Winsight.Core.Modules.UserActivity;
 using FlaUIControlType = FlaUI.Core.Definitions.ControlType;
 
 namespace Winsight.Core.Modules.UiAutomation;
@@ -34,8 +35,8 @@ namespace Winsight.Core.Modules.UiAutomation;
 public sealed partial class ActionInvoker
 {
     private static readonly object DesktopInputGate = new();
-    private const int DefaultTooltipTimeoutMs = 1500;
-    private const int MaxTooltipTimeoutMs = 10_000;
+    internal const int DefaultTooltipTimeoutMs = 1500;
+    internal const int MaxTooltipTimeoutMs = 10_000;
     private const int TooltipPollIntervalMs = 50;
     private const int TooltipProximityPx = 400;
     private const int TooltipTextDepth = 3;
@@ -50,6 +51,8 @@ public sealed partial class ActionInvoker
     private const string RestoredFull = "full";
     private const string RestoredPartial = "partial";
     private const string RestoredFailed = "failed";
+    private const string RestoredUntouched = "untouched";
+    private const string RestoredSkipped = "skipped";
     private const string FocusedWindowChanged =
         "The target window changed while it was brought to the foreground. Observe again before retrying.";
 
@@ -85,11 +88,10 @@ public sealed partial class ActionInvoker
             {
                 case ClickStyle.DoubleClick:
                 case ClickStyle.RightClick:
-                    return PointerDispatch.Click(ClickablePoint(element), style, integrity: integrity)
-                        ?? OperationResult.Ok();
+                    return ClickElement(automation, element, search.Match!.WindowHandle, style, integrity);
 
                 default:
-                    return InvokePrimaryAction(element, integrity);
+                    return InvokePrimaryAction(automation, element, search.Match!.WindowHandle, integrity);
             }
         }
     }
@@ -138,7 +140,7 @@ public sealed partial class ActionInvoker
                     processId);
                 if (!focus.Success)
                 {
-                    return OperationResult.Failure(focus.Error!);
+                    return focus.ToOperationResult();
                 }
             }
 
@@ -149,11 +151,36 @@ public sealed partial class ActionInvoker
                 return OperationResult.Ok();
             }
 
+            long hostRoot = ElementPointer.HostRoot(automation, element);
+            long typingWindow = hostRoot != 0 ? hostRoot : search.Match!.WindowHandle.ToInt64();
+            bool StillTargeted() => WindowGeometry.ForegroundTakesKeys(GetForegroundWindow(), typingWindow);
             element.Focus();
+            // Keys go to whatever owns the keyboard: never type into the application the person is using.
+            if (!KeyboardFallback.WaitForTarget(StillTargeted, Thread.Sleep))
+            {
+                return ForegroundLost(
+                    "the element's window is not in the foreground, so nothing was typed. " +
+                    "Pass focusWindow=true to raise it.",
+                    0,
+                    text.Length);
+            }
             string? foregroundWarning = ForegroundInputPolicy.BuildKeyboardWarning("type_text");
             try
             {
-                Keyboard.Type(text);
+                // One bracket per character (what Keyboard.Type(string) loops over),
+                // so a person's key pressed during a long text stays theirs.
+                int sent = KeyboardFallback.Send(
+                    text, StillTargeted, character => SyntheticInput.Send(() => Keyboard.Type(character)));
+                if (sent < text.Length)
+                {
+                    return ForegroundLost(
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"the element's window lost the foreground after {sent} of {text.Length} characters; " +
+                            $"typing stopped. Observe before retrying, with focusWindow=true."),
+                        sent,
+                        text.Length);
+                }
             }
             catch (Win32Exception ex)
             {
@@ -193,14 +220,15 @@ public sealed partial class ActionInvoker
             WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
             if (!focus.Success)
             {
-                return OperationResult.Failure(focus.Error!);
+                return focus.ToOperationResult();
             }
 
             Thread.Sleep(FocusInputSettleMs);
             FocusedElementInfo? focused;
             using (UIA3Automation automation = new())
             {
-                focused = FocusedElementReader.ReadFocus(automation, processId);
+                focused = FocusedElementReader.FocusBeforeInput(
+                    () => FocusedElementReader.ReadFocus(automation, processId), allowWebView2Input);
             }
             if (!allowWebView2Input && focused is { IsWebView2: true })
             {
@@ -274,13 +302,14 @@ public sealed partial class ActionInvoker
             WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
             if (!focus.Success)
             {
-                return OperationResult.Failure(focus.Error!);
+                return focus.ToOperationResult();
             }
             Thread.Sleep(FocusInputSettleMs);
             FocusedElementInfo? focused;
             using (UIA3Automation automation = new())
             {
-                focused = FocusedElementReader.ReadFocus(automation, processId);
+                focused = FocusedElementReader.FocusBeforeInput(
+                    () => FocusedElementReader.ReadFocus(automation, processId), allowWebView2Input);
             }
             if (!allowWebView2Input && focused is { IsWebView2: true })
             {
@@ -310,18 +339,18 @@ public sealed partial class ActionInvoker
                     return SendInputFailure(ex, integrity);
                 }
             }
-            return PasteText(text, restoreDelayMs ?? DefaultRestoreDelayMs, StillTargeted, sent, integrity);
+            return PasteText(new ClipboardService(), text, restoreDelayMs ?? DefaultRestoreDelayMs, StillTargeted, sent, integrity);
         }
     }
 
-    private static OperationResult PasteText(
+    internal static OperationResult PasteText(
+        IPasteClipboard clipboard,
         string text,
         int restoreDelayMs,
         Func<bool> stillTargeted,
         TypeKeysResult sent,
         IntegrityComparison integrity)
     {
-        ClipboardService clipboard = new();
         ClipboardSnapshot saved;
         try
         {
@@ -333,7 +362,7 @@ public sealed partial class ActionInvoker
         }
 
         OperationResult outcome;
-        OperationResult written = clipboard.WriteText(text);
+        OperationResult written = clipboard.WriteText(text, out uint writtenSequence, out bool mayHaveEmptied);
         if (!written.Success)
         {
             outcome = OperationResult.FailureWith(written.Error!, sent);
@@ -360,22 +389,28 @@ public sealed partial class ActionInvoker
             }
         }
 
-        string restored;
-        try
+        // A clipboard the write never emptied is left alone: restoring it could
+        // replace what a person copied since it was saved.
+        string restored = !written.Success && !mayHaveEmptied ? RestoredUntouched : ClipboardRestore.Run(
+            () => clipboard.Restore(saved, writtenSequence, text), saved.Skipped.Count) switch
         {
-            clipboard.Restore(saved);
-            restored = saved.Skipped.Count == 0 ? RestoredFull : RestoredPartial;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
-        {
-            restored = RestoredFailed;
-        }
+            ClipboardRestoreOutcome.Full => RestoredFull,
+            ClipboardRestoreOutcome.Partial => RestoredPartial,
+            ClipboardRestoreOutcome.Skipped => RestoredSkipped,
+            _ => RestoredFailed,
+        };
         TypeKeysResult reported = sent with { Restored = restored, SkippedFormats = saved.Skipped.Count };
         return outcome.Success
             ? OperationResult.OkWith(reported)
             : OperationResult.FailureWith(outcome.Error!, reported);
     }
 
+
+    // Counts only: the text may be confidential.
+    private static OperationResult ForegroundLost(string detail, int sentCharacters, int totalCharacters) =>
+        OperationResult.FailureWith(
+            $"{TextTyper.ForegroundChangedCode}: {detail}",
+            new { code = TextTyper.ForegroundChangedCode, sentCharacters, totalCharacters });
 
     private static OperationResult SendInputFailure(Win32Exception ex, IntegrityComparison integrity)
     {
@@ -435,7 +470,8 @@ public sealed partial class ActionInvoker
             });
     }
 
-    private static OperationResult InvokePrimaryAction(AutomationElement element, IntegrityComparison integrity)
+    private static OperationResult InvokePrimaryAction(
+        UIA3Automation automation, AutomationElement element, IntPtr matchedWindow, IntegrityComparison integrity)
     {
         FlaUI.Core.Patterns.IInvokePattern? invokePattern = element.Patterns.Invoke.PatternOrDefault;
         if (invokePattern is not null)
@@ -451,7 +487,26 @@ public sealed partial class ActionInvoker
             return OperationResult.Ok();
         }
 
-        return PointerDispatch.Click(ClickablePoint(element), ClickStyle.Primary, integrity: integrity)
+        return ClickElement(automation, element, matchedWindow, ClickStyle.Primary, integrity);
+    }
+
+    // A physical click goes to whatever is on top of the point, so the point is
+    // checked, unlike the pattern calls above, which reach a covered or minimized window.
+    private static OperationResult ClickElement(
+        UIA3Automation automation,
+        AutomationElement element,
+        IntPtr matchedWindow,
+        ClickStyle style,
+        IntegrityComparison integrity)
+    {
+        System.Drawing.Rectangle bounds = element.BoundingRectangle;
+        System.Drawing.Point point = bounds.IsEmpty ? default : ClickablePoint(element);
+        long hostRoot = ElementPointer.HostRoot(automation, element);
+        return PointerDispatch.Guarded(
+            () => ElementPointer.Refusal(
+                bounds.Width, bounds.Height, point, hostRoot, matchedWindow.ToInt64(),
+                () => ElementPointer.PointReaches(automation, element, point)),
+            revalidate => PointerDispatch.Click(point, style, revalidate: revalidate, integrity: integrity))
             ?? OperationResult.Ok();
     }
 

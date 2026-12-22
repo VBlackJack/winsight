@@ -50,7 +50,8 @@ public static class VisualObservationTool
                  "runner captures the reference before the action, so a fast change is not missed. Change " +
                  "means global SSIM, worst-block SSIM or pixel ratio crossing the compare_visual_baseline " +
                  "thresholds. Returns { condition, met, elapsedMs, frames, ssim, localSsimMin, " +
-                 "pixelDiffRatio, region }; fails with timed_out and the same data. Read-only.")]
+                 "pixelDiffRatio, region, changedRegion? } (changedRegion bounds what differs, in window " +
+                 "coordinates); fails with timed_out and the same data. Read-only.")]
     public static string WaitForVisualChange(
         VisualWaiter waiter,
         SessionTarget target,
@@ -70,7 +71,8 @@ public static class VisualObservationTool
         [Description(WindowTitleDescription)]
         string? windowTitle = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -79,9 +81,12 @@ public static class VisualObservationTool
                 return Serialize(OperationResult.Failure(targetError));
             }
             VisualWaitOptions options = new(timeoutMs, pollMs, SsimThreshold: threshold, LocalSsimThreshold: localThreshold);
+            (VisualWaitOptions capped, int? capMs) = Cap(options);
             if (string.IsNullOrWhiteSpace(baselinePath))
             {
-                return Serialize(waiter.WaitForChange(pid, windowTitle, region, options));
+                return Serialize(CallCapPolicy.Report(
+                    waiter.WaitForChange(pid, windowTitle, region, capped, cancellationToken: cancellationToken),
+                    capMs, timeoutMs));
             }
             string fullPath = Path.GetFullPath(baselinePath);
             if (!File.Exists(fullPath))
@@ -89,16 +94,19 @@ public static class VisualObservationTool
                 return Serialize(OperationResult.Failure($"Baseline image not found: {fullPath}"));
             }
             using Bitmap reference = new(fullPath);
-            return Serialize(waiter.WaitForChange(pid, windowTitle, region, options, reference));
-        });
+            return Serialize(CallCapPolicy.Report(
+                waiter.WaitForChange(pid, windowTitle, region, capped, reference, cancellationToken),
+                capMs, timeoutMs));
+        }, cancellationToken: cancellationToken);
     }
 
     [McpServerTool(Name = "wait_for_visual_stable", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Wait until the window, or a region of it, stops changing (an animation, a redraw or a " +
                  "load has settled), instead of sleeping. Captures every pollMs and succeeds after " +
                  "stableComparisons consecutive comparisons show no change. Returns { condition, met, " +
-                 "elapsedMs, frames, ssim, localSsimMin, pixelDiffRatio, region }; fails with timed_out and " +
-                 "the same data. Read-only.")]
+                 "elapsedMs, frames, ssim, localSsimMin, pixelDiffRatio, region }; fails with timed_out, the " +
+                 "same data and changingRegion (window coordinates still changing): pass a region that " +
+                 "excludes it. Read-only.")]
     public static string WaitForVisualStable(
         VisualWaiter waiter,
         SessionTarget target,
@@ -117,7 +125,8 @@ public static class VisualObservationTool
         [Description(WindowTitleDescription)]
         string? windowTitle = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -126,8 +135,10 @@ public static class VisualObservationTool
                 return Serialize(OperationResult.Failure(targetError));
             }
             VisualWaitOptions options = new(timeoutMs, pollMs, stableComparisons, threshold, localThreshold);
-            return Serialize(waiter.WaitForStable(pid, windowTitle, region, options));
-        });
+            (VisualWaitOptions capped, int? capMs) = Cap(options);
+            return Serialize(CallCapPolicy.Report(
+                waiter.WaitForStable(pid, windowTitle, region, capped, cancellationToken), capMs, timeoutMs));
+        }, cancellationToken: cancellationToken);
     }
 
     [McpServerTool(Name = "read_text_visually", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -167,6 +178,12 @@ public static class VisualObservationTool
             return Serialize(reader.Read(pid, windowTitle, region, language, scale));
         });
     }
+
+    // Invalid options are left alone so that they are still refused.
+    private static (VisualWaitOptions Options, int? CapMs) Cap(VisualWaitOptions options) =>
+        options.Validate() is null && CallCapPolicy.CapFor(options.TimeoutMs) is int cap
+            ? (options with { TimeoutMs = cap }, cap)
+            : (options, null);
 
     private static string Serialize(OperationResult result) => JsonSerializer.Serialize(result, JsonOptions.Default);
 }

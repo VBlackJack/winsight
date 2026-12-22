@@ -8,6 +8,8 @@ traces structurées. La première tâche sur une application réelle a réussi t
 fois sur PuTTY. Cette mesure limitée ne constitue pas un score général de
 compatibilité.
 
+## Vérification
+
 | Vérification | Résultat |
 | --- | --- |
 | Build Release isolé | 0 avertissement, 0 erreur |
@@ -85,6 +87,8 @@ plus petit, ajouter des tâches indépendantes sur d'autres applications.
 WebView2, vision réelle, oracles de sauvegarde fichiers, surveillance des
 mauvaises cibles entre processus et comparaison étendue des modèles restent
 non mesurés.
+
+## Preuves locales
 
 Les preuves locales sont dans `.validation/eval-20261001/` : TRX dans
 `tests/Mcp-verified/`, `tests/E2E/`, `tests/E2E-new/` ; résultats et compagnons

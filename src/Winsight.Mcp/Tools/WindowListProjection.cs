@@ -51,14 +51,16 @@ public static class WindowListProjection
     public static IReadOnlyList<ListedWindow> Project(
         IEnumerable<WindowDescriptor> windows,
         int? targetProcessId,
-        bool includeTitles)
+        bool includeTitles,
+        Func<int, bool>? mayReveal = null)
     {
         ArgumentNullException.ThrowIfNull(windows);
         return windows
             .Select(window =>
             {
-                bool keep = includeTitles ||
-                    (targetProcessId is int target && window.ProcessId == target);
+                bool keep = (includeTitles ||
+                        (targetProcessId is int target && window.ProcessId == target)) &&
+                    mayReveal?.Invoke(window.ProcessId) != false;
                 return new ListedWindow(
                     window.ProcessId,
                     window.WindowHandle,

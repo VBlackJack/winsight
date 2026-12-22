@@ -167,7 +167,7 @@ normal narrowing criterion:
 
 ## Safety audit regression and vision gates
 
-For end-user installation, use `Winsight-Setup-0.1.0-win-x64.exe` and the
+For end-user installation, use `Winsight-Setup-<version>-win-x64.exe` and the
 English/French guide in `docs/installation.html`. The setup runs per user.
 For packaging, install Inno Setup 6 and run `tools/build-setup.ps1` from Windows
 PowerShell 5.1 or later. Use a fresh `-OutputDirectory` for each build. Output

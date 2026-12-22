@@ -210,7 +210,7 @@ public static class VerifiedSceneTool
     [McpServerTool(Name = "act_verified", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Act once on an observe_scene reference and verify an explicit postcondition. Required expect.kind: strict (exists, absent, value, name, selected, toggle, focused, visible, selected_item, window_open, window_closed, managed) or exploratory (value_contains, name_contains, any_change, visual_change). Element conditions require an exact locator; window conditions require windowTitle; managed requires typeName/fieldName; any_change/visual_change require no locator. Expected is an exact or substring match (booleans lowercase). Timeout 1..10000ms. Set observeAfter=true to receive nextObservation and structural diff in the same call on verified. Status verified means the predicate was observed; dispatched_unconfirmed must NEVER trigger a blind retry. Stale returns a fresh observation without acting. Actions: activate,set_value,select,select_many,select_item,expand,collapse,scroll_into_view,scroll (text up/down),focus,key_chord,right_click,double_click,drag_to. Dry run does not dispatch or consume references.")]
     public static Task<string> Act(SceneStore store, SceneAction request, CancellationToken cancellationToken = default)
-        => ToolSafety.SafeInvokeAsync(() => Execute(store, request, cancellationToken));
+        => ToolSafety.SafeInvokeAsync(() => Execute(store, request, cancellationToken), cancellationToken: cancellationToken);
 
     internal static async Task<string> Execute(SceneStore store, SceneAction request, CancellationToken cancellationToken)
     {
@@ -254,8 +254,8 @@ public static class VerifiedSceneTool
             {
                 return ResultWithHint(store.Services.Memory, "blocked", false, false, integrity.Warning!);
             }
-            if (UserActivityPolicy.CheckSessionLocked() is { } sessionLocked) return ResultWithHint(store.Services.Memory, "blocked", false, false, sessionLocked);
-            if (!request.BackgroundOnly && UserActivityPolicy.CheckYield() is { } userActive) return ResultWithHint(store.Services.Memory, "blocked", false, false, userActive);
+            if (store.Services.EvaluateSessionLock() is { } sessionLocked) return Refusal(store.Services.Memory, UserActivityRefusals.ToResult(sessionLocked));
+            if (!request.BackgroundOnly && store.Services.EvaluateYield() is { } userActive) return Refusal(store.Services.Memory, UserActivityRefusals.ToResult(userActive));
             cancellationToken.ThrowIfCancellationRequested();
 
             using CapturedFrame? beforeVisual = request.Expect.Kind == "visual_change" && node.Source != "dom"
@@ -764,6 +764,11 @@ public static class VerifiedSceneTool
 
     private static string ResultWithHint(SessionMemory memory, string status, bool dispatched, bool verified, string message)
         => Serialize(new VerifiedActionResult(status, dispatched, verified, message, Hint: AgentFailure.BuildHint("act_verified", status, message, memory)));
+
+    // A desktop-state refusal keeps its data, so that the caller knows how long to wait.
+    private static string Refusal(SessionMemory memory, OperationResult refused)
+        => Serialize(new VerifiedActionResult("blocked", false, false, refused.Error!,
+            Hint: AgentFailure.BuildHint("act_verified", "blocked", refused.Error!, memory), Data: refused.Data));
 
     private static string Result(string status, bool dispatched, bool verified, string message)
         => Serialize(new VerifiedActionResult(status, dispatched, verified, message));

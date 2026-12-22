@@ -41,10 +41,24 @@ public sealed class StepRunnerTests
     }
 
     [Fact]
+    public void A_thrown_step_reports_a_code_and_a_cause_next_to_the_message()
+    {
+        BatchResult result = NewRunner().Run(
+            // The System process owns no window, so the capture throws without touching the desktop.
+            new[] { new BatchStep("screenshot", ProcessId: 4, OutputPath: Path.Combine(Path.GetTempPath(), "unused.png")) },
+            defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Steps[0].Error.Should().StartWith("screenshot step threw: ");
+        JsonElement data = JsonSerializer.SerializeToElement(result.Steps[0].Data);
+        data.GetProperty("code").GetString().Should().Be("unexpected_error");
+        data.GetProperty("cause").GetString().Should().StartWith(nameof(InvalidOperationException));
+    }
+
+    [Fact]
     public void Unknown_action_fails_the_step_with_an_actionable_error()
     {
         BatchResult result = NewRunner().Run(
-            new[] { new BatchStep("teleport", ProcessId: 123) }, defaultProcessId: null, stopOnError: true);
+            new[] { new BatchStep("teleport", ProcessId: 123) }, defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeFalse();
         result.FailedAtIndex.Should().Be(0);
@@ -56,7 +70,7 @@ public sealed class StepRunnerTests
     public void Missing_process_id_fails_when_no_default_is_provided()
     {
         BatchResult result = NewRunner().Run(
-            new[] { new BatchStep("click", AutomationId: "X") }, defaultProcessId: null, stopOnError: true);
+            new[] { new BatchStep("click", AutomationId: "X") }, defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Steps[0].Success.Should().BeFalse();
         result.Steps[0].Error.Should().Contain("processId");
@@ -66,7 +80,7 @@ public sealed class StepRunnerTests
     public void Click_point_requires_coordinates()
     {
         BatchResult result = NewRunner().Run(
-            new[] { new BatchStep("click_point", ProcessId: 1) }, defaultProcessId: null, stopOnError: true);
+            new[] { new BatchStep("click_point", ProcessId: 1) }, defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Steps[0].Error.Should().Contain("x and y");
     }
@@ -80,7 +94,7 @@ public sealed class StepRunnerTests
             new("click", AutomationId: "X", ProcessId: 1),
         };
 
-        BatchResult result = NewRunner().Run(steps, defaultProcessId: null, stopOnError: true);
+        BatchResult result = NewRunner().Run(steps, defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Total.Should().Be(2);
         result.Completed.Should().Be(0);
@@ -98,7 +112,7 @@ public sealed class StepRunnerTests
             new("warp", ProcessId: 1),
         };
 
-        BatchResult result = NewRunner().Run(steps, defaultProcessId: null, stopOnError: false);
+        BatchResult result = NewRunner().Run(steps, defaultProcessId: null, stopOnError: false, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Steps.Should().HaveCount(2, "no stop-on-error means all steps are attempted");
         result.FailedAtIndex.Should().Be(0, "the journal points at the first failure");
@@ -114,7 +128,7 @@ public sealed class StepRunnerTests
             new("teleport", ProcessId: 1),
         };
 
-        BatchResult result = NewRunner().Run(steps, defaultProcessId: null, stopOnError: true, maxDurationMs: 0);
+        BatchResult result = NewRunner().Run(steps, defaultProcessId: null, stopOnError: true, maxDurationMs: 0, cancellationToken: TestContext.Current.CancellationToken);
 
         result.TimedOut.Should().BeTrue();
         result.Success.Should().BeFalse();
@@ -128,7 +142,7 @@ public sealed class StepRunnerTests
         BatchStep[] steps = { new("teleport", ProcessId: 1) };
 
         BatchResult result = NewRunner().Run(
-            steps, defaultProcessId: null, stopOnError: false, maxDurationMs: 60_000);
+            steps, defaultProcessId: null, stopOnError: false, maxDurationMs: 60_000, cancellationToken: TestContext.Current.CancellationToken);
 
         result.TimedOut.Should().BeFalse();
         result.Steps.Should().ContainSingle();
@@ -140,7 +154,7 @@ public sealed class StepRunnerTests
         // The step omits processId; with a default present it passes validation
         // and reaches the unknown-action branch instead of the missing-pid one.
         BatchResult result = NewRunner().Run(
-            new[] { new BatchStep("teleport") }, defaultProcessId: 999, stopOnError: true);
+            new[] { new BatchStep("teleport") }, defaultProcessId: 999, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Steps[0].Error.Should().Contain("Unknown action");
         result.Steps[0].Error.Should().NotContain("processId");
@@ -153,7 +167,7 @@ public sealed class StepRunnerTests
             new[] { new BatchStep("click", AutomationId: "IncrementButton", ProcessId: 1) },
             defaultProcessId: null,
             stopOnError: true,
-            dryRun: true);
+            dryRun: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeTrue();
         result.DryRun.Should().BeFalse("the runner is reusable outside MCP; the tool stamps batch-level dryRun");
@@ -169,7 +183,7 @@ public sealed class StepRunnerTests
             new[] { new BatchStep("select", AutomationId: "Options", ProcessId: 1) },
             defaultProcessId: null,
             stopOnError: true,
-            dryRun: true);
+            dryRun: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeFalse();
         result.Steps[0].Success.Should().BeFalse();
@@ -188,7 +202,7 @@ public sealed class StepRunnerTests
             new[] { new BatchStep("screenshot", ProcessId: 4, OutputPath: outputPath) },
             defaultProcessId: null,
             stopOnError: true,
-            dryRun: true);
+            dryRun: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeTrue();
         File.Exists(outputPath).Should().BeFalse();

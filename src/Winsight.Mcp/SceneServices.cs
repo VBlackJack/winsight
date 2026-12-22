@@ -16,6 +16,7 @@ using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.ManagedState;
 using Winsight.Core.Modules.Ocr;
 using Winsight.Core.Modules.UiAutomation;
+using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.VisualRegression;
 using Winsight.Core.Modules.WebView2;
 
@@ -66,6 +67,11 @@ public sealed class SceneServices
     public VisualTextReader Ocr { get; }
     public ApplicationProfiles Profiles { get; }
     public SessionMemory Memory { get; }
+
+    /// <summary>Desktop-state refusals, replaceable so that tests do not depend on the real session.</summary>
+    internal Func<SessionLockRefusal?> EvaluateSessionLock { get; init; } = UserActivityPolicy.EvaluateSessionLock;
+
+    internal Func<YieldRefusal?> EvaluateYield { get; init; } = UserActivityPolicy.EvaluateYield;
 
     private static SceneServices CreateDefault()
     {

@@ -50,7 +50,7 @@ public static class SceneVisionTool
                 Confidence: grounded.Confidence, StateHash: hash);
             SceneCapture capture = entry.Capture with { Elements = entry.Capture.Elements.Where(e => e.Source == "uia").Concat(new[] { node }).ToArray(), Source = "uia+vision" };
             return VerifiedSceneTool.Serialize(OperationResult.OkWith(store.Add(entry.ProcessId, entry.ProcessStart, descriptor.Title, capture)));
-        });
+        }, cancellationToken: cancellationToken);
 
     internal static OperationResult Dispatch(SceneServices services, SceneStore.Entry entry, SceneElement node, SceneAction request, Action beforeDispatch)
     {

@@ -16,6 +16,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Mcp.Serialization;
 
@@ -94,6 +95,9 @@ public static class InvokeActionTool
         });
     }
 
+    private const string CaptureIdDescription =
+        "captureId of a scaled or cropped capture_screenshot: x and y are then pixels of that image.";
+
     [McpServerTool(Name = "click_point", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Click at a coordinate, bypassing UI Automation element location. Use this to act on " +
                  "a point returned by find_element_visually, or any control UIA cannot address (custom " +
@@ -127,7 +131,10 @@ public static class InvokeActionTool
         [Description(SettleMsDescription)]
         int? settleMs = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        [Description(CaptureIdDescription)]
+        string? captureId = null,
+        CaptureStore? captures = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -166,12 +173,27 @@ public static class InvokeActionTool
                     JsonOptions.Default);
             }
 
+            if (ApplyCapture(
+                    captureId, captures, pid, windowRelative, windowTitle, ref x, ref y, out WindowIdentity? captured)
+                is { } refused)
+            {
+                return JsonSerializer.Serialize(refused, JsonOptions.Default);
+            }
+
             if (ToolAccessPolicy.GuardMutation(
                     "click_point",
                     new
                     {
-                        processId = pid, x, y, clickStyle, windowTitle, coordinateSpace, allowOutOfWindow,
-                        focusWindow, settleMs,
+                        processId = pid,
+                        x,
+                        y,
+                        clickStyle,
+                        windowTitle,
+                        coordinateSpace,
+                        allowOutOfWindow,
+                        focusWindow,
+                        settleMs,
+                        captureId,
                     })
                 is { } gated)
             {
@@ -180,7 +202,7 @@ public static class InvokeActionTool
 
             OperationResult result = invoker.ClickPoint(
                 pid, x, y, style, windowTitle, windowRelative, allowOutOfWindow,
-                focusWindow: focusWindow, settleMs: settleMs);
+                expectedWindow: captured, focusWindow: focusWindow, settleMs: settleMs);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
     }
@@ -214,7 +236,10 @@ public static class InvokeActionTool
         [Description(SettleMsDescription)]
         int? settleMs = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        [Description(CaptureIdDescription)]
+        string? captureId = null,
+        CaptureStore? captures = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -222,15 +247,23 @@ public static class InvokeActionTool
             {
                 return Serialize(OperationResult.Failure(error!));
             }
+            if (ApplyCapture(
+                    captureId, captures, pid, windowRelative, windowTitle, ref x, ref y, out WindowIdentity? captured)
+                is { } refused)
+            {
+                return Serialize(refused);
+            }
+
             if (ToolAccessPolicy.GuardMutation(
                     "scroll_point",
-                    new { processId = pid, x, y, delta, horizontal, windowTitle, coordinateSpace, focusWindow, settleMs })
+                    new { processId = pid, x, y, delta, horizontal, windowTitle, coordinateSpace, focusWindow, settleMs, captureId })
                 is { } gated)
             {
                 return Serialize(gated);
             }
             return Serialize(invoker.ScrollPoint(
-                pid, x, y, delta, horizontal, windowTitle, windowRelative, allowOutOfWindow, focusWindow, settleMs));
+                pid, x, y, delta, horizontal, windowTitle, windowRelative, allowOutOfWindow, focusWindow, settleMs,
+                captured));
         });
     }
 
@@ -261,7 +294,10 @@ public static class InvokeActionTool
         [Description(SettleMsDescription)]
         int? settleMs = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        [Description(CaptureIdDescription)]
+        string? captureId = null,
+        CaptureStore? captures = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -269,15 +305,22 @@ public static class InvokeActionTool
             {
                 return Serialize(OperationResult.Failure(error!));
             }
+            if (ApplyCapture(
+                    captureId, captures, pid, windowRelative, windowTitle, ref x, ref y, out WindowIdentity? captured)
+                is { } refused)
+            {
+                return Serialize(refused);
+            }
+
             if (ToolAccessPolicy.GuardMutation(
                     "hover_point",
-                    new { processId = pid, x, y, holdMs, windowTitle, coordinateSpace, focusWindow, settleMs })
+                    new { processId = pid, x, y, holdMs, windowTitle, coordinateSpace, focusWindow, settleMs, captureId })
                 is { } gated)
             {
                 return Serialize(gated);
             }
             return Serialize(invoker.HoverPoint(
-                pid, x, y, holdMs, windowTitle, windowRelative, allowOutOfWindow, focusWindow, settleMs));
+                pid, x, y, holdMs, windowTitle, windowRelative, allowOutOfWindow, focusWindow, settleMs, captured));
         });
     }
 
@@ -356,6 +399,12 @@ public static class InvokeActionTool
         error = null;
         return true;
     }
+
+    internal static OperationResult? ApplyCapture(
+        string? captureId, CaptureStore? captures, int processId, bool windowRelative, string? windowTitle,
+        ref int x, ref int y, out WindowIdentity? capturedWindow) =>
+        CaptureStore.Apply(
+            captureId, captures, processId, windowRelative, windowTitle, ref x, ref y, out capturedWindow);
 
     private static string Serialize(OperationResult result) => JsonSerializer.Serialize(result, JsonOptions.Default);
 

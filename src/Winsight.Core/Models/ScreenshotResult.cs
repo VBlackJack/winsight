@@ -21,4 +21,8 @@ public sealed record ScreenshotResult(
     DateTime CapturedAtUtc,
     WindowIdentity? Window = null,
     string CaptureSource = CaptureSourceParser.WindowName,
-    string? Warning = null);
+    string? Warning = null,
+    double? Scale = null,
+    WindowRegion? Region = null,
+    string? CaptureId = null,
+    string? Hint = null);

@@ -49,7 +49,7 @@ public class SessionTargetScenarioTests
         try
         {
             OperationResult appeared = new ElementWaiter().Wait(
-                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             SessionTarget target = new();

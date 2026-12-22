@@ -14,8 +14,10 @@
 
 using System.Drawing;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using FlaUI.Core.Input;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -52,11 +54,33 @@ internal interface IPointerDriver
 
     /// <summary>Turn the wheel by whole notches at the current position; positive is up, or right when horizontal.</summary>
     void Scroll(int notches, bool horizontal);
+
+    /// <summary>Hold a button down at the current position; <see cref="Up"/> must follow.</summary>
+    void Down(MouseButton button);
+
+    /// <summary>Release a button held by <see cref="Down"/>.</summary>
+    void Up(MouseButton button);
+
+    /// <summary>Time to wait before a press at the current position so that it cannot merge with the previous click.</summary>
+    int DoubleClickGuardMs(MouseButton button) => 0;
 }
+
+/// <summary>Pauses of one drag: before the press, after it, after each move, and before the release.</summary>
+internal readonly record struct DragTiming(int SettleMs, int HoldMs, int StepDelayMs, int DropDelayMs);
 
 internal sealed class NativePointerDriver : IPointerDriver
 {
+    private const int SystemMetricDoubleClickWidth = 36;
+    private const int SystemMetricDoubleClickHeight = 37;
+
     public static readonly NativePointerDriver Instance = new();
+
+    private readonly ClickPacer _pacer = new(
+        () => Environment.TickCount64,
+        () => (int)NativeMethods.GetDoubleClickTime(),
+        () => new Size(
+            NativeMethods.GetSystemMetrics(SystemMetricDoubleClickWidth),
+            NativeMethods.GetSystemMetrics(SystemMetricDoubleClickHeight)));
 
     public Point Position =>
         PointerDiagnostics.ReadCursorPos() is { } pt ? new Point(pt.X, pt.Y) : Mouse.Position;
@@ -69,20 +93,63 @@ internal sealed class NativePointerDriver : IPointerDriver
 
     public void Wait(int milliseconds) => Thread.Sleep(milliseconds);
 
-    public void Click(MouseButton button) => Mouse.Click(button);
+    public void Down(MouseButton button) => SyntheticInput.Send(() => Mouse.Down(button));
 
-    public void DoubleClick(MouseButton button) => Mouse.DoubleClick(button);
+    public void Up(MouseButton button) => SyntheticInput.Send(() => Mouse.Up(button));
+
+    public int DoubleClickGuardMs(MouseButton button) => _pacer.DelayFor(button, Position);
+
+    // Press and release are sent here rather than through Mouse.Click: that call
+    // sleeps inside itself to avoid a double click, which would stretch the input
+    // bracket over whatever a person does meanwhile.
+    public void Click(MouseButton button)
+    {
+        SeparateFromPreviousClick(button);
+        PressAndRelease(button);
+        _pacer.Record(button, Position);
+    }
+
+    public void DoubleClick(MouseButton button)
+    {
+        SeparateFromPreviousClick(button);
+        PressAndRelease(button);
+        PressAndRelease(button);
+        _pacer.Record(button, Position);
+    }
+
+    private void SeparateFromPreviousClick(MouseButton button)
+    {
+        if (DoubleClickGuardMs(button) is > 0 and int delay)
+        {
+            Wait(delay);
+        }
+    }
+
+    private void PressAndRelease(MouseButton button)
+    {
+        Down(button);
+        Up(button);
+    }
 
     public void Scroll(int notches, bool horizontal)
     {
         if (horizontal)
         {
-            Mouse.HorizontalScroll(notches);
+            SyntheticInput.Send(() => Mouse.HorizontalScroll(notches));
         }
         else
         {
-            Mouse.Scroll(notches);
+            SyntheticInput.Send(() => Mouse.Scroll(notches));
         }
+    }
+
+    private static class NativeMethods
+    {
+        [DllImport("user32.dll")]
+        public static extern uint GetDoubleClickTime();
+
+        [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int index);
     }
 }
 
@@ -130,7 +197,7 @@ public static class PointerDispatch
 
     /// <summary>Validate a wheel turn: a non-zero number of notches within the bound.</summary>
     public static string? ValidateScroll(int notches) =>
-        notches == 0 || Math.Abs(notches) > MaxScrollNotches
+        notches is 0 or < -MaxScrollNotches or > MaxScrollNotches
             ? string.Create(
                 CultureInfo.InvariantCulture,
                 $"delta must be a non-zero number of wheel notches between -{MaxScrollNotches} and {MaxScrollNotches} (got {notches}).")
@@ -207,7 +274,9 @@ public static class PointerDispatch
         IntegrityComparison? integrity = null)
     {
         IPointerDriver pointer = driver ?? NativePointerDriver.Instance;
-        if (Settle(pointer, point, settleMs, revalidate, integrity) is { } refusal)
+        // Waited before the checks, so that they describe the desktop the press lands on.
+        MouseButton button = style == ClickStyle.RightClick ? MouseButton.Right : MouseButton.Left;
+        if (Settle(pointer, point, settleMs, revalidate, integrity, () => pointer.DoubleClickGuardMs(button)) is { } refusal)
         {
             return refusal;
         }
@@ -227,6 +296,61 @@ public static class PointerDispatch
         return null;
     }
 
+    /// <summary>
+    /// Run <paramref name="check"/> before anything moves, then hand
+    /// <paramref name="dispatch"/> the same check to repeat after its settle.
+    /// The dispatch hook carries text only, so the structured refusal is kept here.
+    /// </summary>
+    internal static OperationResult? Guarded(
+        Func<OperationResult?> check,
+        Func<Func<string?>, OperationResult?> dispatch)
+    {
+        if (check() is { } before)
+        {
+            return before;
+        }
+        OperationResult? after = null;
+        OperationResult? result = dispatch(() => (after = check())?.Error);
+        return after ?? result;
+    }
+
+    /// <summary>
+    /// Move to <paramref name="from"/>, settle, check the pointer arrived and
+    /// run <paramref name="revalidate"/>, then hold the left button, visit
+    /// <paramref name="moves"/> and release. The button is released even when a
+    /// move fails. Returns null on success, or what stopped the press.
+    /// </summary>
+    internal static OperationResult? Drag(
+        Point from,
+        IReadOnlyList<Point> moves,
+        DragTiming timing,
+        Func<string?>? revalidate = null,
+        IPointerDriver? driver = null,
+        IntegrityComparison? integrity = null)
+    {
+        IPointerDriver pointer = driver ?? NativePointerDriver.Instance;
+        if (Settle(pointer, from, timing.SettleMs, revalidate, integrity) is { } refusal)
+        {
+            return refusal;
+        }
+        pointer.Down(MouseButton.Left);
+        try
+        {
+            pointer.Wait(timing.HoldMs);
+            foreach (Point move in moves)
+            {
+                pointer.MoveTo(move);
+                pointer.Wait(timing.StepDelayMs);
+            }
+            pointer.Wait(timing.DropDelayMs);
+        }
+        finally
+        {
+            pointer.Up(MouseButton.Left);
+        }
+        return null;
+    }
+
     private readonly record struct MoveAttemptTrace(
         string Method,
         uint ApiResult,
@@ -239,17 +363,28 @@ public static class PointerDispatch
         Point point,
         int? settleMs,
         Func<string?>? revalidate,
-        IntegrityComparison? integrity)
+        IntegrityComparison? integrity,
+        Func<int>? beforeChecks = null)
     {
         int settle = settleMs ?? DefaultSettleMs;
         Point startPosition = pointer.Position;
         PointerMoveResult moveResult = pointer.MoveTo(point);
         pointer.Wait(settle);
+        if (beforeChecks?.Invoke() is > 0 and int extraWait)
+        {
+            pointer.Wait(extraWait);
+        }
         if (CheckPosition(pointer, point, settle, startPosition, moveResult, integrity) is { } moved)
         {
             return moved;
         }
-        return revalidate?.Invoke() is { } refusal ? OperationResult.Failure(refusal) : null;
+        if (revalidate?.Invoke() is { } refusal)
+        {
+            return OperationResult.Failure(refusal);
+        }
+        // Revalidating reads other processes and takes time: the pointer is read
+        // again, last, so that nothing slow separates this from the press.
+        return CheckPosition(pointer, point, settle, startPosition: null, moveResult: null, integrity: integrity);
     }
 
     private static OperationResult? CheckPosition(
@@ -420,5 +555,5 @@ public static class PointerDispatch
     }
 
     private static bool IsNear(Point a, Point b) =>
-        Math.Abs(a.X - b.X) <= CursorTolerancePx && Math.Abs(a.Y - b.Y) <= CursorTolerancePx;
+        Math.Abs((long)a.X - b.X) <= CursorTolerancePx && Math.Abs((long)a.Y - b.Y) <= CursorTolerancePx;
 }

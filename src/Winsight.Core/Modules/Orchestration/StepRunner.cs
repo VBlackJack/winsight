@@ -14,9 +14,11 @@
 
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.Clipboard;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.Ocr;
@@ -37,19 +39,22 @@ public sealed class StepRunner
         "screenshot step requires outputPath (the run_steps tool fills a default when omitted).";
 
     private readonly ActionInvoker _invoker;
-    private readonly ElementWaiter _waiter;
     private readonly ElementStateReader _stateReader;
     private readonly WindowCapture _capture;
     private readonly IForegroundReader _foreground;
-    private readonly VisualWaiter _visual;
+    private readonly IStepWaits _waits;
+    private readonly Func<SessionLockRefusal?> _sessionLock;
+    private readonly Func<YieldRefusal?> _yield;
     private readonly VisualTextReader _text;
+    private readonly CaptureStore? _captures;
 
     public StepRunner(
         ActionInvoker invoker,
         ElementWaiter waiter,
         ElementStateReader stateReader,
-        WindowCapture capture)
-        : this(invoker, waiter, stateReader, capture, NativeForegroundReader.Instance)
+        WindowCapture capture,
+        CaptureStore? captures = null)
+        : this(invoker, waiter, stateReader, capture, NativeForegroundReader.Instance, captures: captures)
     {
     }
 
@@ -58,14 +63,20 @@ public sealed class StepRunner
         ElementWaiter waiter,
         ElementStateReader stateReader,
         WindowCapture capture,
-        IForegroundReader foreground)
+        IForegroundReader foreground,
+        IStepWaits? waits = null,
+        Func<SessionLockRefusal?>? sessionLock = null,
+        Func<YieldRefusal?>? yield = null,
+        CaptureStore? captures = null)
     {
+        _sessionLock = sessionLock ?? UserActivityPolicy.EvaluateSessionLock;
+        _yield = yield ?? UserActivityPolicy.EvaluateYield;
         _invoker = invoker;
-        _waiter = waiter;
         _stateReader = stateReader;
         _capture = capture;
+        _captures = captures;
         _foreground = foreground;
-        _visual = new VisualWaiter(capture, new VisualDiffer());
+        _waits = waits ?? new LiveStepWaits(invoker, waiter, capture, new VisualWaiter(capture, new VisualDiffer()));
         _text = new VisualTextReader(capture);
     }
 
@@ -79,7 +90,10 @@ public sealed class StepRunner
     /// <paramref name="stopOnForegroundChange"/> is true, the run stops before a
     /// screen-changing step if the foreground moved to a window the batch did
     /// not cause (see <see cref="ForegroundGuard"/>), whatever
-    /// <paramref name="stopOnError"/> says.
+    /// <paramref name="stopOnError"/> says. A waiting step is shortened to what
+    /// remains of <paramref name="maxDurationMs"/>. Once
+    /// <paramref name="cancellationToken"/> fires, no further step starts and
+    /// <see cref="OperationCanceledException"/> is thrown; input already sent stays.
     /// </summary>
     public BatchResult Run(
         IReadOnlyList<BatchStep> steps,
@@ -87,7 +101,8 @@ public sealed class StepRunner
         bool stopOnError,
         int? maxDurationMs = null,
         bool dryRun = false,
-        bool stopOnForegroundChange = true)
+        bool stopOnForegroundChange = true,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(steps);
 
@@ -106,62 +121,73 @@ public sealed class StepRunner
         try
         {
 
-        for (int i = 0; i < steps.Count; i++)
-        {
-            if (maxDurationMs is int budget && stopwatch.ElapsedMilliseconds >= budget)
+            for (int i = 0; i < steps.Count; i++)
             {
-                timedOut = true;
-                break;
-            }
-
-            BatchStep step = steps[i];
-            bool screenStep = IsScreenAction(Normalize(step.Action));
-            if (guardForeground && screenStep)
-            {
-                ForegroundSample current = _foreground.Read();
-                if (!ForegroundGuard.Accepts(baseline, current, _foreground.Exists(baseline.Handle), batchProcessIds))
+                cancellationToken.ThrowIfCancellationRequested();
+                if (maxDurationMs is int budget && stopwatch.ElapsedMilliseconds >= budget)
                 {
-                    results.Add(new StepResult(
-                        i, step.Action ?? string.Empty, step.Label, false,
-                        ForegroundGuard.Describe(baseline, current),
-                        new { expectedForeground = baseline, actualForeground = current }));
+                    timedOut = true;
+                    break;
+                }
+
+                BatchStep step = steps[i];
+                bool screenStep = IsScreenAction(Normalize(step.Action));
+                if (guardForeground && screenStep)
+                {
+                    ForegroundSample current = _foreground.Read();
+                    if (!ForegroundGuard.Accepts(baseline, current, _foreground.Exists(baseline.Handle), batchProcessIds))
+                    {
+                        results.Add(new StepResult(
+                            i, step.Action ?? string.Empty, step.Label, false,
+                            ForegroundGuard.Describe(baseline, current),
+                            new { expectedForeground = baseline, actualForeground = current }));
+                        failedAtIndex ??= i;
+                        foregroundChanged = true;
+                        break;
+                    }
+                }
+
+                // A visual-change wait must compare against the screen before the
+                // action that precedes it, or a fast change happens before its reference.
+                if (screenStep && !dryRun && i + 1 < steps.Count &&
+                    Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
+                {
+                    reference?.Dispose();
+                    reference = TryCaptureReference(steps[i + 1], defaultProcessId, cancellationToken);
+                }
+
+                StepContext context = new(
+                    maxDurationMs is int limit
+                        ? (int)Math.Max(1, limit - stopwatch.ElapsedMilliseconds)
+                        : null,
+                    cancellationToken);
+                OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference, context);
+                if (context.Cut is { } cut && ReportCut(cut, outcome) is { } reported)
+                {
+                    outcome = reported;
+                    timedOut = true;
+                }
+                if (Normalize(step.Action) == WaitVisualChangeAction)
+                {
+                    reference?.Dispose();
+                    reference = null;
+                }
+                results.Add(new StepResult(
+                    i, step.Action ?? string.Empty, step.Label, outcome.Success, outcome.Error, outcome.Data));
+                if (guardForeground && screenStep)
+                {
+                    baseline = _foreground.Read();
+                }
+
+                if (!outcome.Success)
+                {
                     failedAtIndex ??= i;
-                    foregroundChanged = true;
-                    break;
+                    if (stopOnError)
+                    {
+                        break;
+                    }
                 }
             }
-
-            // A visual-change wait must compare against the screen before the
-            // action that precedes it, or a fast change happens before its reference.
-            if (screenStep && !dryRun && i + 1 < steps.Count &&
-                Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
-            {
-                reference?.Dispose();
-                reference = TryCaptureReference(steps[i + 1], defaultProcessId);
-            }
-
-            OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference);
-            if (Normalize(step.Action) == WaitVisualChangeAction)
-            {
-                reference?.Dispose();
-                reference = null;
-            }
-            results.Add(new StepResult(
-                i, step.Action ?? string.Empty, step.Label, outcome.Success, outcome.Error, outcome.Data));
-            if (guardForeground && screenStep)
-            {
-                baseline = _foreground.Read();
-            }
-
-            if (!outcome.Success)
-            {
-                failedAtIndex ??= i;
-                if (stopOnError)
-                {
-                    break;
-                }
-            }
-        }
 
         }
         finally
@@ -176,7 +202,7 @@ public sealed class StepRunner
             ForegroundChanged: foregroundChanged);
     }
 
-    private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId)
+    private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId, CancellationToken cancellationToken)
     {
         if ((wait.ProcessId ?? defaultProcessId) is not int processId)
         {
@@ -184,28 +210,52 @@ public sealed class StepRunner
         }
         try
         {
-            return _capture.CaptureFrame(processId, wait.WindowTitle, wait.Region).Detach();
+            return _waits.CaptureReference(processId, wait);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
         {
-            // The wait captures its own reference when it runs.
+            // GDI+ fails with several exception types, none of which may cost the
+            // journal. The wait captures its own reference when it runs.
             return null;
         }
     }
 
-    private OperationResult ExecuteSafely(BatchStep step, int? defaultProcessId, bool dryRun, Bitmap? reference)
+    /// <summary>The failure to report for a step the budget shortened, or null when that did not matter.</summary>
+    private static OperationResult? ReportCut(BudgetCut cut, OperationResult outcome)
+    {
+        bool ranOut = outcome.Data is WaitOutcome { ConditionMet: false } or VisualWaitResult { Met: false }
+            or HoverResult;
+        // A shortened hold, or a shortened hover that saw no tooltip, succeeds
+        // without doing what was asked.
+        bool fellShort = outcome.Success && (cut.Hold || outcome.Data is HoverResult { Tooltip: null });
+        if (!fellShort && (outcome.Success || !ranOut))
+        {
+            return null;
+        }
+        string note = string.Create(
+            CultureInfo.InvariantCulture,
+            $"The batch budget cut this {(cut.Hold ? "hold" : "wait")} to {cut.GrantedMs} ms (requested {cut.RequestedMs} ms).");
+        return outcome with { Success = false, Error = outcome.Error is null ? note : $"{outcome.Error} {note}" };
+    }
+
+    private OperationResult ExecuteSafely(
+        BatchStep step, int? defaultProcessId, bool dryRun, Bitmap? reference, StepContext context)
     {
         try
         {
-            return Execute(step, defaultProcessId, dryRun, reference);
+            return Execute(step, defaultProcessId, dryRun, reference, context);
         }
-        catch (Exception ex) when (!IsFatal(ex))
+        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, context.Token))
         {
-            return OperationResult.Failure($"{step.Action} step threw: {ex.Message}");
+            ClassifiedFailure failure = FailureClassifier.Classify(ex);
+            return OperationResult.FailureWith(
+                $"{step.Action} step threw: {FailureClassifier.Describe(ex)}",
+                new { code = failure.Code, cause = failure.Cause });
         }
     }
 
-    private OperationResult Execute(BatchStep step, int? defaultProcessId, bool dryRun, Bitmap? reference)
+    private OperationResult Execute(
+        BatchStep step, int? defaultProcessId, bool dryRun, Bitmap? reference, StepContext context)
     {
         string action = Normalize(step.Action);
         if (action.Length == 0)
@@ -223,6 +273,23 @@ public sealed class StepRunner
         if (ValidateStep(action, step) is { } validationError)
         {
             return validationError;
+        }
+
+        // Resolved here, not when the batch starts: an earlier step may have moved
+        // the window. Ahead of the dry run, which validates it too.
+        WindowIdentity? captured = null;
+        if (step.CaptureId is not null && IsPointAction(action))
+        {
+            TryCoordinateSpace(step.CoordinateSpace, out bool windowRelative, out _);
+            int x = step.X!.Value;
+            int y = step.Y!.Value;
+            if (CaptureStore.Apply(
+                    step.CaptureId, _captures, pid, windowRelative, step.WindowTitle, ref x, ref y, out captured)
+                is { } refused)
+            {
+                return refused;
+            }
+            step = step with { X = x, Y = y };
         }
 
         if (dryRun && IsMutatingAction(action))
@@ -249,34 +316,38 @@ public sealed class StepRunner
                 step.HoldMs,
                 step.WindowTitle,
                 step.OutputPath,
+                step.Region,
+                step.Scale,
+                step.CaptureId,
             });
         }
 
-        if (IsScreenAction(action) && UserActivityPolicy.CheckSessionLocked() is { } sessionLocked)
+        if (IsScreenAction(action) && _sessionLock() is { } sessionLocked)
         {
-            return OperationResult.Failure(sessionLocked);
+            return UserActivityRefusals.ToResult(sessionLocked);
         }
 
-        if (IsScreenAction(action) && UserActivityPolicy.CheckYield() is { } userActive)
+        if (IsScreenAction(action) && _yield() is { } userActive)
         {
-            return OperationResult.Failure(userActive);
+            return UserActivityRefusals.ToResult(userActive);
         }
 
         return action switch
         {
             "click" => Click(step, pid),
-            "click_point" => ClickPoint(step, pid),
-            "scroll_point" => ScrollPoint(step, pid),
-            "hover_point" => HoverPoint(step, pid),
+            "click_point" => ClickPoint(step, pid, captured),
+            "scroll_point" => ScrollPoint(step, pid, captured),
+            "hover_point" => HoverPoint(step, pid, context, captured),
             "type" => Type(step, pid),
             "type_keys" => TypeKeys(step, pid),
             "key_chord" => KeyChord(step, pid),
             "select" => Select(step, pid),
-            "hover" => Hover(step, pid),
-            "wait" => Wait(step, pid),
-            WaitVisualChangeAction => _visual.WaitForChange(
-                pid, step.WindowTitle, step.Region, VisualOptions(step), reference),
-            WaitVisualStableAction => _visual.WaitForStable(pid, step.WindowTitle, step.Region, VisualOptions(step)),
+            "hover" => Hover(step, pid, context),
+            "wait" => Wait(step, pid, context),
+            WaitVisualChangeAction => _waits.VisualChange(
+                pid, step, FitToBudget(VisualOptions(step), context), reference, context.Token),
+            WaitVisualStableAction => _waits.VisualStable(
+                pid, step, FitToBudget(VisualOptions(step), context), context.Token),
             "assert" when IsTextVisible(step) => AssertTextVisible(step, pid),
             "assert" => Assert(step, pid),
             "get_state" => GetState(step, pid),
@@ -303,11 +374,7 @@ public sealed class StepRunner
             "select" => string.IsNullOrEmpty(step.ItemName)
                 ? OperationResult.Failure("select step requires itemName.")
                 : null,
-            "wait" => WaitConditionParser.TryParse(step.Condition, out _)
-                ? null
-                : OperationResult.Failure(
-                    $"wait step has unknown condition \"{step.Condition}\". " +
-                    $"Accepted values: {WaitConditionParser.AcceptedValues}."),
+            "wait" => ValidateWait(step),
             WaitVisualChangeAction or WaitVisualStableAction => VisualOptions(step).Validate() is { } invalid
                 ? OperationResult.Failure($"{action} step: {invalid}")
                 : null,
@@ -319,13 +386,39 @@ public sealed class StepRunner
                 : OperationResult.Failure(
                     $"assert step has unknown operator \"{step.Operator}\". " +
                     $"Accepted: {AssertionEvaluator.AcceptedOperators}, {VisualTextMatcher.TextVisibleOperator}."),
-            "screenshot" => string.IsNullOrEmpty(step.OutputPath)
-                ? OperationResult.Failure(ScreenshotMissingPath)
-                : null,
+            "screenshot" => ValidateScreenshot(step),
             "hover" or "get_state" => null,
             _ => OperationResult.Failure(
                 $"Unknown action \"{step.Action}\". Accepted: {AcceptedActions}."),
         };
+    }
+
+    private static OperationResult? ValidateScreenshot(BatchStep step)
+    {
+        if (string.IsNullOrEmpty(step.OutputPath))
+        {
+            return OperationResult.Failure(ScreenshotMissingPath);
+        }
+        string? invalid = CaptureImage.ValidateScale(step.Scale ?? CaptureImage.FullScale) ??
+            WindowRegion.ValidateShape(step.Region);
+        return invalid is { } error
+            ? OperationResult.Failure($"screenshot step: {error}")
+            : null;
+    }
+
+    private static OperationResult? ValidateWait(BatchStep step)
+    {
+        if (!WaitConditionParser.TryParse(step.Condition, out WaitCondition condition))
+        {
+            return OperationResult.Failure(
+                $"wait step has unknown condition \"{step.Condition}\". " +
+                $"Accepted values: {WaitConditionParser.AcceptedValues}.");
+        }
+        return ElementWaiter.Validate(
+            Locator(step), condition, step.TimeoutMs, step.PollIntervalMs, step.ExpectedValue,
+            step.StableForMs, step.ExpectedCount) is { } error
+            ? OperationResult.Failure(error)
+            : null;
     }
 
     private static OperationResult? ValidateClick(BatchStep step)
@@ -376,20 +469,28 @@ public sealed class StepRunner
         return PointerDispatch.ValidateScroll(delta) is { } deltaError ? OperationResult.Failure(deltaError) : null;
     }
 
-    private OperationResult ScrollPoint(BatchStep step, int processId)
+    private OperationResult ScrollPoint(BatchStep step, int processId, WindowIdentity? captured)
     {
         TryCoordinateSpace(step.CoordinateSpace, out bool windowRelative, out _);
         return _invoker.ScrollPoint(
             processId, step.X!.Value, step.Y!.Value, step.Delta!.Value, step.Horizontal ?? false, step.WindowTitle,
-            windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs);
+            windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs, captured);
     }
 
-    private OperationResult HoverPoint(BatchStep step, int processId)
+    private static VisualWaitOptions FitToBudget(VisualWaitOptions options, StepContext context) =>
+        context.Fit(options.TimeoutMs, hold: false) is int granted
+            ? options with { TimeoutMs = granted }
+            : options;
+
+    private OperationResult HoverPoint(
+        BatchStep step, int processId, StepContext context, WindowIdentity? captured)
     {
+        if (step.HoldMs is int hold && context.Fit(hold, hold: true) is int granted)
+        {
+            step = step with { HoldMs = granted };
+        }
         TryCoordinateSpace(step.CoordinateSpace, out bool windowRelative, out _);
-        return _invoker.HoverPoint(
-            processId, step.X!.Value, step.Y!.Value, step.HoldMs, step.WindowTitle,
-            windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs);
+        return _waits.HoverPoint(processId, step, windowRelative, captured);
     }
 
     private static OperationResult? ValidateTypeKeys(BatchStep step)
@@ -433,7 +534,7 @@ public sealed class StepRunner
         return _invoker.Click(processId, Locator(step), style, step.WindowTitle);
     }
 
-    private OperationResult ClickPoint(BatchStep step, int processId)
+    private OperationResult ClickPoint(BatchStep step, int processId, WindowIdentity? captured)
     {
         if (step.X is not int x || step.Y is not int y)
         {
@@ -455,6 +556,7 @@ public sealed class StepRunner
             step.WindowTitle,
             windowRelative,
             step.AllowOutOfWindow ?? false,
+            expectedWindow: captured,
             focusWindow: step.FocusWindow ?? false,
             settleMs: step.SettleMs);
     }
@@ -486,13 +588,17 @@ public sealed class StepRunner
         return _invoker.SelectItem(processId, Locator(step), step.ItemName, step.WindowTitle);
     }
 
-    private OperationResult Hover(BatchStep step, int processId)
+    private OperationResult Hover(BatchStep step, int processId, StepContext context)
     {
-        return _invoker.Hover(
-            processId, Locator(step), step.ExpectedTooltipText, step.WindowTitle, step.TimeoutMs);
+        int requestedMs = step.TimeoutMs ?? ActionInvoker.DefaultTooltipTimeoutMs;
+        // An invalid timeout is left to the invoker, which refuses it.
+        int? granted = requestedMs is > 0 and <= ActionInvoker.MaxTooltipTimeoutMs
+            ? context.Fit(requestedMs, hold: false)
+            : null;
+        return _waits.Hover(processId, step, Locator(step), granted, context.Token);
     }
 
-    private OperationResult Wait(BatchStep step, int processId)
+    private OperationResult Wait(BatchStep step, int processId, StepContext context)
     {
         if (!WaitConditionParser.TryParse(step.Condition, out WaitCondition condition))
         {
@@ -500,15 +606,8 @@ public sealed class StepRunner
                 $"wait step has unknown condition \"{step.Condition}\". " +
                 $"Accepted values: {WaitConditionParser.AcceptedValues}.");
         }
-        return _waiter.Wait(
-            processId,
-            Locator(step),
-            condition,
-            step.TimeoutMs,
-            step.PollIntervalMs,
-            step.WindowTitle,
-            step.ExpectedValue,
-            step.StableForMs);
+        int? granted = context.Fit(step.TimeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs(), hold: false);
+        return _waits.Element(processId, step, Locator(step), condition, granted, context.Token);
     }
 
     private static bool IsTextVisible(BatchStep step) =>
@@ -572,8 +671,10 @@ public sealed class StepRunner
         {
             return OperationResult.Failure(ScreenshotMissingPath);
         }
-        ScreenshotResult result = _capture.Capture(processId, step.OutputPath, step.WindowTitle);
-        return OperationResult.OkWith(result);
+        ScreenshotResult result = _capture.Capture(
+            processId, step.OutputPath, step.WindowTitle,
+            region: step.Region, scale: step.Scale ?? CaptureImage.FullScale);
+        return OperationResult.OkWith(CaptureStore.Remember(result, _captures));
     }
 
     private static ElementLocator Locator(BatchStep step) => new(
@@ -622,6 +723,8 @@ public sealed class StepRunner
         return false;
     }
 
+    private static bool IsPointAction(string action) => action is "click_point" or "scroll_point" or "hover_point";
+
     private static bool IsMutatingAction(string action) =>
         IsScreenAction(action) || action is "screenshot";
 
@@ -641,4 +744,91 @@ public sealed class StepRunner
 
     private static bool IsFatal(Exception ex) =>
         ex is OutOfMemoryException or StackOverflowException or ThreadAbortException;
+
+    private static bool IsAbandoned(Exception ex, CancellationToken cancellationToken) =>
+        ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
+
+    /// <summary>What a waiting step was cut to by the batch budget.</summary>
+    private sealed record BudgetCut(int GrantedMs, int RequestedMs, bool Hold);
+
+    private sealed class StepContext(int? remainingMs, CancellationToken token)
+    {
+        public CancellationToken Token { get; } = token;
+
+        public BudgetCut? Cut { get; private set; }
+
+        /// <summary>The shorter duration to use, or null when the request fits the budget.</summary>
+        public int? Fit(int requestedMs, bool hold)
+        {
+            if (remainingMs is not int remaining || requestedMs <= remaining)
+            {
+                return null;
+            }
+            Cut = new BudgetCut(remaining, requestedMs, hold);
+            return remaining;
+        }
+    }
+
+    private sealed class LiveStepWaits(
+        ActionInvoker invoker,
+        ElementWaiter waiter,
+        WindowCapture capture,
+        VisualWaiter visual) : IStepWaits
+    {
+        public OperationResult Hover(
+            int processId,
+            BatchStep step,
+            ElementLocator locator,
+            int? maxWaitMs,
+            CancellationToken cancellationToken) =>
+            invoker.Hover(
+                processId, locator, step.ExpectedTooltipText, step.WindowTitle, maxWaitMs ?? step.TimeoutMs,
+                cancellationToken);
+
+        public OperationResult Element(
+            int processId,
+            BatchStep step,
+            ElementLocator locator,
+            WaitCondition condition,
+            int? maxWaitMs,
+            CancellationToken cancellationToken) =>
+            waiter.Wait(
+                processId,
+                locator,
+                condition,
+                step.TimeoutMs,
+                step.PollIntervalMs,
+                step.WindowTitle,
+                step.ExpectedValue,
+                step.StableForMs,
+                step.ExpectedCount,
+                step.ChildControlType,
+                maxWaitMs: maxWaitMs,
+                cancellationToken: cancellationToken);
+
+        public OperationResult VisualChange(
+            int processId,
+            BatchStep step,
+            VisualWaitOptions options,
+            Bitmap? reference,
+            CancellationToken cancellationToken) =>
+            visual.WaitForChange(processId, step.WindowTitle, step.Region, options, reference, cancellationToken);
+
+        public OperationResult VisualStable(
+            int processId,
+            BatchStep step,
+            VisualWaitOptions options,
+            CancellationToken cancellationToken) =>
+            visual.WaitForStable(processId, step.WindowTitle, step.Region, options, cancellationToken);
+
+        public Bitmap CaptureReference(int processId, BatchStep wait) =>
+            capture.CaptureFrame(processId, wait.WindowTitle, wait.Region).Detach();
+
+        public OperationResult HoverPoint(
+            int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow) =>
+            invoker.HoverPoint(
+                processId, step.X!.Value, step.Y!.Value, step.HoldMs, step.WindowTitle,
+                windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs,
+                expectedWindow);
+    }
 }

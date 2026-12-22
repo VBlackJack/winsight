@@ -84,7 +84,7 @@ public sealed class ForegroundGuardTests
             new("click", AutomationId: "C", ProcessId: TargetProcess),
         };
 
-        BatchResult result = NewRunner(foreground).Run(steps, defaultProcessId: null, stopOnError: false);
+        BatchResult result = NewRunner(foreground).Run(steps, defaultProcessId: null, stopOnError: false, cancellationToken: TestContext.Current.CancellationToken);
 
         result.ForegroundChanged.Should().BeTrue();
         result.Steps.Should().HaveCount(2, "the third step must not run");
@@ -102,7 +102,7 @@ public sealed class ForegroundGuardTests
             new("assert", AutomationId: "A", Operator: "exists", ProcessId: TargetProcess),
         };
 
-        BatchResult result = NewRunner(foreground).Run(steps, defaultProcessId: null, stopOnError: false);
+        BatchResult result = NewRunner(foreground).Run(steps, defaultProcessId: null, stopOnError: false, cancellationToken: TestContext.Current.CancellationToken);
 
         result.ForegroundChanged.Should().BeFalse();
         result.Steps.Should().HaveCount(2);
@@ -119,7 +119,7 @@ public sealed class ForegroundGuardTests
         };
 
         BatchResult result = NewRunner(foreground).Run(
-            steps, defaultProcessId: null, stopOnError: false, stopOnForegroundChange: false);
+            steps, defaultProcessId: null, stopOnError: false, stopOnForegroundChange: false, cancellationToken: TestContext.Current.CancellationToken);
 
         result.ForegroundChanged.Should().BeFalse();
         result.Steps.Should().HaveCount(2);

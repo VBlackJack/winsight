@@ -181,6 +181,38 @@ public sealed class UserActivityMonitor : IDisposable
             SharedMicroMoveDetector,
             SharedHookHealthTracker).HumanIdleMs;
 
+    /// <summary>
+    /// Open an injection window unless <paramref name="checkYield"/> refuses. The
+    /// yield check and the confirmation of Winsight's own last input use one and
+    /// the same sample, so nothing can slip between them.
+    /// </summary>
+    internal static string? BeginSessionInjection(Func<long?, string?> checkYield) =>
+        BeginInjection(
+            NativeUserActivityBackend.Instance,
+            NativeUserActivityBackend.Instance.ReadCursorPosition(),
+            SharedMicroMoveDetector,
+            SharedHookHealthTracker,
+            checkYield);
+
+    internal string? BeginInjection(Func<long?, string?> checkYield) =>
+        BeginInjection(_backend, _backend.ReadCursorPosition(), _microMoveDetector, _hookHealthTracker, checkYield);
+
+    private static string? BeginInjection(
+        IUserActivityBackend backend,
+        CursorPoint? cursor,
+        PeriodicMicroMoveDetector microMoveDetector,
+        InputHookHealthTracker hookHealthTracker,
+        Func<long?, string?> checkYield)
+    {
+        SampleResult sample = Sample(backend, cursor, cursorMoved: false, microMoveDetector, hookHealthTracker);
+        string? refusal = checkYield(sample.HumanIdleMs);
+        if (refusal is null)
+        {
+            backend.MarkInjectionStart(backend.TickNow(), sample.SettledTick);
+        }
+        return refusal;
+    }
+
     private static SampleResult Sample(
         IUserActivityBackend backend,
         CursorPoint? cursor,
@@ -191,7 +223,9 @@ public sealed class UserActivityMonitor : IDisposable
         uint now = backend.TickNow();
         uint lastInput = backend.LastInputTick(now);
         LedgerState ledger = backend.ReadLedger();
-        InputAttribution attribution = InputAttributor.Attribute(now, lastInput, ledger);
+        // Read after the input tick: a wait still open then had sent nothing when the tick was read.
+        InputAttribution attribution =
+            InputAttributor.Attribute(now, lastInput, ledger, backend.SilentWaitSince);
         HookInputState hook = backend.ReadHookState();
         (bool effectiveHookActive, string? inputHookWarning) = hookHealthTracker.Evaluate(
             now,
@@ -301,7 +335,8 @@ public sealed class UserActivityMonitor : IDisposable
             microMoveConfig.Enabled,
             microMoveConfig.Enabled ? microMoveConfig.MaxDisplacementPx : null,
             ignoredAsPeriodicMicroMove,
-            inputHookWarning);
+            inputHookWarning,
+            InputAttributor.SettledTick(lastInput, attribution.LastInputIsWinsight, ledger, hook));
     }
 
     private static uint? ResolveHardwareHumanTick(
@@ -424,7 +459,8 @@ public sealed class UserActivityMonitor : IDisposable
         bool PeriodicMicroMoveFilterEnabled,
         int? PeriodicMicroMoveThresholdPx,
         bool IgnoredAsPeriodicMicroMove,
-        string? InputHookWarning);
+        string? InputHookWarning,
+        uint? SettledTick);
 
     private readonly record struct RecordedInputTick(
         uint Tick,
@@ -547,6 +583,8 @@ public sealed class UserActivityMonitor : IDisposable
 
     internal static uint TickNow() => unchecked((uint)Environment.TickCount);
 
+    internal static uint ReadLastInputTick() => NativeUserActivityBackend.Instance.LastInputTick(TickNow());
+
     private sealed class NativeUserActivityBackend : IUserActivityBackend
     {
         public static readonly NativeUserActivityBackend Instance = new();
@@ -561,6 +599,9 @@ public sealed class UserActivityMonitor : IDisposable
 
         public void RecordHuman(uint tick) => InputLedger.RecordHuman(tick);
 
+        public void MarkInjectionStart(uint tick, uint? settledTick) =>
+            InputLedger.MarkInjectionStart(tick, settledTick);
+
         public ForegroundWindowInfo? ReadForeground(IReadOnlyCollection<int>? revealTitleFor) =>
             UserActivityMonitor.ReadForeground(revealTitleFor);
 
@@ -569,6 +610,8 @@ public sealed class UserActivityMonitor : IDisposable
         public CursorPoint? ReadCursorPosition() => UserActivityMonitor.ReadCursorPosition();
 
         public HookInputState ReadHookState() => LowLevelInputHook.ReadShared();
+
+        public uint? SilentWaitSince => SilentWait.Shared.Since;
 
         public void Sleep(int milliseconds) => Thread.Sleep(milliseconds);
 

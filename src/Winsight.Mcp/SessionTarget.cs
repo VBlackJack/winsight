@@ -120,6 +120,15 @@ public sealed partial class SessionTarget
         }
     }
 
+    /// <summary>Drop the default target but keep the named aliases.</summary>
+    public void ClearDefault()
+    {
+        lock (_gate)
+        {
+            _processId = null;
+        }
+    }
+
     /// <summary>Clear a specific alias, or clear the session default target and all aliases when alias is omitted.</summary>
     public void Clear(string? alias = null)
     {

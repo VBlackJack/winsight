@@ -320,6 +320,24 @@ copied as the baseline and the result verdict is `baseline_created` or
 | `WINSIGHT_VISUAL_PIXEL_THRESHOLD` | no       | `0.005`                                      |
 | `WINSIGHT_VISUAL_COLOR_THRESHOLD` | no       | `0.1`                                        |
 
+### Optional: other settings
+
+| Variable | Default | Purpose |
+| -------- | ------- | ------- |
+| `WINSIGHT_TOOL_PROFILE` | full | `compact` exposes the focused autonomous subset of the tools |
+| `WINSIGHT_UIA_WAIT_TIMEOUT_MS` | `10000` | Default UI Automation wait timeout, up to `120000` |
+| `WINSIGHT_SCENE_TRAVERSAL_BUDGET_MS` | `5000` | Time budget of one UI tree traversal, `100` to `120000` |
+| `WINSIGHT_CDP_TIMEOUT_MS` | `10000` | Default WebView2 (CDP) command timeout, up to `120000` |
+| `WINSIGHT_VISION_TIMEOUT_MS` | `60000` | Request timeout of the `anthropic` vision backend |
+| `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` | `vmware,vmware-vmx,vmplayer` | Process names (comma or semicolon) known to reject synthetic input when in the foreground |
+| `WINSIGHT_INPUT_HOOK` | off | `1`/`true`/`yes`/`on` installs a low-level input hook that tells hardware input from injected input |
+| `WINSIGHT_YIELD_OVERRIDE` | off | `1`/`true`/`yes`/`on` bypasses `user_active` for the session and logs each bypass; a locked session still blocks |
+| `WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES` | off | `1`/`true`/`yes`/`on` does not count regular tiny cursor moves (mouse jigglers) as a person |
+| `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX` | `15` | Largest move treated as a micro move, `1` to `200` |
+| `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT` | `25` | Allowed irregularity of the period, `5` to `50` |
+| `WINSIGHT_ACTIVITY_SAMPLE_MS` | `250` | Background activity sampling period, `50` to `10000`; `0` disables it |
+| `WINSIGHT_SOURCE_BUILD_DIR` | - | Build output to compare with the running server, to report a newer build; set by `tools/run-mcp.ps1` |
+
 ## Tools exposed
 
 See [docs/tools-reference.md](docs/tools-reference.md) for the full schema.
@@ -421,6 +439,7 @@ Optional guardrails:
 | `WINSIGHT_DRY_RUN` | `1`/`true`/`yes` blocks mutating tools and `run_steps` screenshot writes, returning what would have run |
 | `WINSIGHT_ALLOW_CLIPBOARD` | `1`/`true`/`yes` enables the clipboard tools and `type_keys mode=paste`; off by default because the clipboard may hold secrets |
 | `WINSIGHT_YIELD_TO_USER_MS` | Milliseconds: every screen-changing action fails with `user_active` while a human input is more recent than this. Unset or `0` disables it |
+| `WINSIGHT_MAX_CALL_MS` | Milliseconds, 1000 or more: waiting tools answer with `call_capped` at this limit, and `run_steps` uses it as its default budget, so that a client with a request timeout still gets an answer. Unset or `0` disables it |
 | `WINSIGHT_TRACE` / `WINSIGHT_TRACE_DIR` | Write tool JSONL traces and `run_steps` replay artifacts |
 
 ## License

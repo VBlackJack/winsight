@@ -65,7 +65,9 @@ public sealed record VisualWaitResult(
     double Ssim,
     double LocalSsimMin,
     double PixelDiffRatio,
-    WindowRegion Region);
+    WindowRegion Region,
+    WindowRegion? ChangingRegion = null,
+    WindowRegion? ChangedRegion = null);
 
 /// <summary>Elapsed time and sleeping, replaced by a scripted clock in tests.</summary>
 internal interface IWaitClock
@@ -75,13 +77,14 @@ internal interface IWaitClock
     void Sleep(int milliseconds);
 }
 
-internal sealed class StopwatchClock : IWaitClock
+internal sealed class StopwatchClock(CancellationToken cancellationToken = default) : IWaitClock
 {
     private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
 
     public long ElapsedMs => _stopwatch.ElapsedMilliseconds;
 
-    public void Sleep(int milliseconds) => Thread.Sleep(milliseconds);
+    // Returns early when the caller gives up; the loops check the token next.
+    public void Sleep(int milliseconds) => _ = cancellationToken.WaitHandle.WaitOne(milliseconds);
 }
 
 /// <summary>
@@ -115,7 +118,8 @@ public sealed class VisualWaiter
         string? windowTitle,
         WindowRegion? region,
         VisualWaitOptions options,
-        Bitmap? reference = null)
+        Bitmap? reference = null,
+        CancellationToken cancellationToken = default)
     {
         if (options.Validate() is { } invalid)
         {
@@ -130,7 +134,8 @@ public sealed class VisualWaiter
             (a, b) => _differ.Compare(a, b, diff),
             options,
             used,
-            new StopwatchClock());
+            new StopwatchClock(cancellationToken),
+            cancellationToken);
     }
 
     /// <summary>Wait until successive captures of the window (or region) stop changing.</summary>
@@ -138,7 +143,8 @@ public sealed class VisualWaiter
         int processId,
         string? windowTitle,
         WindowRegion? region,
-        VisualWaitOptions options)
+        VisualWaitOptions options,
+        CancellationToken cancellationToken = default)
     {
         if (options.Validate() is { } invalid)
         {
@@ -152,7 +158,8 @@ public sealed class VisualWaiter
             (a, b) => _differ.Compare(a, b, diff),
             options,
             first.Region,
-            new StopwatchClock());
+            new StopwatchClock(cancellationToken),
+            cancellationToken);
     }
 
     internal static OperationResult RunChange(
@@ -161,20 +168,28 @@ public sealed class VisualWaiter
         Func<Bitmap, Bitmap, VisualDiffResult> compare,
         VisualWaitOptions options,
         WindowRegion region,
-        IWaitClock clock)
+        IWaitClock clock,
+        CancellationToken cancellationToken = default)
     {
         int frames = 0;
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             VisualDiffResult last;
+            WindowRegion? changed = null;
             using (Bitmap current = grab())
             {
                 frames++;
                 last = compare(reference, current);
+                if (!last.Passed)
+                {
+                    changed = ChangedBlocks.BoundingBox(reference, current, region);
+                }
             }
             if (!last.Passed)
             {
-                return OperationResult.OkWith(Result(ConditionChange, true, clock, frames, last, region));
+                return OperationResult.OkWith(
+                    Result(ConditionChange, true, clock, frames, last, region) with { ChangedRegion = changed });
             }
             if (clock.ElapsedMs >= options.TimeoutMs)
             {
@@ -195,7 +210,8 @@ public sealed class VisualWaiter
         Func<Bitmap, Bitmap, VisualDiffResult> compare,
         VisualWaitOptions options,
         WindowRegion region,
-        IWaitClock clock)
+        IWaitClock clock,
+        CancellationToken cancellationToken = default)
     {
         Bitmap previous = (Bitmap)first.Clone();
         int frames = 1;
@@ -205,24 +221,29 @@ public sealed class VisualWaiter
             while (true)
             {
                 clock.Sleep(options.PollMs);
+                cancellationToken.ThrowIfCancellationRequested();
                 Bitmap current = grab();
                 frames++;
                 VisualDiffResult last = compare(previous, current);
+                unchanged = last.Passed ? unchanged + 1 : 0;
+                bool timedOut = unchanged < options.StableComparisons && clock.ElapsedMs >= options.TimeoutMs;
+                // Only a timeout reports it, and the previous frame is gone after this.
+                WindowRegion? changing = timedOut ? ChangedBlocks.BoundingBox(previous, current, region) : null;
                 previous.Dispose();
                 previous = current;
-                unchanged = last.Passed ? unchanged + 1 : 0;
                 if (unchanged >= options.StableComparisons)
                 {
                     return OperationResult.OkWith(Result(ConditionStable, true, clock, frames, last, region));
                 }
-                if (clock.ElapsedMs >= options.TimeoutMs)
+                if (timedOut)
                 {
                     return OperationResult.FailureWith(
                         string.Create(
                             CultureInfo.InvariantCulture,
                             $"{TimedOutCode}: the window was still changing after {options.TimeoutMs} ms " +
-                            $"({frames} captures; needed {options.StableComparisons} unchanged comparisons in a row)."),
-                        Result(ConditionStable, false, clock, frames, last, region));
+                            $"({frames} captures; needed {options.StableComparisons} unchanged comparisons in a row).") +
+                        ChangingAdvice(changing, region),
+                        Result(ConditionStable, false, clock, frames, last, region) with { ChangingRegion = changing });
                 }
             }
         }
@@ -231,6 +252,15 @@ public sealed class VisualWaiter
             previous.Dispose();
         }
     }
+
+    // Nothing can be left out when the whole waited area moves.
+    private static string ChangingAdvice(WindowRegion? changing, WindowRegion waited) =>
+        changing is null || (changing.Width >= waited.Width && changing.Height >= waited.Height)
+            ? string.Empty
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $" Still changing in ({changing.X}, {changing.Y}, {changing.Width}x{changing.Height}): " +
+                $"pass a region that excludes it.");
 
     private static VisualDiffOptions DiffOptions(VisualWaitOptions options) =>
         VisualDiffOptions.FromEnvironment(

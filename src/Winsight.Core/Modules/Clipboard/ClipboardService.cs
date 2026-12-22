@@ -38,7 +38,7 @@ internal sealed record ClipboardSnapshot(IReadOnlyList<ClipboardFormatData> Form
 /// monitors. Callers check <see cref="ClipboardPolicy"/> first; this class
 /// never logs clipboard contents.
 /// </summary>
-public sealed class ClipboardService
+public sealed class ClipboardService : IPasteClipboard
 {
     public const int DefaultTimeoutMs = 5000;
 
@@ -76,21 +76,8 @@ public sealed class ClipboardService
             Open(window);
             try
             {
-                IntPtr data = GetClipboardData(CfUnicodeText);
-                if (data == IntPtr.Zero)
-                {
-                    return OperationResult.OkWith(new ClipboardTextResult(null, 0));
-                }
-                IntPtr text = GlobalLock(data);
-                try
-                {
-                    string value = Marshal.PtrToStringUni(text) ?? string.Empty;
-                    return OperationResult.OkWith(new ClipboardTextResult(value, value.Length));
-                }
-                finally
-                {
-                    GlobalUnlock(data);
-                }
+                string? value = ReadUnicodeText();
+                return OperationResult.OkWith(new ClipboardTextResult(value, value?.Length ?? 0));
             }
             finally
             {
@@ -99,12 +86,35 @@ public sealed class ClipboardService
         });
 
     /// <summary>Replace the clipboard with <paramref name="text"/>, kept out of history and the cloud.</summary>
-    public OperationResult WriteText(string text)
+    public OperationResult WriteText(string text) => WriteText(text, out _);
+
+    /// <summary>
+    /// <see cref="WriteText(string)"/>, also giving the clipboard sequence number
+    /// left by the write (0 when unknown) for <see cref="Restore"/> to compare.
+    /// </summary>
+    internal OperationResult WriteText(string text, out uint sequenceNumber) =>
+        WriteText(text, out sequenceNumber, out _);
+
+    /// <inheritdoc cref="IPasteClipboard.WriteText"/>
+    public OperationResult WriteText(string text, out uint sequenceNumber, out bool mayHaveEmptied)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return Run(window =>
+        uint written = 0;
+        // Stays false when the work is cancelled before it starts. A call that
+        // timed out after starting may still empty the clipboard, so it reads true.
+        bool reached = false;
+        OperationResult result = Run(window =>
         {
-            Open(window);
+            reached = true;
+            try
+            {
+                Open(window);
+            }
+            catch (InvalidOperationException)
+            {
+                reached = false;
+                throw;
+            }
             try
             {
                 EmptyClipboard();
@@ -115,9 +125,19 @@ public sealed class ClipboardService
             finally
             {
                 CloseClipboard();
+                // Read once closed: one write can raise the number several times.
+                written = GetClipboardSequenceNumber();
             }
         });
+        sequenceNumber = written;
+        mayHaveEmptied = reached;
+        return result;
     }
+
+    ClipboardSnapshot IPasteClipboard.Capture() => Capture();
+
+    bool IPasteClipboard.Restore(ClipboardSnapshot snapshot, uint writtenSequence, string writtenText) =>
+        Restore(snapshot, writtenSequence, writtenText);
 
     internal ClipboardSnapshot Capture() =>
         Invoke(window =>
@@ -158,13 +178,25 @@ public sealed class ClipboardService
             }
         });
 
-    /// <summary>Put a snapshot back. The restored content is kept out of history, so it is not listed twice.</summary>
-    internal void Restore(ClipboardSnapshot snapshot) =>
+    /// <summary>
+    /// Put a snapshot back, unless the clipboard changed since
+    /// <paramref name="writtenSequence"/> and no longer holds
+    /// <paramref name="writtenText"/>: what someone copied meanwhile wins, and
+    /// false is returned. The restored content is kept out of history, so it is
+    /// not listed twice.
+    /// </summary>
+    internal bool Restore(ClipboardSnapshot snapshot, uint writtenSequence, string writtenText) =>
         Invoke(window =>
         {
             Open(window);
             try
             {
+                // Compared while the clipboard is open, so nothing can change it in between.
+                if (!ClipboardRestore.MayRestore(
+                        writtenSequence, GetClipboardSequenceNumber(), writtenText, ReadUnicodeText))
+                {
+                    return false;
+                }
                 EmptyClipboard();
                 foreach (ClipboardFormatData format in snapshot.Formats)
                 {
@@ -211,6 +243,25 @@ public sealed class ClipboardService
         }
         throw new InvalidOperationException(
             "clipboard_busy: another application keeps the clipboard open. Retry in a moment.");
+    }
+
+    // The clipboard must already be open.
+    private static string? ReadUnicodeText()
+    {
+        IntPtr data = GetClipboardData(CfUnicodeText);
+        if (data == IntPtr.Zero)
+        {
+            return null;
+        }
+        IntPtr text = GlobalLock(data);
+        try
+        {
+            return Marshal.PtrToStringUni(text) ?? string.Empty;
+        }
+        finally
+        {
+            GlobalUnlock(data);
+        }
     }
 
     private static byte[]? ReadBlock(uint format)
@@ -285,6 +336,9 @@ public sealed class ClipboardService
 
     [DllImport("user32.dll")]
     private static extern uint EnumClipboardFormats(uint format);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetClipboardData(uint format);

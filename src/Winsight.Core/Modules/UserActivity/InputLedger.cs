@@ -33,6 +33,13 @@ internal static class InputLedger
     private const int InjectionEndOffset = 12;
     private const int HasHumanOffset = 16;
     private const int HumanTickOffset = 20;
+    // Slots added after the first layout. Older Winsight versions share the
+    // mapping and never touch them, so existing offsets must not move.
+    private const int HasDispatchOffset = 24;
+    private const int DispatchStartOffset = 28;
+    private const int DispatchEndOffset = 32;
+    private const int HasSettledOffset = 36;
+    private const int SettledTickOffset = 40;
     private const int True = 1;
     private const int False = 0;
 
@@ -50,15 +57,32 @@ internal static class InputLedger
                 view.ReadUInt32(InjectionStartOffset),
                 view.ReadUInt32(InjectionEndOffset),
                 view.ReadInt32(HasHumanOffset) == True,
-                view.ReadUInt32(HumanTickOffset));
+                view.ReadUInt32(HumanTickOffset),
+                view.ReadInt32(HasDispatchOffset) == True,
+                view.ReadUInt32(DispatchStartOffset),
+                view.ReadUInt32(DispatchEndOffset),
+                view.ReadInt32(HasSettledOffset) == True,
+                view.ReadUInt32(SettledTickOffset));
         }
     }
 
-    public static void MarkInjectionStart(uint tick)
+    public static void MarkInjectionStart(uint tick, uint? settledTick)
     {
         lock (Gate)
         {
             MemoryMappedViewAccessor view = View();
+            if (settledTick is uint settled)
+            {
+                view.Write(SettledTickOffset, settled);
+                view.Write(HasSettledOffset, True);
+            }
+            else
+            {
+                view.Write(HasSettledOffset, False);
+            }
+            // Read() loads the start before the settled slots: a reader that sees
+            // the new start must also see them.
+            Interlocked.MemoryBarrier();
             view.Write(InjectionStartOffset, tick);
             view.Write(InjectionActiveOffset, True);
             view.Write(HasInjectionOffset, True);
@@ -72,6 +96,17 @@ internal static class InputLedger
             MemoryMappedViewAccessor view = View();
             view.Write(InjectionEndOffset, tick);
             view.Write(InjectionActiveOffset, False);
+        }
+    }
+
+    public static void MarkDispatch(uint startTick, uint endTick)
+    {
+        lock (Gate)
+        {
+            MemoryMappedViewAccessor view = View();
+            view.Write(DispatchStartOffset, startTick);
+            view.Write(DispatchEndOffset, endTick);
+            view.Write(HasDispatchOffset, True);
         }
     }
 

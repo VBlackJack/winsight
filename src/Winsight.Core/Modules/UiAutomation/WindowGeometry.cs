@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Winsight.Core.Models;
 
@@ -26,6 +29,13 @@ namespace Winsight.Core.Modules.UiAutomation;
 public static class WindowGeometry
 {
     private const uint RootAncestor = 2;
+    private const uint OwnerRelation = 4;
+
+    private const string ModalDialogAdvice =
+        "A dialog of the application is in front: answer or close it first, then retry.";
+
+    internal const string PointOccludedCode = "point_occluded";
+    internal const string PointOutOfBoundsCode = "point_out_of_bounds";
 
     /// <summary>Resolve a window identity, optionally containing a screen-space point.</summary>
     public static bool TryResolveWindow(
@@ -75,21 +85,94 @@ public static class WindowGeometry
         return true;
     }
 
-    /// <summary>Verify that physical input at the point reaches the intended process and window.</summary>
-    internal static bool TryValidatePointRecipient(
-        WindowIdentity window, int x, int y, bool allowOtherWindow, out string? error)
+    /// <summary>
+    /// Null when physical input at the point reaches the intended process and
+    /// window, else the refusal, naming what is in the way.
+    /// </summary>
+    internal static OperationResult? CheckPointRecipient(
+        WindowIdentity window, int x, int y, bool allowOtherWindow, string advice, string context = "")
     {
-        if (!TryValidate(window, out error))
+        if (!TryValidate(window, out string? error))
         {
-            return false;
+            return OperationResult.Failure(context + error);
         }
-        if (!PointRecipientPolicy.Accepts(ReadRecipient(x, y), window.ProcessId, window.Handle, allowOtherWindow))
+        PointRecipient recipient = ReadRecipient(x, y);
+        return PointRecipientPolicy.Accepts(recipient, window.ProcessId, window.Handle, allowOtherWindow)
+            ? null
+            : Occluded(recipient, advice, context);
+    }
+
+    /// <summary>
+    /// Null when input at the point reaches an element hosted by
+    /// <paramref name="hostRoot"/> and found in <paramref name="matchedWindow"/>;
+    /// see <see cref="PointRecipientPolicy.AcceptsForElement"/>.
+    /// </summary>
+    internal static OperationResult? CheckElementRecipient(
+        long hostRoot, long matchedWindow, int x, int y, string advice, Func<bool> pointIsElement, string context = "")
+    {
+        PointRecipient recipient = ReadRecipient(x, y);
+        long matchedRoot = RootOf(matchedWindow);
+        if (PointRecipientPolicy.AcceptsForElement(recipient.Root, hostRoot, matchedRoot, OwnerOf, pointIsElement))
         {
-            error = "The click point is occluded or belongs to another window/process. Expose the target window and retry.";
-            return false;
+            return null;
         }
-        error = null;
-        return true;
+        // A disabled window behind one linked to it has a modal dialog in front.
+        bool modalDialog = !IsWindowEnabled(new IntPtr(hostRoot != 0 ? hostRoot : matchedRoot)) &&
+            PointRecipientPolicy.IsOwnerLinked(recipient.Root, hostRoot, matchedRoot, OwnerOf);
+        return Occluded(recipient, modalDialog ? ModalDialogAdvice : advice, context);
+    }
+
+    /// <summary>Refusal for a window-relative point that does not lie inside the window.</summary>
+    internal static OperationResult OutOfBounds(string detail, WindowBounds bounds) =>
+        OperationResult.FailureWith(
+            $"{PointOutOfBoundsCode}: {detail}",
+            new { code = PointOutOfBoundsCode, width = bounds.Width, height = bounds.Height });
+
+    /// <summary>The top-level window the handle is parented into; 0 when there is none.</summary>
+    internal static long RootOf(long window) =>
+        window == 0 ? 0 : GetAncestor(new IntPtr(window), RootAncestor).ToInt64();
+
+    /// <summary>Whether keys reach the element's window; see <see cref="PointRecipientPolicy.ForegroundTakesKeys"/>.</summary>
+    internal static bool ForegroundTakesKeys(IntPtr foreground, long elementRoot) =>
+        PointRecipientPolicy.ForegroundTakesKeys(RootOf(foreground.ToInt64()), elementRoot, OwnerOf);
+
+    private static long OwnerOf(long window) => GetWindow(new IntPtr(window), OwnerRelation).ToInt64();
+
+    // The covering window's title is left out: it belongs to another application.
+    private static OperationResult Occluded(PointRecipient recipient, string advice, string context)
+    {
+        long handle = recipient.Root != 0 ? recipient.Root : recipient.Recipient;
+        uint processId = recipient.Root != 0 ? recipient.RootProcessId : recipient.RecipientProcessId;
+        string? processName = ReadProcessName(processId);
+        return OperationResult.FailureWith(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"{PointOccludedCode}: {context}The click point is occluded or belongs to another window/process " +
+                $"(window 0x{handle:x} of {processName ?? "an unknown process"}, PID {processId}). {advice}"),
+            new
+            {
+                code = PointOccludedCode,
+                occluderHandle = handle,
+                occluderProcessId = processId,
+                occluderProcessName = processName,
+            });
+    }
+
+    private static string? ReadProcessName(uint processId)
+    {
+        if (processId == 0)
+        {
+            return null;
+        }
+        try
+        {
+            using Process process = Process.GetProcessById((int)processId);
+            return process.ProcessName;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return null;
+        }
     }
 
     private static PointRecipient ReadRecipient(int x, int y)
@@ -266,6 +349,9 @@ public static class WindowGeometry
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint

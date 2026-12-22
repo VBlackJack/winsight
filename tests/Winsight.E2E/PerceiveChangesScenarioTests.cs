@@ -51,7 +51,7 @@ public class PerceiveChangesScenarioTests
         {
             var waiter = new ElementWaiter();
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             var snapshotter = new UiSnapshotter(new WindowDiscovery(), new AffordanceScanner());
@@ -77,7 +77,7 @@ public class PerceiveChangesScenarioTests
             invoker.Click(process.Id, new ElementLocator(AutomationId: OpenDialogButtonId))
                 .Success.Should().BeTrue();
             waiter.Wait(process.Id, new ElementLocator(AutomationId: NoteInputId), WaitCondition.Exists,
-                windowTitle: DialogTitleFragment).Success.Should().BeTrue();
+                windowTitle: DialogTitleFragment, cancellationToken: TestContext.Current.CancellationToken).Success.Should().BeTrue();
 
             JsonElement dialogChange = Data(PerceiveChangesTool.DiffUi(snapshotter, store, target));
             dialogChange.GetProperty("verdict").GetString().Should().Be("changed");

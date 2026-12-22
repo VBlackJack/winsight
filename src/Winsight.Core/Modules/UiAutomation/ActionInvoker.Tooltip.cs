@@ -38,7 +38,8 @@ public sealed partial class ActionInvoker
         ElementLocator locator,
         string? expectedTooltipText = null,
         string? windowTitle = null,
-        int? timeoutMs = null)
+        int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
     {
         if (CheckInputIntegrity(processId, out _) is { } blocked)
         {
@@ -47,6 +48,7 @@ public sealed partial class ActionInvoker
         using DesktopInputLease desktopLease = DesktopInputLease.Acquire();
         lock (DesktopInputGate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int timeout = timeoutMs ?? DefaultTooltipTimeoutMs;
             if (timeout <= 0 || timeout > MaxTooltipTimeoutMs)
             {
@@ -103,7 +105,8 @@ public sealed partial class ActionInvoker
                 }
 
                 lastTooltip = fresh.FirstOrDefault() ?? lastTooltip;
-                Thread.Sleep(TooltipPollIntervalMs);
+                _ = cancellationToken.WaitHandle.WaitOne(TooltipPollIntervalMs);
+                cancellationToken.ThrowIfCancellationRequested();
             }
 
             // No popup carried the text: fall back to the element's HelpText,

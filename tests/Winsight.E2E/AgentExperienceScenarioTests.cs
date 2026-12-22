@@ -48,7 +48,7 @@ public class AgentExperienceScenarioTests
         {
             var waiter = new ElementWaiter();
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             var discovery = new WindowDiscovery();
@@ -83,7 +83,7 @@ public class AgentExperienceScenarioTests
                 new DiagnosticsObserver(),
                 target,
                 new[] { plannedStep },
-                dryRun: true);
+                dryRun: true, cancellationToken: TestContext.Current.CancellationToken);
             using JsonDocument dryRunDoc = Parse(dryRunJson);
             dryRunDoc.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
             dryRunDoc.RootElement.GetProperty("dryRun").GetBoolean().Should().BeTrue();
@@ -113,7 +113,7 @@ public class AgentExperienceScenarioTests
                 waiter,
                 new UiSnapshotter(discovery, scanner),
                 target,
-                automationId: IncrementButtonId);
+                automationId: IncrementButtonId, cancellationToken: TestContext.Current.CancellationToken);
             using JsonDocument clickAndWaitDoc = Parse(clickAndWaitJson);
             clickAndWaitDoc.RootElement.GetProperty("success").GetBoolean()
                 .Should().BeTrue(clickAndWaitDoc.RootElement.ToString());

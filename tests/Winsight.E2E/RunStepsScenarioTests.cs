@@ -56,7 +56,7 @@ public class RunStepsScenarioTests
         {
             var waiter = new ElementWaiter();
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             var runner = new StepRunner(
@@ -76,7 +76,7 @@ public class RunStepsScenarioTests
                 NameContains: "Count: 5",
                 Condition: "exists"));
 
-            BatchResult result = runner.Run(steps, process.Id, stopOnError: true);
+            BatchResult result = runner.Run(steps, process.Id, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
             result.Success.Should().BeTrue(
                 "every step should pass; failure: " + (result.FailedAtIndex is int f
@@ -115,7 +115,7 @@ public class RunStepsScenarioTests
         {
             var waiter = new ElementWaiter();
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             var runner = new StepRunner(
@@ -128,7 +128,7 @@ public class RunStepsScenarioTests
                 new BatchStep("click", Label: "never-runs", AutomationId: IncrementButtonId),
             };
 
-            BatchResult result = runner.Run(steps, process.Id, stopOnError: true);
+            BatchResult result = runner.Run(steps, process.Id, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
             result.Success.Should().BeFalse();
             result.FailedAtIndex.Should().Be(1);
@@ -159,7 +159,7 @@ public class RunStepsScenarioTests
         {
             var waiter = new ElementWaiter();
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             var runner = new StepRunner(
@@ -175,7 +175,7 @@ public class RunStepsScenarioTests
                 new BatchStep("wait", AutomationId: LastNoteLabelId, NameContains: NoteText, Condition: "exists"),
             };
 
-            BatchResult result = runner.Run(steps, process.Id, stopOnError: true);
+            BatchResult result = runner.Run(steps, process.Id, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
             result.ForegroundChanged.Should().BeFalse(
                 "the dialog belongs to the target: " + string.Join("; ", result.Steps.Select(s => s.Error)));

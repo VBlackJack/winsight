@@ -36,6 +36,9 @@ internal interface IUserActivityBackend
 
     void RecordHuman(uint tick);
 
+    /// <summary>Open an injection window, with the input tick confirmed as Winsight's (null clears it).</summary>
+    void MarkInjectionStart(uint tick, uint? settledTick);
+
     ForegroundWindowInfo? ReadForeground(IReadOnlyCollection<int>? revealTitleFor);
 
     SessionLockReading ReadSessionLock();
@@ -43,6 +46,9 @@ internal interface IUserActivityBackend
     CursorPoint? ReadCursorPosition();
 
     HookInputState ReadHookState();
+
+    /// <summary>See <see cref="SilentWait.Since"/>.</summary>
+    uint? SilentWaitSince { get; }
 
     void Sleep(int milliseconds);
 

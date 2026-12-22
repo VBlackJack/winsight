@@ -47,7 +47,7 @@ public class WpfLabScenarioTests
         using WpfLabSession lab = WpfLabSession.Start();
 
         OperationResult hover = new ActionInvoker().Hover(
-            lab.ProcessId, new ElementLocator(AutomationId: HelpButtonId), timeoutMs: TooltipTimeoutMs);
+            lab.ProcessId, new ElementLocator(AutomationId: HelpButtonId), timeoutMs: TooltipTimeoutMs, cancellationToken: TestContext.Current.CancellationToken);
 
         hover.Success.Should().BeTrue(hover.Error);
         TooltipSnapshot tooltip = ((HoverResult)hover.Data!).Tooltip!;
@@ -62,7 +62,7 @@ public class WpfLabScenarioTests
         using WpfLabSession lab = WpfLabSession.Start();
 
         OperationResult hover = new ActionInvoker().Hover(
-            lab.ProcessId, new ElementLocator(AutomationId: HelpOnlyButtonId), timeoutMs: 800);
+            lab.ProcessId, new ElementLocator(AutomationId: HelpOnlyButtonId), timeoutMs: 800, cancellationToken: TestContext.Current.CancellationToken);
 
         hover.Success.Should().BeTrue(hover.Error);
         TooltipSnapshot tooltip = ((HoverResult)hover.Data!).Tooltip!;
@@ -78,7 +78,7 @@ public class WpfLabScenarioTests
             lab.ProcessId,
             new ElementLocator(AutomationId: HelpButtonId),
             expectedTooltipText: TooltipText,
-            timeoutMs: TooltipTimeoutMs);
+            timeoutMs: TooltipTimeoutMs, cancellationToken: TestContext.Current.CancellationToken);
         hover.Success.Should().BeTrue(hover.Error);
         new WindowDiscovery().List(lab.ProcessId)[0].Kind.Should().Be(
             WindowClassifier.KindPopup, "the tooltip popup must be the topmost window for this test to mean anything");
@@ -166,27 +166,27 @@ public class WpfLabScenarioTests
         ElementWaiter waiter = new();
 
         OperationResult three = waiter.Wait(
-            lab.ProcessId, Sessions, WaitCondition.ChildCount, timeoutMs: 2000, expectedCount: 3, childControlType: "TabItem");
+            lab.ProcessId, Sessions, WaitCondition.ChildCount, timeoutMs: 2000, expectedCount: 3, childControlType: "TabItem", cancellationToken: TestContext.Current.CancellationToken);
         three.Success.Should().BeTrue(three.Error);
 
         OperationResult click = new ActionInvoker().Click(lab.ProcessId, new ElementLocator(AutomationId: HelpOnlyButtonId));
         click.Success.Should().BeTrue(click.Error);
         OperationResult four = waiter.Wait(
-            lab.ProcessId, Sessions, WaitCondition.ChildCount, timeoutMs: 5000, expectedCount: 4, childControlType: "TabItem");
+            lab.ProcessId, Sessions, WaitCondition.ChildCount, timeoutMs: 5000, expectedCount: 4, childControlType: "TabItem", cancellationToken: TestContext.Current.CancellationToken);
         four.Success.Should().BeTrue(four.Error);
         WaitOutcome outcome = (WaitOutcome)four.Data!;
         outcome.ChildCount.Should().Be(4);
         outcome.ElapsedMs.Should().BeGreaterThan(0, "the tab is added after a delay, so the wait must actually wait");
 
         waiter.Wait(lab.ProcessId, new ElementLocator(AutomationId: "TabOrder"), WaitCondition.NameContains,
-                timeoutMs: 2000, expectedValue: "EXTRA-1")
+                timeoutMs: 2000, expectedValue: "EXTRA-1", cancellationToken: TestContext.Current.CancellationToken)
             .Success.Should().BeTrue();
         waiter.Wait(lab.ProcessId, new ElementLocator(NameContains: "lab-a,", ControlType: "TreeItem"), WaitCondition.NameMatches,
-                timeoutMs: 2000, expectedValue: @"· \d{2}:\d{2}:\d{2}$")
+                timeoutMs: 2000, expectedValue: @"· \d{2}:\d{2}:\d{2}$", cancellationToken: TestContext.Current.CancellationToken)
             .Success.Should().BeTrue();
 
         OperationResult never = waiter.Wait(
-            lab.ProcessId, Sessions, WaitCondition.ChildCount, timeoutMs: 400, expectedCount: 9, childControlType: "TabItem");
+            lab.ProcessId, Sessions, WaitCondition.ChildCount, timeoutMs: 400, expectedCount: 9, childControlType: "TabItem", cancellationToken: TestContext.Current.CancellationToken);
         never.Success.Should().BeFalse();
         ((WaitOutcome)never.Data!).ChildCount.Should().Be(4);
     }

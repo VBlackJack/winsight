@@ -68,7 +68,8 @@ public static class PerceiveChangesTool
                  "before/after for value, toggle, selection, enabled, visible). This is the feedback sense: " +
                  "use it after an action to confirm its effect without re-inspecting everything. The current " +
                  "state becomes the new baseline, so successive calls chain. With no prior snapshot, this " +
-                 "captures a baseline and returns verdict=baseline_captured.")]
+                 "captures a baseline and returns verdict=baseline_captured. verdict=inconclusive means nothing " +
+                 "differs but a snapshot was truncated.")]
     public static string DiffUi(
         UiSnapshotter snapshotter,
         UiSnapshotStore store,

@@ -14,6 +14,7 @@
 
 using System.ComponentModel;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.UiAutomation;
@@ -33,7 +34,7 @@ public static class DescribeUiTool
                  "type_text / select_item. Use this to orient on an unfamiliar window before acting; reach " +
                  "for inspect_ui_tree only when you need the full structure. Interactable kinds: buttons, " +
                  "text inputs, checkboxes, radio buttons, combo boxes, lists and items, tabs, menu items, " +
-                 "hyperlinks, tree items, sliders.")]
+                 "hyperlinks, tree items, sliders. 'truncated' and 'truncationReason' say the list is partial.")]
     public static string DescribeUi(
         AffordanceScanner scanner,
         SessionTarget target,
@@ -60,8 +61,22 @@ public static class DescribeUiTool
                 return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
             }
 
-            IReadOnlyList<UiInteractable> elements = scanner.Describe(pid, windowTitle, maxResults);
-            return JsonSerializer.Serialize(OperationResult.OkWith(elements), JsonOptions.Default);
+            IReadOnlyList<UiInteractable> elements = scanner.DescribeWithBudget(
+                pid, windowTitle, maxResults, out bool truncated, out string? truncationReason);
+            return Render(elements, truncated, truncationReason);
         });
+    }
+
+    internal static string Render(IReadOnlyList<UiInteractable> elements, bool truncated, string? truncationReason)
+    {
+        // Beside the data, which stays the element array callers already read.
+        JsonObject response = JsonSerializer.SerializeToNode(
+            OperationResult.OkWith(elements), JsonOptions.Default)!.AsObject();
+        response["truncated"] = truncated;
+        if (truncationReason is not null)
+        {
+            response["truncationReason"] = truncationReason;
+        }
+        return response.ToJsonString(JsonOptions.Default);
     }
 }

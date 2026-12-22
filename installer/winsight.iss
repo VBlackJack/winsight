@@ -9,6 +9,8 @@
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
+; Quiet time after the last keyboard or mouse input, when the person asks Winsight to wait.
+#define YieldToUserMs "3000"
 
 [Setup]
 AppId={{8EFBA872-AF72-4F33-973B-619BA501DDC6}
@@ -41,6 +43,10 @@ english.Clients=Connect Winsight to these applications:
 french.Clients=Connecter Winsight a ces applications :
 english.Intro=Install Winsight, select your applications, then restart them. No terminal commands are required. Your applications must already be installed; existing settings are backed up. When updating, setup closes any running Winsight servers, so the applications that started them must be restarted afterwards. An existing Winsight entry pointing elsewhere must first be removed in that application.
 french.Intro=Installez Winsight, choisissez vos applications, puis redemarrez-les. Aucune commande a saisir. Les applications doivent deja etre installees ; les reglages existants seront sauvegardes. Lors d'une mise a jour, l'installation ferme les serveurs Winsight en cours d'execution : les applications qui les ont lances devront ensuite etre redemarrees. Une entree Winsight pointant ailleurs doit d'abord etre retiree dans l'application.
+english.SharedDesktop=While you use this computer:
+french.SharedDesktop=Pendant que vous utilisez cet ordinateur :
+english.YieldTask=Let me keep the mouse and keyboard: Winsight waits while I am using them
+french.YieldTask=Me laisser la souris et le clavier : Winsight attend pendant que je les utilise
 english.Finished=Winsight is installed. Restart the selected applications to use its tools. The applications may ask you to approve the connection. To add another application later, run this installer again.
 french.Finished=Winsight est installe. Redemarrez les applications selectionnees pour utiliser ses outils. Elles peuvent demander votre accord pour la connexion. Pour ajouter une application plus tard, relancez cet installateur.
 english.ConfigurationFailed=Winsight files are installed, but client configuration failed. Close the clients and check for an existing Winsight entry. See %%LOCALAPPDATA%%\Winsight\logs. Rerun setup to retry.
@@ -53,6 +59,7 @@ Name: "codex"; Description: "Codex (desktop / CLI)"; GroupDescription: "{cm:Clie
 Name: "claude_desktop"; Description: "Claude Desktop"; GroupDescription: "{cm:Clients}"; Flags: unchecked
 Name: "claude_code"; Description: "Claude Code"; GroupDescription: "{cm:Clients}"; Flags: unchecked
 Name: "gemini"; Description: "Gemini CLI"; GroupDescription: "{cm:Clients}"; Flags: unchecked
+Name: "yield_to_user"; Description: "{cm:YieldTask}"; GroupDescription: "{cm:SharedDesktop}"; Flags: unchecked
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "client-registration.json"
@@ -89,7 +96,7 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Clients: String;
+  Clients, Options: String;
   ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then begin
@@ -98,8 +105,10 @@ begin
     if WizardIsTaskSelected('claude_desktop') then Clients := Clients + ',claude-desktop';
     if WizardIsTaskSelected('claude_code') then Clients := Clients + ',claude-code';
     if WizardIsTaskSelected('gemini') then Clients := Clients + ',gemini';
+    Options := '';
+    if WizardIsTaskSelected('yield_to_user') then Options := ' --yield-ms {#YieldToUserMs}';
     ConfigurationFailed := not Exec(ExpandConstant('{app}\configure\winsight-configure.exe'),
-      'install "' + ExpandConstant('{app}\winsight-mcp.exe') + '" "' + Clients + '"',
+      'install "' + ExpandConstant('{app}\winsight-mcp.exe') + '" "' + Clients + '"' + Options,
       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
     if not ConfigurationFailed then ConfigurationFailed := ResultCode <> 0;
     if ConfigurationFailed then begin

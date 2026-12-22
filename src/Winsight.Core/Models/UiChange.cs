@@ -29,8 +29,8 @@ public sealed record ElementChange(
 /// <summary>
 /// The delta between two <see cref="UiSnapshot"/>s: windows opened/closed,
 /// actionable elements added/removed, and elements whose state changed.
-/// <see cref="Verdict"/> is <c>no_change</c> when nothing differs, otherwise
-/// <c>changed</c>.
+/// <see cref="Verdict"/> is <c>changed</c> when something differs, otherwise
+/// <c>no_change</c>, or <c>inconclusive</c> when either snapshot was truncated.
 /// </summary>
 public sealed record UiChange(
     string Verdict,
@@ -38,4 +38,6 @@ public sealed record UiChange(
     IReadOnlyList<WindowDescriptor> WindowsClosed,
     IReadOnlyList<UiInteractable> ElementsAdded,
     IReadOnlyList<UiInteractable> ElementsRemoved,
-    IReadOnlyList<ElementChange> ElementsChanged);
+    IReadOnlyList<ElementChange> ElementsChanged,
+    bool Truncated = false,
+    string? TruncationReason = null);

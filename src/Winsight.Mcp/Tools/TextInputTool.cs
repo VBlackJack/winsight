@@ -41,7 +41,7 @@ public static class TextInputTool
                  "and stops with foreground_changed if the window loses the foreground mid-way. mode=paste " +
                  "needs WINSIGHT_ALLOW_CLIPBOARD: it saves the clipboard, puts the text on it (kept out of " +
                  "clipboard history and the cloud clipboard), sends Ctrl+V, waits restoreDelayMs, then puts " +
-                 "the saved clipboard back and reports restored=full|partial|failed. Refuses WebView2 focus " +
+                 "the saved clipboard back and reports restored=full|partial|skipped|untouched|failed. Refuses WebView2 focus " +
                  "unless allowWebView2Input=true. Returns { mode, length, windowHandle, windowTitle, " +
                  "focusedElement, restored, skippedFormats }.")]
     public static string TypeKeys(

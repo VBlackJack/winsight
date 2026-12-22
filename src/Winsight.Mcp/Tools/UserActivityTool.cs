@@ -63,7 +63,8 @@ public static class UserActivityTool
                  "idleMs=3000, timeoutMs=30000) before a batch on a shared screen or after user_active / " +
                  "foreground_changed, then call observe_scene again before acting. Returns " +
                  "{ idle, waitedMs, idleMs, activity }; on timeout fails with timed_out and the same data. " +
-                 "Never sends input.")]
+                 "activity.diagnostics is left out on success and shortened on timeout unless " +
+                 "includeDiagnostics is true. Never sends input.")]
     public static Task<string> WaitForUserIdle(
         UserActivityMonitor monitor,
         SessionTarget target,
@@ -73,6 +74,8 @@ public static class UserActivityTool
         int timeoutMs,
         [Description(ProcessIdDescription)]
         int? processId = null,
+        [Description("Return the full activity.diagnostics, as get_user_activity does. Default false.")]
+        bool includeDiagnostics = false,
         IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -92,16 +95,39 @@ public static class UserActivityTool
                     },
                 });
 
+            int? capMs = timeoutMs <= UserActivityMonitor.MaxWaitTimeoutMs ? CallCapPolicy.CapFor(timeoutMs) : null;
             OperationResult result = await monitor.WaitForIdleAsync(
                 idleMs,
-                timeoutMs,
+                capMs ?? timeoutMs,
                 revealTitleFor: RevealTitleFor(processId, target),
                 onProgress: onProgress,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
-            return JsonSerializer.Serialize(result, JsonOptions.Default);
-        });
+            return JsonSerializer.Serialize(
+                CallCapPolicy.Report(ShapeWaitResult(result, includeDiagnostics), capMs, timeoutMs),
+                JsonOptions.Default);
+        }, cancellationToken: cancellationToken);
     }
 
-    private static int[] RevealTitleFor(int? processId, SessionTarget target) =>
-        (processId ?? target.ProcessId) is int pid ? [pid] : [];
+    /// <summary>
+    /// Drop the diagnostics that make up most of a wait response: all of them on
+    /// success, the bulky part on timeout, where the rest still explains the wait.
+    /// </summary>
+    internal static OperationResult ShapeWaitResult(OperationResult result, bool includeDiagnostics)
+    {
+        if (includeDiagnostics || result.Data is not UserIdleWaitResult wait)
+        {
+            return result;
+        }
+        UserActivityDiagnostics? diagnostics = result.Success || wait.Activity.Diagnostics is null
+            ? null
+            // Null is left off the wire (WhenWritingNull).
+            : wait.Activity.Diagnostics with { InputContext = null, RecentInputs = null! };
+        return result with
+        {
+            Data = wait with { Activity = wait.Activity with { Diagnostics = diagnostics } },
+        };
+    }
+
+    internal static int[] RevealTitleFor(int? processId, SessionTarget target) =>
+        (processId ?? target.ProcessId) is int pid && ToolAccessPolicy.TryAuthorizeProcess(pid, out _) ? [pid] : [];
 }

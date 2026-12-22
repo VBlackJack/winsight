@@ -60,12 +60,8 @@ public sealed class DesktopInputLease : IDisposable
             {
                 // Sample before marking the injection, so the input that preceded it
                 // is recorded as human even when the yield policy is off.
-                long? humanIdleMs = UserActivityMonitor.ReadHumanIdleMs();
-                refusal = UserActivityPolicy.CheckYield(UserActivityPolicy.YieldToUserMs, () => humanIdleMs);
-            }
-            if (refusal is null)
-            {
-                InputLedger.MarkInjectionStart(UserActivityMonitor.TickNow());
+                refusal = UserActivityMonitor.BeginSessionInjection(
+                    humanIdleMs => UserActivityPolicy.CheckYield(UserActivityPolicy.YieldToUserMs, () => humanIdleMs));
             }
         }
         catch

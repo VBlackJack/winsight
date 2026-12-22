@@ -78,7 +78,7 @@ public class VisionGroundingPrecisionTests
         try
         {
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             capture.Capture(process.Id, screenshotPath);

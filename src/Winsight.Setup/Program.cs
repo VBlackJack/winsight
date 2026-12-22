@@ -19,6 +19,9 @@ namespace Winsight.Setup;
 
 public static class Program
 {
+    // The installer reports any non-zero code; 3 is what it has always received.
+    private const int FailureExitCode = 3;
+
     public static int Main(string[] args)
     {
         string logDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Winsight", "logs");
@@ -41,18 +44,43 @@ public static class Program
                 if (!File.Exists(executable)) throw new FileNotFoundException("The MCP executable is missing.");
                 paths = ResolvePaths(args[2]);
             }
-            ClientConfiguration.Apply(paths, executable, remove, manifestPath: remove ? null : manifest, environment: environment.Count > 0 ? environment : null);
+            List<string> kept = new();
+            ClientConfiguration.Apply(paths, executable, remove, manifestPath: remove ? null : manifest, environment: environment.Count > 0 ? environment : null, kept: kept);
+            if (kept.Count > 0)
+            {
+                ReportKept(kept, Console.Out);
+                Log(logDirectory, "INFO", "A longer configured value was kept for " + string.Join(", ", kept.Distinct()) + ".");
+            }
             Log(logDirectory, "INFO", remove ? "Client registrations removed." : "Selected clients configured. Restart clients to load Winsight.");
             return 0;
+        }
+        catch (InvalidDataException exception)
+        {
+            // These messages are written by this program and quote nothing from the client files.
+            return Fail(logDirectory, "Configuration failed. " + exception.Message);
         }
         catch (Exception exception) when (exception is not (OutOfMemoryException or StackOverflowException))
         {
             // Configuration contents and parser diagnostics may contain credentials; do not log them.
-            string message = "Configuration failed (" + exception.GetType().Name + "). Close clients, check existing Winsight registrations and configuration syntax, then rerun setup. Backups are next to the configuration files.";
-            Log(logDirectory, "ERROR", message);
-            Console.Error.WriteLine(message);
-            return 3;
+            return Fail(logDirectory, "Configuration failed (" + exception.GetType().Name + "). Close clients, check existing Winsight registrations and configuration syntax, then rerun setup. Backups are next to the configuration files.");
         }
+    }
+
+    /// <summary>Tells a person who typed an option that it was not applied, and how to apply it.</summary>
+    public static void ReportKept(IReadOnlyList<string> kept, TextWriter output)
+    {
+        foreach (string name in kept.Distinct(StringComparer.Ordinal))
+        {
+            output.WriteLine($"The requested value of {name} was not applied: a longer one is already configured. " +
+                $"To lower it, edit {name} in the client's MCP settings.");
+        }
+    }
+
+    private static int Fail(string logDirectory, string message)
+    {
+        Log(logDirectory, "ERROR", message);
+        Console.Error.WriteLine(message);
+        return FailureExitCode;
     }
 
     public static string[] ResolvePaths(string clients)
@@ -81,7 +109,7 @@ public static class Program
             switch (optionArgs[i])
             {
                 case "--compact":
-                    env["WINSIGHT_TOOL_PROFILE"] = "compact";
+                    env[ClientConfiguration.ToolProfileVariable] = "compact";
                     break;
                 case "--yield-ms":
                     if (i + 1 >= optionArgs.Count ||
@@ -90,7 +118,7 @@ public static class Program
                     {
                         throw new ArgumentException("--yield-ms requires a positive integer number of milliseconds.");
                     }
-                    env["WINSIGHT_YIELD_TO_USER_MS"] = yieldMs.ToString(CultureInfo.InvariantCulture);
+                    env[ClientConfiguration.YieldToUserVariable] = yieldMs.ToString(CultureInfo.InvariantCulture);
                     break;
                 default:
                     throw new ArgumentException("Unknown option: " + optionArgs[i]);

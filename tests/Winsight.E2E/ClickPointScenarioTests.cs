@@ -49,7 +49,7 @@ public class ClickPointScenarioTests
         {
             ElementWaiter waiter = new();
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: ReadyLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             // Resolve the Increment button via the strict locator (robust under

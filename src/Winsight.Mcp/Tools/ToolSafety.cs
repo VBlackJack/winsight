@@ -17,6 +17,7 @@ using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using ModelContextProtocol.Protocol;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Mcp.Serialization;
 
 namespace Winsight.Mcp.Tools;
@@ -36,7 +37,10 @@ internal static class ToolSafety
     /// On any exception (excluding truly fatal ones the runtime cannot recover
     /// from), return an OperationResult.Failure JSON carrying the message.
     /// </summary>
-    public static string SafeInvoke(Func<string> body, [CallerMemberName] string toolName = "")
+    public static string SafeInvoke(
+        Func<string> body,
+        [CallerMemberName] string toolName = "",
+        CancellationToken cancellationToken = default)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
         try
@@ -45,14 +49,12 @@ internal static class ToolSafety
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result);
             return result;
         }
-        catch (Exception ex) when (!IsFatal(ex))
+        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
         {
             // Mirror the message to stderr so a human attaching to the host
             // can see the original stack. Stdout is reserved for protocol.
             Console.Error.WriteLine($"[winsight] tool exception: {ex}");
-            string result = JsonSerializer.Serialize(
-                OperationResult.Failure(ex.Message),
-                JsonOptions.Default);
+            string result = FailureJson(ex);
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result, isError: true);
             return result;
         }
@@ -63,7 +65,8 @@ internal static class ToolSafety
     /// </summary>
     public static async Task<string> SafeInvokeAsync(
         Func<Task<string>> body,
-        [CallerMemberName] string toolName = "")
+        [CallerMemberName] string toolName = "",
+        CancellationToken cancellationToken = default)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
         try
@@ -72,12 +75,10 @@ internal static class ToolSafety
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result);
             return result;
         }
-        catch (Exception ex) when (!IsFatal(ex))
+        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
         {
             Console.Error.WriteLine($"[winsight] tool exception: {ex}");
-            string result = JsonSerializer.Serialize(
-                OperationResult.Failure(ex.Message),
-                JsonOptions.Default);
+            string result = FailureJson(ex);
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result, isError: true);
             return result;
         }
@@ -111,8 +112,9 @@ internal static class ToolSafety
                 {
                     new TextContentBlock
                     {
+                        // Content tools keep their documented failure shape, without data.
                         Text = JsonSerializer.Serialize(
-                            OperationResult.Failure(ex.Message), JsonOptions.Default),
+                            OperationResult.Failure(FailureClassifier.Describe(ex)), JsonOptions.Default),
                     },
                 },
             };
@@ -120,6 +122,19 @@ internal static class ToolSafety
             return result;
         }
     }
+
+    private static string FailureJson(Exception ex)
+    {
+        ClassifiedFailure failure = FailureClassifier.Classify(ex);
+        return JsonSerializer.Serialize(
+            OperationResult.FailureWith(
+                FailureClassifier.Describe(ex), new { code = failure.Code, cause = failure.Cause }),
+            JsonOptions.Default);
+    }
+
+    // The client gave up: the SDK has to see the cancellation, not a failure result.
+    private static bool IsAbandoned(Exception ex, CancellationToken cancellationToken) =>
+        ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
 
     private static bool IsFatal(Exception ex) =>
         ex is OutOfMemoryException

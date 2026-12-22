@@ -16,6 +16,16 @@ using System.Globalization;
 
 namespace Winsight.Core.Modules.UserActivity;
 
+/// <summary>A <c>user_active</c> refusal: its text and the numbers a caller needs to retry.</summary>
+public sealed record YieldRefusal(string Message, long HumanIdleMs, int YieldToUserMs)
+{
+    /// <summary>How long the person must stay away before the same action is accepted.</summary>
+    public int RetryAfterMs => (int)Math.Max(0, YieldToUserMs - HumanIdleMs);
+}
+
+/// <summary>A <c>session_locked</c> refusal: its text and the source that reported the lock.</summary>
+public sealed record SessionLockRefusal(string Message, string Source);
+
 /// <summary>
 /// Optional politeness on a shared desktop: when
 /// <see cref="YieldToUserVariable"/> holds a positive number of milliseconds,
@@ -112,32 +122,50 @@ public static class UserActivityPolicy
         yieldToUserMs is int threshold && humanIdleMs is long idle && idle < threshold;
 
     /// <summary>The refusal for a screen-changing action, or null when it may proceed.</summary>
-    public static string? CheckYield() =>
-        CheckYield(YieldToUserMs, UserActivityMonitor.ReadHumanIdleMs, IsYieldOverridden, Console.Error.WriteLine);
+    public static string? CheckYield() => EvaluateYield()?.Message;
+
+    /// <summary>Same decision as <see cref="CheckYield()"/>, with its numbers. Reads activity at most once.</summary>
+    public static YieldRefusal? EvaluateYield() =>
+        EvaluateYield(YieldToUserMs, UserActivityMonitor.ReadHumanIdleMs, IsYieldOverridden, Console.Error.WriteLine);
 
     /// <summary>
     /// Refusal when the interactive Windows session is locked, or null when unlocked/unknown.
     /// Never bypassed by <see cref="YieldOverrideVariable"/>.
     /// </summary>
-    public static string? CheckSessionLocked() =>
-        CheckSessionLocked(UserActivityMonitor.ReadSessionLock);
+    public static string? CheckSessionLocked() => EvaluateSessionLock()?.Message;
 
-    internal static string? CheckSessionLocked(Func<SessionLockReading> readSessionLock)
+    /// <summary>Same decision as <see cref="CheckSessionLocked()"/>, with the reporting source.</summary>
+    public static SessionLockRefusal? EvaluateSessionLock() =>
+        EvaluateSessionLock(UserActivityMonitor.ReadSessionLock);
+
+    internal static string? CheckSessionLocked(Func<SessionLockReading> readSessionLock) =>
+        EvaluateSessionLock(readSessionLock)?.Message;
+
+    internal static SessionLockRefusal? EvaluateSessionLock(Func<SessionLockReading> readSessionLock)
     {
         SessionLockReading reading = readSessionLock();
         if (reading.Locked != true)
         {
             return null;
         }
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"{SessionLockedCode}: Windows session is locked (source={reading.Source}). Unlock the desktop before dispatching UI input. Read-only tools remain available.");
+        return new SessionLockRefusal(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"{SessionLockedCode}: Windows session is locked (source={reading.Source}). Unlock the desktop before dispatching UI input. Read-only tools remain available."),
+            reading.Source);
     }
 
     internal static string? CheckYield(int? yieldToUserMs, Func<long?> readHumanIdleMs) =>
         CheckYield(yieldToUserMs, readHumanIdleMs, IsYieldOverridden, Console.Error.WriteLine);
 
     internal static string? CheckYield(
+        int? yieldToUserMs,
+        Func<long?> readHumanIdleMs,
+        bool yieldOverridden,
+        Action<string>? logOverride = null) =>
+        EvaluateYield(yieldToUserMs, readHumanIdleMs, yieldOverridden, logOverride)?.Message;
+
+    internal static YieldRefusal? EvaluateYield(
         int? yieldToUserMs,
         Func<long?> readHumanIdleMs,
         bool yieldOverridden,
@@ -148,7 +176,7 @@ public static class UserActivityPolicy
             return null;
         }
         long? idle = readHumanIdleMs();
-        if (!IsActive(idle, threshold))
+        if (idle is not long humanIdle || !IsActive(idle, threshold))
         {
             return null;
         }
@@ -160,9 +188,12 @@ public static class UserActivityPolicy
                 $"{YieldToUserVariable}={threshold}) because {YieldOverrideVariable} is enabled by host configuration."));
             return null;
         }
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"{UserActiveCode}: human input {idle} ms ago, under {YieldToUserVariable}={threshold}. " +
-            $"Someone is using this desktop: call wait_for_user_idle with a real timeout, then observe_scene again before acting.");
+        return new YieldRefusal(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"{UserActiveCode}: human input {idle} ms ago, under {YieldToUserVariable}={threshold}. " +
+                $"Someone is using this desktop: call wait_for_user_idle with a real timeout, then observe_scene again before acting."),
+            humanIdle,
+            threshold);
     }
 }

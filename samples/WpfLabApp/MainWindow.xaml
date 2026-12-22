@@ -48,7 +48,32 @@
             <StackPanel DockPanel.Dock="Top">
                 <TextBlock x:Name="SizeLabel" Text="Size: 0x0" AutomationProperties.AutomationId="SizeLabel" />
                 <TextBlock x:Name="TabOrder" Text="" AutomationProperties.AutomationId="TabOrder" />
-                <TextBlock x:Name="DropStatus" Text="No drop yet" AutomationProperties.AutomationId="DropStatus" />
+                <TextBlock x:Name="DropStatus" Text="No drop yet" AutomationProperties.AutomationId="DropStatus">
+                    <TextBlock.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Choose me"
+                                      AutomationProperties.AutomationId="LabContextItem"
+                                      Click="OnContextItemClick" />
+                        </ContextMenu>
+                    </TextBlock.ContextMenu>
+                </TextBlock>
+                <ComboBox x:Name="LabCombo"
+                          Width="240"
+                          HorizontalAlignment="Left"
+                          Margin="0,6,0,0"
+                          AutomationProperties.AutomationId="LabCombo"
+                          AutomationProperties.Name="Choices"
+                          SelectionChanged="OnComboSelectionChanged">
+                    <ComboBoxItem Content="Choice A" AutomationProperties.AutomationId="LabChoiceA" />
+                    <ComboBoxItem Content="Choice B" AutomationProperties.AutomationId="LabChoiceB" />
+                    <ComboBoxItem Content="Choice C" AutomationProperties.AutomationId="LabChoiceC" />
+                    <ComboBoxItem Content="Choice D" AutomationProperties.AutomationId="LabChoiceD" />
+                </ComboBox>
+                <!-- Directly below the ComboBox so its open drop-down covers it. -->
+                <TextBlock x:Name="ComboSelection"
+                           Text="Selected: none"
+                           HorizontalAlignment="Left"
+                           AutomationProperties.AutomationId="ComboSelection" />
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
                     <Button x:Name="HelpButton"
                             Content="Help"

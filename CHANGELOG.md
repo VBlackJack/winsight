@@ -7,6 +7,66 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `user_active` and `session_locked` refusals carry structured `data`: `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }` and `{ code, source }`. The error text is unchanged.
+- `wait_for_user_idle` parameter `includeDiagnostics` (default `false`).
+- Failures raised by an exception carry `data.code` and `data.cause` (exception type and HRESULT) in text tools and in `run_steps` steps. Codes include `element_gone`, `element_disabled`, `no_clickable_point`, `timeout`, `access_denied`, `invalid_arguments`, and `unexpected_error`. An empty message is replaced by a sentence naming the code and the cause.
+- `launch_app.arguments` accepts a list of strings; the command line built from it is reported in the response.
+- `launch_app` reports `targetSet` and `targetError`, and every launch failure has a code: `executable_not_found`, `start_failed`, `exited_during_startup`, `window_timeout` (with the process id left running), `handoff_unconfirmed` (with candidate processes).
+- `close_app` parameter `timeoutMs` (default 5000, 1 to 30000). A close that does not finish fails with `still_running` and lists `blockingWindows`, modal ones first; an unreachable process fails with `access_denied`.
+- Physical input refusals name their reason: `point_occluded` (with the handle and process of the covering window), `point_out_of_bounds`, `point_off_desktop`, `element_has_no_bounds`, `target_not_responding`, `window_not_restored`.
+- `select_file_dialog` returns `method` (`background` or `focused`). Its failures carry a code (`dialog_not_found`, `dialog_blocked` when a question or message box must be answered first, `filename_not_accepted`, `dialog_still_open`, `foreground_changed`), the dialog handle, the windows open in the process, and the value left in the file name field.
+- The installer offers an unchecked task that makes Winsight wait while the person uses the mouse and keyboard (`--yield-ms 3000`).
+- `WINSIGHT_MAX_CALL_MS` (off by default) ends waits before a client gives up on them. They fail with `call_capped`, which says how long was waited and that the call can be repeated. `run_steps` and `replay_steps` use it as their default budget.
+- `run_steps` wait steps and `click_and_wait` accept `expectedCount` and `childControlType` for `child_count`.
+- `describe_ui` and `diff_ui` report `truncated` and `truncationReason`; `diff_ui` answers `inconclusive` instead of `no_change` when a snapshot was partial.
+- Both READMEs list every `WINSIGHT_` variable, checked by a test.
+- `capture_screenshot` parameters `scale` (0.1 to 1) and `region` return a smaller image and a `captureId`. `click_point`, `hover_point` and `scroll_point`, as tools and as `run_steps` steps, accept that `captureId` and then read `x` and `y` as pixels of the image. A capture that no longer describes the window is refused (`capture_stale`, with the reason, or `capture_unknown`) before anything is sent.
+- `wait_for_visual_change` reports `changedRegion`, and a `wait_for_visual_stable` timeout reports `changingRegion`, the area to leave out.
+
+### Changed
+
+- **Breaking:** tools that are not read-only refuse an argument they do not know (`unknown_argument`, with its path and the closest accepted name) instead of dropping it and running. A `dryRun` placed inside a `run_steps` step, for example, used to be ignored and the step executed. Read-only tools still run and append a warning.
+- Call arguments that differ from the schema without losing anything are converted: parameter names that differ only by case, a number where text is expected, `"true"` or `"false"` for a boolean, and a JSON string for an array or object.
+- **Breaking:** `launch_app` no longer binds an unidentified new window when a stub launcher hands off. It accepts the requested title, the process name, the package of the execution alias, or a title with a word starting with the executable name; otherwise it fails with `handoff_unconfirmed` and does not set a target.
+- `launch_app` clears the previous session target when the new one is refused, and checks authorization before a dry run.
+- `wait_for_user_idle` omits `activity.diagnostics` on success and shortens it on timeout unless `includeDiagnostics` is `true`.
+- `select_file_dialog` works through UI Automation without focus first, then with the dialog in front, and addresses the dialog by handle. `filePath` rejects control characters.
+- Raising a window restores it only when it is minimized; a maximized window stays maximized.
+- The keyboard fallback of `type_text` needs the element's window, or a window owning it, in front (`foreground_changed` otherwise) and checks it before every character.
+- CI runs with a read-only token, checks formatting, and fails when a package has a known vulnerability.
+- **Breaking:** the `outputPath` of a screenshot must end in `.png` (`output_path_not_png`).
+- A `screenshot` step of `run_steps` applies `scale` and `region`; `region` was ignored there.
+- `replay_steps` with a `processId` replaces only the recorded default process, and refuses a trace where that is ambiguous (`replay_target_ambiguous`).
+- With a process allow-list, `list_windows` and `get_user_activity` leave out the titles of other processes.
+
+### Fixed
+
+- Winsight no longer takes its own input for a person's when a new action starts, which refused the next action with `user_active`. Each send is bracketed in the ledger shared by Winsight processes, and only an input beside a send is confirmed as Winsight's. Processes of an older version sharing the session keep the old behaviour, so restart every client after updating.
+- An input tick slightly ahead of the clock no longer reads as 49 days old, and an action that types for more than a minute is no longer treated as abandoned.
+- A missing or mistyped argument is reported as `invalid_arguments` with its path, instead of `An error occurred invoking`.
+- `click_element` double, right and fallback clicks, scene actions and drags no longer land on a window that covers the target, including a dialog, drop-down or menu of the same application. The check runs before the pointer moves and again before the press, and the pointer position is read once more just before the press.
+- `type_text` no longer types the rest of a text into a dialog that opens while it types.
+- A drag presses the button only once the pointer has arrived.
+- A window that does not answer messages no longer blocks a call that raises it. A busy window is waited for, up to 5 seconds.
+- Extreme coordinates and wheel values are refused instead of raising an arithmetic error after the pointer moved.
+- Pasting with `type_keys` no longer loses the clipboard or reports a failure after the paste was sent when a clipboard call fails, leaves alone what a person copied meanwhile (`restored: "skipped"`), restores nothing when the write never reached the clipboard (`restored: "untouched"`), and cancels a clipboard write that timed out before starting.
+- `select_file_dialog` never types a path into another window, and no longer takes a message box for the file dialog.
+- When a busy window was waited for, the session lock and `WINSIGHT_YIELD_TO_USER_MS` are checked again before the foreground is taken.
+- `run_steps`, `replay_steps`, `click_and_wait` and the wait tools stop acting and waiting when the client cancels the request, instead of carrying on.
+- A waiting step of `run_steps`, `hover` included, no longer outlives `maxDurationMs`, and a failed reference capture no longer loses the results of the steps already run.
+- `wait_for_element` with `not_exists` and `wait_any` with `element_not_exists` no longer succeed when the search was ambiguous, out of range, or could not read part of the window. `wait_any` refuses an empty locator.
+- `click_and_wait` and `run_steps` check the arguments of a wait before clicking or waiting.
+- A window that closes during a search no longer makes the search fail.
+- A search by `descendantText` reads the subtree only of elements the other criteria accept and has no text limit, so it finds a text deep in a long list, and `not_exists` can succeed on a large window.
+- `type_keys` and `send_key_chord` refuse with `focus_unknown` when the focused element cannot be read, instead of skipping the WebView2 check. With `allowWebView2Input=true` that check is not needed and they go ahead. `get_focused_element` fails with the same code. The value of a password field, or of a field whose password flag cannot be read, is never returned.
+- The visual click recipe no longer asks `click_point` for a dry run it does not have.
+- A screenshot no longer overwrites an existing file that is not a PNG (`output_path_not_overwritten`), and a failed write leaves the existing file intact.
+- Two captures made at the same time as the first ones of a session no longer fail with `Value cannot be null. (Parameter 'encoder')`.
+- `winsight-configure` applies `--compact` and `--yield-ms` to an existing Winsight registration, where they were silently ignored. It never lowers a longer yield delay.
+- Installing or removing Winsight keeps the comments and layout of a Codex `config.toml`.
+
 ## [0.6.0] - 2026-11-23
 
 ### Added

@@ -13,11 +13,11 @@
 // limitations under the License.
 
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using FlaUI.Core.AutomationElements;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -28,6 +28,15 @@ namespace Winsight.Core.Modules.UiAutomation;
 /// </summary>
 public sealed class ElementWaiter
 {
+    private readonly Func<ElementLocator, WaitCondition, PollResult>? _probe;
+
+    public ElementWaiter()
+    {
+    }
+
+    /// <summary>Replaces the live UIA walk by a scripted one in tests.</summary>
+    internal ElementWaiter(Func<ElementLocator, WaitCondition, PollResult> probe) => _probe = probe;
+
     /// <summary>
     /// Wait until <paramref name="condition"/> holds for the locator.
     /// Null timeout/poll interval fall back to <see cref="UiaDefaults"/>.
@@ -36,6 +45,8 @@ public sealed class ElementWaiter
     /// carries the text for value_* and name_* conditions (a regular expression
     /// for name_matches); <paramref name="expectedCount"/> and
     /// <paramref name="childControlType"/> drive child_count.
+    /// <paramref name="maxWaitMs"/> ends the wait before its timeout without
+    /// changing what the arguments mean (batch budget, call cap).
     /// </summary>
     public OperationResult Wait(
         int processId,
@@ -47,76 +58,33 @@ public sealed class ElementWaiter
         string? expectedValue = null,
         int? stableForMs = null,
         int? expectedCount = null,
-        string? childControlType = null)
+        string? childControlType = null,
+        int? maxWaitMs = null,
+        CancellationToken cancellationToken = default)
     {
-        if (locator.IsEmpty)
+        if (Validate(locator, condition, timeoutMs, pollIntervalMs, expectedValue, stableForMs, expectedCount)
+            is { } invalid)
         {
-            return OperationResult.Failure(
-                "Locator is empty: provide at least one of automationId, name, nameContains, descendantText, className, or controlType.");
+            return OperationResult.Failure(invalid);
         }
 
         int timeout = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
-        if (timeout <= 0 || timeout > UiaDefaults.MaxWaitTimeoutMs)
-        {
-            return OperationResult.Failure(
-                $"timeoutMs must be between 1 and {UiaDefaults.MaxWaitTimeoutMs}.");
-        }
-
         int pollInterval = pollIntervalMs ?? UiaDefaults.DefaultPollIntervalMs;
-        if (pollInterval < UiaDefaults.MinPollIntervalMs)
-        {
-            return OperationResult.Failure(
-                $"pollIntervalMs must be at least {UiaDefaults.MinPollIntervalMs}.");
-        }
-        if (condition is WaitCondition.ValueEquals or WaitCondition.ValueContains
-                or WaitCondition.NameEquals or WaitCondition.NameContains or WaitCondition.NameMatches &&
-            expectedValue is null)
-        {
-            return OperationResult.Failure(
-                $"expectedValue is required for condition '{condition}'.");
-        }
-        Regex? namePattern = null;
-        if (condition == WaitCondition.NameMatches)
-        {
-            try
-            {
-                namePattern = new Regex(
-                    expectedValue!, RegexOptions.CultureInvariant, WaitConditionEvaluator.NamePatternTimeout);
-            }
-            catch (ArgumentException ex)
-            {
-                return OperationResult.Failure(
-                    $"expectedValue is not a valid regular expression for name_matches: {ex.Message}");
-            }
-        }
-        if (condition == WaitCondition.ChildCount && expectedCount is not >= 0)
-        {
-            return OperationResult.Failure(
-                "expectedCount (0 or more) is required for condition 'ChildCount'.");
-        }
+        Regex? namePattern = condition == WaitCondition.NameMatches ? NamePattern(expectedValue!) : null;
         WaitExpectation expectation = new(expectedValue, namePattern, expectedCount, childControlType);
-        if (condition == WaitCondition.StableFor)
-        {
-            if (stableForMs is null)
-            {
-                return OperationResult.Failure(
-                    "stableForMs is required for condition 'StableFor'.");
-            }
-            if (stableForMs <= 0 || stableForMs > timeout)
-            {
-                return OperationResult.Failure(
-                    $"stableForMs must be between 1 and timeoutMs ({timeout}).");
-            }
-        }
 
-        using UIA3Automation automation = new();
+        using UIA3Automation? automation = _probe is null ? new UIA3Automation() : null;
         Stopwatch stopwatch = Stopwatch.StartNew();
         ElementStateStabilityTracker stabilityTracker = new();
+        bool walkCompleted = false;
+
+        int limit = maxWaitMs is int cap && cap < timeout ? cap : timeout;
 
         while (true)
         {
-            PollResult poll = EvaluateOnce(
-                automation,
+            cancellationToken.ThrowIfCancellationRequested();
+            PollResult poll = _probe?.Invoke(locator, condition) ?? EvaluateOnce(
+                automation!,
                 processId,
                 locator,
                 condition,
@@ -126,6 +94,7 @@ public sealed class ElementWaiter
             {
                 return OperationResult.FailureWith(poll.StrictError, poll.Candidates);
             }
+            walkCompleted |= poll.Complete;
             if (condition == WaitCondition.StableFor)
             {
                 if (stabilityTracker.Observe(poll.State, stopwatch.ElapsedMilliseconds, stableForMs!.Value))
@@ -134,32 +103,105 @@ public sealed class ElementWaiter
                         condition.ToString(), ConditionMet: true, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State));
                 }
             }
-            else if (poll.ConditionMet)
+            // A walk that lost a branch cannot prove that nothing matches.
+            else if (poll.ConditionMet && (poll.Complete || condition != WaitCondition.NotExists))
             {
                 return OperationResult.OkWith(new WaitOutcome(
                     condition.ToString(), ConditionMet: true, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State,
                     poll.ChildCount));
             }
-            if (stopwatch.ElapsedMilliseconds >= timeout)
+            if (stopwatch.ElapsedMilliseconds >= limit)
             {
                 return OperationResult.FailureWith(
                     $"Condition '{condition}' not met for locator {locator} in process {processId} " +
-                    $"after {stopwatch.ElapsedMilliseconds} ms ({poll.MatchCount} match(es) on last poll).",
+                    $"after {stopwatch.ElapsedMilliseconds} ms ({poll.MatchCount} match(es) on last poll).{poll.Health}" +
+                    (walkCompleted || condition != WaitCondition.NotExists
+                        ? string.Empty
+                        : " The UI Automation walk never completed, so absence could not be established."),
                     new WaitOutcome(
                         condition.ToString(), ConditionMet: false, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State,
                         poll.ChildCount));
             }
-            Thread.Sleep(pollInterval);
+            _ = cancellationToken.WaitHandle.WaitOne(
+                (int)Math.Clamp(limit - stopwatch.ElapsedMilliseconds, 1, pollInterval));
         }
     }
 
-    private sealed record PollResult(
+    /// <summary>
+    /// Why these arguments cannot describe a wait, or null when they can. A tool
+    /// that acts before waiting calls it first, so a bad wait sends no input.
+    /// </summary>
+    public static string? Validate(
+        ElementLocator locator,
+        WaitCondition condition,
+        int? timeoutMs,
+        int? pollIntervalMs,
+        string? expectedValue,
+        int? stableForMs,
+        int? expectedCount)
+    {
+        if (locator.IsEmpty)
+        {
+            return "Locator is empty: provide at least one of automationId, name, nameContains, descendantText, className, or controlType.";
+        }
+
+        int timeout = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
+        if (timeout <= 0 || timeout > UiaDefaults.MaxWaitTimeoutMs)
+        {
+            return $"timeoutMs must be between 1 and {UiaDefaults.MaxWaitTimeoutMs}.";
+        }
+
+        if (pollIntervalMs is int poll && poll < UiaDefaults.MinPollIntervalMs)
+        {
+            return $"pollIntervalMs must be at least {UiaDefaults.MinPollIntervalMs}.";
+        }
+        if (condition is WaitCondition.ValueEquals or WaitCondition.ValueContains
+                or WaitCondition.NameEquals or WaitCondition.NameContains or WaitCondition.NameMatches &&
+            expectedValue is null)
+        {
+            return $"expectedValue is required for condition '{condition}'.";
+        }
+        if (condition == WaitCondition.NameMatches)
+        {
+            try
+            {
+                _ = NamePattern(expectedValue!);
+            }
+            catch (ArgumentException ex)
+            {
+                return $"expectedValue is not a valid regular expression for name_matches: {ex.Message}";
+            }
+        }
+        if (condition == WaitCondition.ChildCount && expectedCount is not >= 0)
+        {
+            return "expectedCount (0 or more) is required for condition 'ChildCount'.";
+        }
+        if (condition == WaitCondition.StableFor)
+        {
+            if (stableForMs is null)
+            {
+                return "stableForMs is required for condition 'StableFor'.";
+            }
+            if (stableForMs <= 0 || stableForMs > timeout)
+            {
+                return $"stableForMs must be between 1 and timeoutMs ({timeout}).";
+            }
+        }
+        return null;
+    }
+
+    private static Regex NamePattern(string expression) =>
+        new(expression, RegexOptions.CultureInvariant, WaitConditionEvaluator.NamePatternTimeout);
+
+    internal sealed record PollResult(
         bool ConditionMet,
         int MatchCount,
         ElementState? State,
         string? StrictError = null,
         IReadOnlyList<ElementCandidate>? Candidates = null,
-        int? ChildCount = null);
+        int? ChildCount = null,
+        string Health = "",
+        bool Complete = true);
 
     private sealed record WaitExpectation(
         string? Text,
@@ -175,19 +217,24 @@ public sealed class ElementWaiter
         string? windowTitle,
         WaitExpectation expectation)
     {
+        WalkHealth health = new();
         List<ElementMatch> matches;
+        ElementLookupStatus status;
         try
         {
             IReadOnlyList<WindowRoot> windows =
-                ElementFinder.ResolveWindows(automation, processId, windowTitle);
-            matches = ElementFinder.CollectMatches(windows, locator);
+                ElementFinder.ResolveWindows(automation, processId, windowTitle, health);
+            matches = ElementFinder.CollectMatches(windows, locator, health);
+            status = ElementProbe.Classify(windows.Count, matches.Count, locator.Index);
         }
-        catch (COMException)
+        catch (Exception ex) when (UiaFailures.IsTransient(ex))
         {
             // The UI mutated mid-walk (window closing, popup tearing down).
             // Treat as an unmet condition and let the next poll retry.
-            return new PollResult(ConditionMet: false, MatchCount: 0, State: null);
+            health.Drop(ex);
+            return new PollResult(ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe(), Complete: false);
         }
+        int totalMatches = matches.Count;
 
         if (locator.Index is int index)
         {
@@ -201,10 +248,15 @@ public sealed class ElementWaiter
             case WaitCondition.Exists:
                 return matches.Count >= 1
                     ? new PollResult(true, matches.Count, ElementStateReader.BuildState(matches[0]))
-                    : new PollResult(false, 0, null);
+                    : new PollResult(false, 0, null, Health: health.Describe());
 
             case WaitCondition.NotExists:
-                return new PollResult(matches.Count == 0, matches.Count, null);
+                return new PollResult(
+                    status is ElementLookupStatus.None or ElementLookupStatus.WindowNotFound,
+                    totalMatches,
+                    null,
+                    Health: health.Describe(),
+                    Complete: health.Complete);
 
             case WaitCondition.Enabled:
             case WaitCondition.Visible:
@@ -225,7 +277,7 @@ public sealed class ElementWaiter
                 }
                 if (matches.Count == 0)
                 {
-                    return new PollResult(false, 0, null);
+                    return new PollResult(false, 0, null, Health: health.Describe());
                 }
                 ElementState state;
                 int? childCount = null;
@@ -240,10 +292,11 @@ public sealed class ElementWaiter
                             expectation.ChildControlType);
                     }
                 }
-                catch (COMException)
+                catch (Exception ex) when (UiaFailures.IsTransient(ex))
                 {
                     // The element changed while it was read; retry on the next poll.
-                    return new PollResult(false, 1, null);
+                    health.Drop(ex);
+                    return new PollResult(false, 1, null, Health: health.Describe());
                 }
                 bool met = condition switch
                 {

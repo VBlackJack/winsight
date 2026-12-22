@@ -94,7 +94,16 @@ public static class ListWindowsTool
     {
         bool keepAllTitles = includeTitles || processId is not null;
         return JsonSerializer.Serialize(
-            WindowListProjection.Project(windows, targetProcessId, keepAllTitles),
+            WindowListProjection.Project(windows, targetProcessId, keepAllTitles, AllowedByPolicy()),
             JsonOptions.Default);
+    }
+
+    // A title is content of its process, so the process allow-list covers it.
+    private static Func<int, bool> AllowedByPolicy()
+    {
+        Dictionary<int, bool> known = new();
+        return processId => known.TryGetValue(processId, out bool allowed)
+            ? allowed
+            : known[processId] = ToolAccessPolicy.TryAuthorizeProcess(processId, out _);
     }
 }

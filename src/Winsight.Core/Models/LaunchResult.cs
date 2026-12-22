@@ -18,9 +18,13 @@ namespace Winsight.Core.Models;
 /// Result of launching an application: the new process id and the window the
 /// launcher waited for (the main window, or the one matching the requested
 /// title), already classified so the agent can drive it immediately.
+/// <see cref="TargetSet"/> says whether the server bound that process as the
+/// session target; <see cref="TargetError"/> says why it refused to.
 /// </summary>
 public sealed record LaunchResult(
     int ProcessId,
     WindowDescriptor Window,
     IReadOnlyList<string>? MatchingProfiles = null,
-    int? HandedOffToProcessId = null);
+    int? HandedOffToProcessId = null,
+    bool? TargetSet = null,
+    string? TargetError = null);

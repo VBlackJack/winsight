@@ -117,11 +117,11 @@ public static class SceneScreenshotTool
                 {
                     cropRect = ComputeCropRectangle(cropTarget.Bounds, window, bitmap.Width, bitmap.Height, paddingPx);
                     using Bitmap cropped = bitmap.Clone(cropRect.Value, bitmap.PixelFormat);
-                    cropped.Save(annotatedPath, ImageFormat.Png);
+                    PngEncoder.Save(cropped, annotatedPath);
                 }
                 else
                 {
-                    bitmap.Save(annotatedPath, ImageFormat.Png);
+                    PngEncoder.Save(bitmap, annotatedPath);
                 }
             }
 
