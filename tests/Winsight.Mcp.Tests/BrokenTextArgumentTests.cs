@@ -38,6 +38,7 @@ public sealed class BrokenTextArgumentTests
     [InlineData("probe_act", """{"name":"a","steps":[{"action":"x\ud83d"}]}""", "steps[0].action")]
     [InlineData("probe_act", """{"name":"a","steps":"[{\"action\":\"x\\ud83d\"}]"}""", "steps[0].action")]
     [InlineData("probe_act", """{"name":"a","request":{"x\ud83d":1}}""", "request")]
+    [InlineData("get_target", """{"other":"\ud83d"}""", "other")]
     [InlineData("type_into_webview", """{"port":9222,"targetId":"page","text":"x\ud83d","hostProcessId":4}""", "text")]
     [InlineData("run_steps", """{"steps":[{"action":"type","processId":4,"automationId":"X","text":"x\ud83d"}]}""", "steps[0].text")]
     public async Task A_half_surrogate_is_refused_by_name_and_the_tool_is_not_run(
@@ -53,8 +54,30 @@ public sealed class BrokenTextArgumentTests
         refusal.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
         refusal.RootElement.GetProperty("error").GetString().Should()
             .Contain("half of a surrogate pair").And.Contain($"'{path}'");
-        refusal.RootElement.GetProperty("data").GetProperty("code").GetString().Should().Be("invalid_arguments");
+        JsonElement data = refusal.RootElement.GetProperty("data");
+        data.GetProperty("code").GetString().Should().Be("invalid_arguments");
+        data.TryGetProperty("accepted", out _).Should().BeFalse("an empty list would read as: no argument is accepted");
         ProbeTools.Invocations.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task An_unknown_tool_with_a_broken_text_still_gets_an_answer()
+    {
+        using JsonDocument response = await CallAsync("no_such_tool", """{"name":"x\ud83d"}""");
+
+        response.RootElement.GetProperty("error").GetProperty("message").GetString().Should().Contain("no_such_tool");
+        ProbeTools.Invocations.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_long_argument_name_is_not_echoed_cut_through_a_character()
+    {
+        string name = new string('a', 63) + "\U0001F600" + "b";
+
+        using JsonDocument response = await CallAsync("probe_act", $"{{\"name\":\"a\",\"{name}\":1}}");
+
+        response.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()
+            .Should().Contain("unknown_argument").And.NotContain("\uFFFD").And.NotContain("\\uFFFD");
     }
 
     private static async Task<JsonDocument> CallAsync(string tool, string arguments)

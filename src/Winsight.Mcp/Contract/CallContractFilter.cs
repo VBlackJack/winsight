@@ -167,7 +167,8 @@ internal static class CallContractFilter
         expected = issue.Expected,
         received = issue.Received,
         suggestion = issue.Suggestion,
-        accepted = issue.Accepted,
+        // Broken text has no list of accepted names, and an empty one would say that none is.
+        accepted = issue.Kind == ContractIssueKind.BrokenText ? null : issue.Accepted,
     };
 
     private static string[] Accepted(JsonElement schema) =>

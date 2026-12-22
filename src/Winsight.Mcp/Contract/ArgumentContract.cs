@@ -521,8 +521,19 @@ internal static class ArgumentContract
 
     private static string Child(string path, string name) => path.Length == 0 ? name : $"{path}.{name}";
 
-    private static string Shorten(string name) =>
-        name.Length <= MaxEchoedNameLength ? name : name[..MaxEchoedNameLength];
+    private static string Shorten(string name)
+    {
+        if (name.Length <= MaxEchoedNameLength)
+        {
+            return name;
+        }
+
+        // Never through a character: half a surrogate pair is echoed as U+FFFD.
+        int length = char.IsHighSurrogate(name[MaxEchoedNameLength - 1])
+            ? MaxEchoedNameLength - 1
+            : MaxEchoedNameLength;
+        return name[..length];
+    }
 
     private static string? Closest(string name, IEnumerable<string> candidates)
     {
