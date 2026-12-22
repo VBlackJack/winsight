@@ -30,10 +30,12 @@ internal sealed class FakeCdpEndpoint : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new(Budget);
     private readonly List<string> _received = [];
     private readonly Action<string>? _onCommand;
+    private readonly Func<string, bool>? _replies;
     private readonly Task _serve;
 
-    private FakeCdpEndpoint(HttpListener listener, int port, Action<string>? onCommand)
+    private FakeCdpEndpoint(HttpListener listener, int port, Action<string>? onCommand, Func<string, bool>? replies)
     {
+        _replies = replies;
         _onCommand = onCommand;
         _listener = listener;
         _port = port;
@@ -47,7 +49,8 @@ internal sealed class FakeCdpEndpoint : IAsyncDisposable
     public bool Connected { get; private set; }
 
     /// <param name="onCommand">Runs on each command, before its reply.</param>
-    public static FakeCdpEndpoint Start(Action<string>? onCommand = null)
+    /// <param name="replies">Says which commands get a reply; all of them by default.</param>
+    public static FakeCdpEndpoint Start(Action<string>? onCommand = null, Func<string, bool>? replies = null)
     {
         TcpListener probe = new(IPAddress.Loopback, 0);
         probe.Start();
@@ -57,7 +60,7 @@ internal sealed class FakeCdpEndpoint : IAsyncDisposable
         HttpListener listener = new();
         listener.Prefixes.Add($"http://{CdpDefaults.Host}:{port}/");
         listener.Start();
-        return new FakeCdpEndpoint(listener, port, onCommand);
+        return new FakeCdpEndpoint(listener, port, onCommand, replies);
     }
 
     public Task<CdpClient> ConnectAsync() =>
@@ -118,6 +121,10 @@ internal sealed class FakeCdpEndpoint : IAsyncDisposable
             string described = Describe(command.RootElement);
             _received.Add(described);
             _onCommand?.Invoke(described);
+            if (_replies?.Invoke(described) == false)
+            {
+                continue;
+            }
             long id = command.RootElement.GetProperty("id").GetInt64();
             byte[] reply = JsonSerializer.SerializeToUtf8Bytes(
                 new { id, result = new { result = new { type = "boolean", value = true } } });

@@ -123,8 +123,11 @@ public sealed class CdpClient : IAsyncDisposable
             await FocusAsync(focusSelector, cancellationToken).ConfigureAwait(false);
         }
 
-        // The commands below ignore the caller's token and are bounded by the command
-        // timeout: cancelling a pending exchange aborts the socket, with a key maybe down.
+        // Not the caller's token: cancelling a pending exchange aborts the socket, with a
+        // key maybe down. A page that stopped answering only gets a short grace.
+        using CancellationTokenSource inFlight = new();
+        using CancellationTokenRegistration onCancel = cancellationToken.Register(
+            () => inFlight.CancelAfter(CdpDefaults.CancelGraceMs));
         foreach (CdpKeyEvent keyEvent in sequence)
         {
             // A release is never skipped: the page would see the key held down.
@@ -137,8 +140,8 @@ public sealed class CdpClient : IAsyncDisposable
             {
                 Dictionary<string, object?> insertion = new() { ["text"] = keyEvent.Text };
                 using JsonDocument inserted = await SendCommandAsync(
-                    InsertTextMethod, insertion, CancellationToken.None).ConfigureAwait(false);
-                await Task.Delay(CdpDefaults.InterKeyDelayMs, CancellationToken.None).ConfigureAwait(false);
+                    InsertTextMethod, insertion, inFlight.Token).ConfigureAwait(false);
+                await Task.Delay(CdpDefaults.InterKeyDelayMs, inFlight.Token).ConfigureAwait(false);
                 continue;
             }
 
@@ -162,8 +165,8 @@ public sealed class CdpClient : IAsyncDisposable
                 parameters["nativeVirtualKeyCode"] = virtualKeyCode;
             }
             using JsonDocument response = await SendCommandAsync(
-                DispatchKeyEventMethod, parameters, CancellationToken.None).ConfigureAwait(false);
-            await Task.Delay(CdpDefaults.InterKeyDelayMs, CancellationToken.None).ConfigureAwait(false);
+                DispatchKeyEventMethod, parameters, inFlight.Token).ConfigureAwait(false);
+            await Task.Delay(CdpDefaults.InterKeyDelayMs, inFlight.Token).ConfigureAwait(false);
         }
         return sequence.Count;
     }

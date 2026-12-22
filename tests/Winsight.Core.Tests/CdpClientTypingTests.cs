@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Diagnostics;
 using FluentAssertions;
 using Winsight.Core.Modules.Cdp;
 using Xunit;
@@ -83,6 +84,21 @@ public sealed class CdpClientTypingTests
             "Input.dispatchKeyEvent keyUp ",
             "Input.dispatchKeyEvent keyDown b",
             "Input.dispatchKeyEvent keyUp ");
+    }
+
+    [Fact]
+    public async Task A_cancellation_does_not_wait_for_a_page_that_stopped_answering()
+    {
+        // A page that opens a dialog on Enter answers the key press only once it is closed.
+        using CancellationTokenSource caller = new();
+        await using FakeCdpEndpoint endpoint = FakeCdpEndpoint.Start(_ => caller.Cancel(), replies: static _ => false);
+        await using CdpClient client = await endpoint.ConnectAsync();
+        Stopwatch elapsed = Stopwatch.StartNew();
+
+        Func<Task> act = () => client.TypeTextAsync("\n", cancellationToken: caller.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        elapsed.ElapsedMilliseconds.Should().BeLessThan(CdpDefaults.FallbackCommandTimeoutMs / 2);
     }
 
     [Theory]

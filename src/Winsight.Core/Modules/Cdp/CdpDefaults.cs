@@ -40,6 +40,12 @@ public static class CdpDefaults
     /// <summary>Delay between successive key events when typing, in milliseconds.</summary>
     public const int InterKeyDelayMs = 10;
 
+    /// <summary>
+    /// Time left to the exchange in flight once the caller cancels, so that a key
+    /// already down can be released, in milliseconds.
+    /// </summary>
+    public const int CancelGraceMs = 1_000;
+
     /// <summary>Receive buffer size for WebSocket frames.</summary>
     public const int ReceiveBufferBytes = 65_536;
 
