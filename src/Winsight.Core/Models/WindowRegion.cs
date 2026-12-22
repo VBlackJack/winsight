@@ -28,6 +28,15 @@ public sealed record WindowRegion(
     int Width,
     int Height)
 {
+    /// <summary>The whole window, or why no window could hold the region.</summary>
+    public static string? ValidateShape(WindowRegion? region) =>
+        region is null || (region.X >= 0 && region.Y >= 0 && region.Width > 0 && region.Height > 0)
+            ? null
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"region ({region.X}, {region.Y}, {region.Width}x{region.Height}) needs a positive size " +
+                $"and a non-negative origin.");
+
     /// <summary>The whole window, or why the region does not fit inside it.</summary>
     public static string? Validate(WindowRegion? region, int windowWidth, int windowHeight) =>
         region is null ||

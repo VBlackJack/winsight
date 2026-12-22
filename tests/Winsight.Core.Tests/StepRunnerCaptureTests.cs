@@ -110,6 +110,19 @@ public sealed class StepRunnerCaptureTests
         Run(null, step, dryRun: true).Error.Should().Contain("scale must be between");
     }
 
+    [Theory]
+    [InlineData(0, 0, 0, 10)]
+    [InlineData(0, 0, 10, -1)]
+    [InlineData(-1, 0, 10, 10)]
+    [InlineData(0, -1, 10, 10)]
+    public void A_screenshot_step_refuses_an_impossible_region_in_a_dry_run(int x, int y, int width, int height)
+    {
+        BatchStep step = new(
+            "screenshot", ProcessId: ProcessId, OutputPath: "shot.png", Region: new WindowRegion(x, y, width, height));
+
+        Run(null, step, dryRun: true).Error.Should().StartWith("screenshot step: region");
+    }
+
     private static BatchStep Point(string action, string captureId) => new(
         action, ProcessId: ProcessId, X: 100, Y: 50, Delta: action == "scroll_point" ? 1 : null,
         CaptureId: captureId);

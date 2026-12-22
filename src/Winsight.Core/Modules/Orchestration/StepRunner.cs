@@ -399,7 +399,9 @@ public sealed class StepRunner
         {
             return OperationResult.Failure(ScreenshotMissingPath);
         }
-        return CaptureImage.ValidateScale(step.Scale ?? CaptureImage.FullScale) is { } error
+        string? invalid = CaptureImage.ValidateScale(step.Scale ?? CaptureImage.FullScale) ??
+            WindowRegion.ValidateShape(step.Region);
+        return invalid is { } error
             ? OperationResult.Failure($"screenshot step: {error}")
             : null;
     }
