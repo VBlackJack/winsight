@@ -258,8 +258,12 @@ public sealed class InputSettlementTests
     [Fact]
     public void A_settled_tick_is_kept_and_matched_exactly()
     {
-        LedgerState ledger = Dispatched(start: Start - 200, end: Start - 100)
-            with { HasSettled = true, SettledTick = Start - 9_000, InjectionStartTick = Start - 50 };
+        LedgerState ledger = Dispatched(start: Start - 200, end: Start - 100) with
+        {
+            HasSettled = true,
+            SettledTick = Start - 9_000,
+            InjectionStartTick = Start - 50,
+        };
 
         Settle(Start - 9_000, ledger).Should().Be(Start - 9_000);
         InputAttributor.Attribute(Start, Start - 9_000, ledger).LastInputIsWinsight.Should().BeTrue();
