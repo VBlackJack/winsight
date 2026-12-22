@@ -54,6 +54,9 @@ public sealed class FileDialogSelector : IDisposable
 
     private const int ClosePollIntervalMs = 100;
 
+    // A window passing by while the dialog closes is not a question: it must be seen twice.
+    private const int RaisedWindowConfirmPolls = 2;
+
     private readonly IFileDialogDriver _driver;
 
     public FileDialogSelector(WindowDiscovery discovery)
@@ -215,12 +218,15 @@ public sealed class FileDialogSelector : IDisposable
     private bool IsOpen(Attempt attempt) =>
         _driver.ListWindows(attempt.ProcessId).Any(w => w.WindowHandle == attempt.Dialog.WindowHandle);
 
+    // False once the timeout is spent, or as soon as a question or an error message is on screen.
     private bool WaitUntilClosed(Attempt attempt)
     {
         Stopwatch wait = Stopwatch.StartNew();
+        int raisedPolls = 0;
         while (IsOpen(attempt))
         {
-            if (wait.ElapsedMilliseconds >= attempt.TimeoutMs)
+            raisedPolls = RaisedWindow(attempt) ? raisedPolls + 1 : 0;
+            if (raisedPolls >= RaisedWindowConfirmPolls || wait.ElapsedMilliseconds >= attempt.TimeoutMs)
             {
                 return false;
             }
@@ -250,7 +256,7 @@ public sealed class FileDialogSelector : IDisposable
             attempt, DialogStillOpenCode,
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"File dialog \"{attempt.Dialog.Title}\" remained open after {attempt.TimeoutMs} ms. " +
+                $"File dialog \"{attempt.Dialog.Title}\" remained open. " +
                 $"Check 'windows' for an overwrite question or an invalid path message."),
             step);
 

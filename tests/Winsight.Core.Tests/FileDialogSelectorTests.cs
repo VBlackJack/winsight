@@ -27,6 +27,7 @@ public class FileDialogSelectorTests
     private const long Dialog = 20;
     private const long Prompt = 30;
     private const int TimeoutMs = 30;
+    private const int LongTimeoutMs = 1500;
     private const string FilePath = @"C:\data\report.txt";
 
     [Fact]
@@ -102,6 +103,29 @@ public class FileDialogSelectorTests
         FileDialogFailure failure = Failure(result, FileDialogSelector.DialogStillOpenCode);
         failure.Windows!.Select(w => w.Title).Should().Contain("Confirm Save As");
         driver.Calls.Should().Equal("set", "invoke");
+    }
+
+    [Fact]
+    public void Prompt_on_screen_ends_the_wait_without_spending_the_timeout()
+    {
+        FakeDriver driver = new() { InvokeCloses = false, PromptOnInvoke = true };
+
+        OperationResult result = new FileDialogSelector(driver).Select(Pid, FilePath, dialogTitle: null, LongTimeoutMs);
+
+        Failure(result, FileDialogSelector.DialogStillOpenCode);
+        // Two polls of the wait, then the failure report: far fewer than a full timeout.
+        driver.Listings.Should().BeLessThan(10);
+    }
+
+    [Fact]
+    public void Window_seen_on_a_single_poll_does_not_end_the_wait()
+    {
+        FakeDriver driver = new() { InvokeCloses = false, TransientWindowListings = 2 };
+
+        OperationResult result = new FileDialogSelector(driver).Select(Pid, FilePath, dialogTitle: null, LongTimeoutMs);
+
+        result.Success.Should().BeTrue(result.Error);
+        ((FileDialogSelection)result.Data!).Method.Should().Be(FileDialogSelector.BackgroundMethod);
     }
 
     [Fact]
@@ -191,6 +215,7 @@ public class FileDialogSelectorTests
     {
         private bool _promptOpen;
         private int _foregroundChecks;
+        private int _transientListings;
         private string _value = string.Empty;
 
         public bool DialogOpen { get; set; } = true;
@@ -200,6 +225,8 @@ public class FileDialogSelectorTests
         public bool InvokeCloses { get; init; } = true;
         public bool ClickCloses { get; init; } = true;
         public bool PromptOnInvoke { get; init; }
+        public int TransientWindowListings { get; init; }
+        public int Listings { get; private set; }
         public string? FocusError { get; init; }
         public bool ControlFocusFails { get; init; }
         public int ForegroundChecksBeforeLoss { get; init; } = int.MaxValue;
@@ -208,7 +235,19 @@ public class FileDialogSelectorTests
 
         public IReadOnlyList<WindowDescriptor> ListWindows(int processId)
         {
+            Listings++;
             List<WindowDescriptor> windows = [];
+            if (_transientListings > 0)
+            {
+                windows.Add(Window(Prompt, "Closing"));
+                // The dialog goes away right after the passing window does.
+                if (--_transientListings == 0)
+                {
+                    windows.Add(Window(Dialog, "Save As"));
+                    DialogOpen = false;
+                    return windows;
+                }
+            }
             if (_promptOpen) windows.Add(Window(Prompt, "Confirm Save As"));
             if (DialogOpen) windows.Add(Window(Dialog, "Save As"));
             windows.Add(new(Pid, Main, "app", "app", false, 0, 0, 800, 600, WindowClassifier.KindMain, "AppFrame"));
@@ -233,6 +272,7 @@ public class FileDialogSelectorTests
             Calls.Add("invoke");
             if (InvokeFailures-- > 0) return false;
             _promptOpen = PromptOnInvoke;
+            _transientListings = TransientWindowListings;
             DialogOpen = !InvokeCloses;
             return true;
         }
