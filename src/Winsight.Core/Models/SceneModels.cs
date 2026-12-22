@@ -52,7 +52,7 @@ public sealed record SceneAction(
 public sealed record VerifiedActionResult(
     string Status, bool Dispatched, bool Verified, string Message,
     string? Observation = null, object? Evidence = null, object? Recovery = null,
-    object? NextObservation = null, object? Diff = null, object? Hint = null);
+    object? NextObservation = null, object? Diff = null, object? Hint = null, object? Data = null);
 
 public sealed record SceneCapture(
     IReadOnlyList<WindowDescriptor> Windows, IReadOnlyList<SceneElement> Elements,

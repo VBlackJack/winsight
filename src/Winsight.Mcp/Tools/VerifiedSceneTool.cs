@@ -20,7 +20,6 @@ using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.ManagedState;
 using Winsight.Core.Modules.UiAutomation;
-using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.VisualRegression;
 using Winsight.Mcp.Serialization;
 
@@ -254,8 +253,8 @@ public static class VerifiedSceneTool
             {
                 return ResultWithHint(store.Services.Memory, "blocked", false, false, integrity.Warning!);
             }
-            if (UserActivityPolicy.CheckSessionLocked() is { } sessionLocked) return ResultWithHint(store.Services.Memory, "blocked", false, false, sessionLocked);
-            if (!request.BackgroundOnly && UserActivityPolicy.CheckYield() is { } userActive) return ResultWithHint(store.Services.Memory, "blocked", false, false, userActive);
+            if (store.Services.EvaluateSessionLock() is { } sessionLocked) return Refusal(store.Services.Memory, ToolAccessPolicy.Refused(sessionLocked));
+            if (!request.BackgroundOnly && store.Services.EvaluateYield() is { } userActive) return Refusal(store.Services.Memory, ToolAccessPolicy.Refused(userActive));
             cancellationToken.ThrowIfCancellationRequested();
 
             using CapturedFrame? beforeVisual = request.Expect.Kind == "visual_change" && node.Source != "dom"
@@ -764,6 +763,11 @@ public static class VerifiedSceneTool
 
     private static string ResultWithHint(SessionMemory memory, string status, bool dispatched, bool verified, string message)
         => Serialize(new VerifiedActionResult(status, dispatched, verified, message, Hint: AgentFailure.BuildHint("act_verified", status, message, memory)));
+
+    // A desktop-state refusal keeps its data, so that the caller knows how long to wait.
+    private static string Refusal(SessionMemory memory, OperationResult refused)
+        => Serialize(new VerifiedActionResult("blocked", false, false, refused.Error!,
+            Hint: AgentFailure.BuildHint("act_verified", "blocked", refused.Error!, memory), Data: refused.Data));
 
     private static string Result(string status, bool dispatched, bool verified, string message)
         => Serialize(new VerifiedActionResult(status, dispatched, verified, message));

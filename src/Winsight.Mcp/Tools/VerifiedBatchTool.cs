@@ -18,7 +18,6 @@ using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
-using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Mcp.Tools;
 
@@ -94,18 +93,20 @@ public static class VerifiedBatchTool
                 });
             }
 
-            if (UserActivityPolicy.CheckSessionLocked() is { } sessionLocked)
+            if (store.Services.EvaluateSessionLock() is { } sessionLocked)
             {
-                return VerifiedSceneTool.Serialize(OperationResult.Failure(sessionLocked));
+                return VerifiedSceneTool.Serialize(ToolAccessPolicy.Refused(sessionLocked));
             }
-            if (!backgroundOnly && UserActivityPolicy.CheckYield() is { } userActive)
+            if (!backgroundOnly && store.Services.EvaluateYield() is { } userActive)
             {
+                OperationResult refused = ToolAccessPolicy.Refused(userActive);
                 return VerifiedSceneTool.Serialize(new
                 {
                     status = "blocked",
                     verified = false,
-                    message = userActive,
-                    hint = AgentFailure.BuildHint("run_verified_steps", "blocked", userActive, store.Services.Memory),
+                    message = refused.Error,
+                    hint = AgentFailure.BuildHint("run_verified_steps", "blocked", refused.Error!, store.Services.Memory),
+                    data = refused.Data,
                 });
             }
 

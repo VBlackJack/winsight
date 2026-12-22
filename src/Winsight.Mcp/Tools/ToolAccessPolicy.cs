@@ -116,12 +116,12 @@ internal static class ToolAccessPolicy
         (checkSessionLocked() is { } sessionLocked ? Refused(sessionLocked) : null) ??
         (checkYield() is { } userActive ? Refused(userActive) : null);
 
-    private static OperationResult Refused(SessionLockRefusal refusal) =>
+    internal static OperationResult Refused(SessionLockRefusal refusal) =>
         OperationResult.FailureWith(
             refusal.Message,
             new { code = UserActivityPolicy.SessionLockedCode, source = refusal.Source });
 
-    private static OperationResult Refused(YieldRefusal refusal)
+    internal static OperationResult Refused(YieldRefusal refusal)
     {
         int idleMs = Math.Min(refusal.YieldToUserMs, UserActivityMonitor.MaxIdleMs);
         int timeoutMs = Math.Min(idleMs + SuggestedWaitMarginMs, UserActivityMonitor.MaxWaitTimeoutMs);
