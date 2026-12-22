@@ -20,7 +20,9 @@ The model is consumed as a transformers.js-style 3-ONNX split
   patched with the Qwen special tokens; builds the chat prompt.
 - `OnnxLocalGrounder`: runs vision → embed → decode, parses the model's
   `[x, y]` / `[x1, y1, x2, y2]` output (`GroundingCoordinateParser`), and
-  denormalizes the resized-space center to original-image pixels.
+  denormalizes the resized-space center to original-image pixels. The model gives
+  no calibrated score: the confidence is always 1.0, so confidence thresholds
+  (`WINSIGHT_VISION_MIN_CONFIDENCE` included) do not filter this backend.
 
 ## Configuration
 

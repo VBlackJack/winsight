@@ -4,20 +4,27 @@
 
 ## Boucle d'agent recommandée
 
-Utilisez d'abord les outils d'agent de haut niveau:
+Utilisez d'abord les outils vérifiés:
 
-1. `launch_app` ou `list_windows`, puis `set_target`.
-2. `observe` pour obtenir les fenêtres, les éléments actionnables, les
-   localisateurs recommandés, les actions probables, la mémoire récente et, en
-   option, le chemin d'une capture d'écran.
-3. `plan_steps` avec l'objectif de l'utilisateur.
-4. `run_steps` avec `dryRun=true`.
-5. `act_and_observe` ou `run_steps` avec `dryRun=false`.
-6. `repair_locator` quand un élément est introuvable ou qu'un localisateur est
-   ambigu.
+1. `launch_app`, ou `list_windows` puis `set_target`.
+2. `observe_scene` pour obtenir des références de cible à durée de vie limitée,
+   les fenêtres, les états et les actions prises en charge.
+3. `act_verified` avec une postcondition explicite, avec `dryRun=true` pour
+   prévisualiser, puis avec `dryRun=false`.
+4. Observez de nouveau après chaque envoi. Ne répétez jamais à l'aveugle une
+   action `dispatched_unconfirmed`.
+5. `run_verified_steps` pour plusieurs étapes en un appel. Après un lot annulé ou
+   perdu, lisez `memory.lastBatch` dans `get_agent_state` avant de le relancer: la
+   saisie de l'étape interrompue a pu déjà partir.
+6. `save_app_profile` et `run_app_profile` pour un parcours à réutiliser.
 
-`get_winsight_guide` renvoie ce mode opératoire via MCP. Utilisez-le quand un
-agent doit se rétablir sans documentation externe dans son contexte.
+Pour écrire plutôt un scénario: `observe`, `plan_steps` avec l'objectif de
+l'utilisateur, puis `run_steps` avec `dryRun=true` avant `dryRun=false`, et
+`repair_locator` quand un élément est introuvable ou qu'un localisateur est ambigu.
+
+`get_winsight_guide` renvoie la boucle recommandée et les règles de reprise via
+MCP. Utilisez-le quand un agent doit se rétablir sans documentation externe dans
+son contexte.
 
 `plan_steps` est volontairement prudent pour les contrôles de sélection. Si
 l'objectif ressemble à "sélectionner" ou si le meilleur candidat est un
@@ -61,18 +68,19 @@ L'écran peut être utilisé par une personne ou par une autre session d'agent.
    le détecteur et `recentInputs` entre les appels d'outils. Tant que
    `sessionLocked` vaut `true`, tous les outils d'entrée UI refusent avec
    `session_locked` tandis que les outils en lecture seule restent disponibles.
-   Pour un contournement explicite et journalisé sur la session, seul
-   l'utilisateur peut activer `WINSIGHT_YIELD_OVERRIDE=1` dans la configuration
-   hôte (jamais via un argument d'outil).
+   Pour un contournement journalisé de `user_active` sur la session, jamais de
+   `session_locked`, l'utilisateur peut activer `WINSIGHT_YIELD_OVERRIDE=1` dans la
+   configuration hôte (jamais via un argument d'outil).
 6. Pour capturer les menus, listes déroulantes ou info-bulles flottants
    au-dessus d'une fenêtre, passez `captureSource="screen"` à
    `capture_screenshot`, `capture_scene` ou `observe(includeScreenshot=true)`
-   (refusé si la fenêtre n'est pas visible ou est recouverte par un autre
-   processus, sauf avec `allowOccluded=true`). Pour borner les parcours UIA sur
+   (toujours refusé si la fenêtre est masquée ou réduite; refusé si un autre
+   processus la recouvre, sauf avec `allowOccluded=true`). Pour borner les parcours UIA sur
    les très grandes applications, configurez
    `WINSIGHT_SCENE_TRAVERSAL_BUDGET_MS` (`5000` ms par défaut); lorsqu'il est
-   atteint, `observe_scene`, `inspect_ui_tree` et `snapshot_ui` renvoient
-   `truncated=true` avec `truncationReason="time_budget"`.
+   atteint, `observe_scene`, `inspect_ui_tree`, `describe_ui`, `snapshot_ui` et
+   `diff_ui` renvoient `truncated=true` avec `truncationReason="time_budget"`, et
+   `diff_ui` répond `inconclusive` au lieu de `no_change`.
 
 Pour les interfaces dessinées par le GPU sans arbre d'automatisation (iced,
 winit, egui), cliquez avec `click_point focusWindow=true`. Le pointeur se pose
@@ -182,7 +190,7 @@ et dont le libellé visible se trouve dans un élément enfant, utilisez
 Pour l'installation par l'utilisateur final, utilisez
 `Winsight-Setup-<version>-win-x64.exe` et le guide anglais/français
 `docs/installation.html`. L'installation s'effectue par utilisateur. Pour
-l'empaquetage, installez Inno Setup 6 et lancez `tools/build-setup.ps1` depuis
+l'empaquetage, installez Inno Setup 6.3 ou plus récent et lancez `tools/build-setup.ps1` depuis
 Windows PowerShell 5.1 ou ultérieur. Utilisez un `-OutputDirectory` neuf pour
 chaque build. La sortie comprend l'EXE d'installation, le ZIP portable,
 `BUILD-COMMIT.txt` et `SHA256SUMS.txt`.
@@ -206,6 +214,13 @@ trouvent sous `%LOCALAPPDATA%\Winsight\logs`. Une déclaration Winsight en
 conflit doit être supprimée dans le client avant de réessayer. La
 désinstallation agit après confirmation, refuse les erreurs de configuration et
 préserve les entrées redirigées ailleurs.
+
+Une mise à jour ferme les serveurs Winsight en cours d'exécution. Si un client
+relance son serveur pendant le remplacement des fichiers, l'installeur s'arrête sur
+un fichier verrouillé: fermez ce client et choisissez **Recommencer**. Une
+désinstallation faite pendant que des serveurs tournent nettoie les réglages des
+clients mais laisse les fichiers utilisés, et les serveurs continuent: fermez
+d'abord les clients.
 
 Les formats de configuration ont été vérifiés par rapport à la documentation
 officielle:

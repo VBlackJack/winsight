@@ -117,7 +117,7 @@ Oracle properties are `name`, `value`, `toggle`, `selected_item`, `selected`,
 partial matching are refused. `milestones` must be observed after an action,
 so a pre-existing final state alone cannot satisfy a required transition.
 Reference steps use `target` as an AutomationId, or an exact `targetLocator`,
-plus optional `windowTitle`, `text` and `item`.
+plus required `action` and `expect`, and optional `windowTitle`, `text` and `item`.
 
 The executable is supplied separately and hashed for the report. There are no
 application launch arguments, process adoption, file/database graders or

@@ -24,7 +24,9 @@ avec une boucle de génération mRoPE écrite à la main:
 - `OnnxLocalGrounder`: exécute vision → embed → decode, analyse la sortie
   `[x, y]` / `[x1, y1, x2, y2]` du modèle (`GroundingCoordinateParser`) et
   ramène le centre exprimé dans l'espace redimensionné en pixels de l'image
-  d'origine.
+  d'origine. Le modèle ne donne pas de score calibré: la confiance vaut toujours
+  1.0, et les seuils de confiance (`WINSIGHT_VISION_MIN_CONFIDENCE` compris) ne
+  filtrent donc pas ce backend.
 
 ## Configuration
 

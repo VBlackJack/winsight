@@ -11,8 +11,8 @@ development, going beyond what UI Automation alone can do.
 
 ## Get started in 60 seconds
 
-**Recommended:** download `Winsight-Setup-0.8.0-win-x64.exe` from
-[v0.8.0](https://github.com/VBlackJack/winsight/releases/tag/v0.8.0) and follow the
+**Recommended:** download `Winsight-Setup-0.8.1-win-x64.exe` from
+[v0.8.1](https://github.com/VBlackJack/winsight/releases/tag/v0.8.1) and follow the
 wizard. Select **Codex, Claude Desktop, Claude Code, and/or Gemini CLI**, then
 restart them. No terminal command or .NET installation is needed. The clients
 themselves must already be installed. When updating, setup closes any running
@@ -21,13 +21,13 @@ afterwards. If setup still reports a file in use, close those applications and
 choose **Try again**.
 See the [installation guide](docs/installation.html).
 
-For the portable Windows x64 build, download `winsight-0.8.0-win-x64.zip` and
-`SHA256SUMS.txt` from [v0.8.0](https://github.com/VBlackJack/winsight/releases/tag/v0.8.0).
+For the portable Windows x64 build, download `winsight-0.8.1-win-x64.zip` and
+`SHA256SUMS.txt` from [v0.8.1](https://github.com/VBlackJack/winsight/releases/tag/v0.8.1).
 Verify the archive with `Get-FileHash -Algorithm SHA256`, extract it, and register
 the absolute path to `winsight-mcp.exe` as your MCP client's stdio command.
 The archive includes the .NET runtime; no SDK installation is required.
 Vision model weights and API credentials are configured separately. See the
-[release notes](docs/release-notes-v0.8.0.md) for configuration and validation limits.
+[release notes](docs/release-notes-v0.8.1.md) for configuration and validation limits.
 
 To build from source:
 
@@ -141,14 +141,19 @@ winsight/
 │   ├── Winsight.Core.Tests xUnit unit tests for the engine layer
 │   ├── Winsight.Mcp.Tests  xUnit unit tests for the MCP tool boundary (ToolSafety, wrappers)
 │   └── Winsight.E2E        End-to-end scenarios on SampleWpfApp and WpfLabApp
+├── installer/              Inno Setup script of the Windows installer
 ├── tools/
 │   ├── Winsight.Eval/      Model-neutral evaluation runner
+│   ├── build-setup.ps1     Builds the installer, the portable archive and their hashes
+│   ├── provision-vision-model.ps1 Prepares the local vision model
 │   ├── release-preflight.ps1 Pre-release checks (clean tree, notes, tag, CI)
 │   ├── run-mcp.ps1         Runs a copy of the built server, so the build stays unlocked
 │   └── smoke-mcp.ps1       JSON-RPC smoke test for the stdio server
 └── docs/                   English documentation; docs/fr/ holds the French versions
     ├── architecture.md
+    ├── installation.html   Installation guide, in French and English
     ├── local-onnx-grounder.md
+    ├── model-evaluation.md
     ├── runbook.md
     ├── tools-reference.md
     └── verified-control.md
@@ -185,6 +190,10 @@ version in `Directory.Build.props`, the tag is absent locally and on `origin`,
 and the CI run for `HEAD` succeeded. Exit code `0` means ready, `2` means a
 prerequisite (`git` or `gh`) is missing, `3` means a check failed.
 
+Then tag that commit, build the assets from it with `tools\build-setup.ps1` and a
+fresh `-OutputDirectory`, publish them with `SHA256SUMS.txt`, and check the hashes
+of the files downloaded from the release page.
+
 ## Running the MCP server
 
 The server speaks MCP over stdio. Build it once, then register the wrapper
@@ -206,12 +215,14 @@ dotnet build src\Winsight.Mcp -c Release
         "-ExecutionPolicy",
         "Bypass",
         "-File",
-        "G:\\_Projects\\winsight\\tools\\run-mcp.ps1"
+        "C:\\path\\to\\winsight\\tools\\run-mcp.ps1"
       ]
     }
   }
 }
 ```
+
+Replace `C:\\path\\to\\winsight` with the path of your clone.
 
 `tools\run-mcp.ps1` copies the built MCP server to `%TEMP%\winsight-mcp-runtime`
 before launching it. That keeps `src\Winsight.Mcp\bin` rebuildable while a client
@@ -291,19 +302,26 @@ precedence.
 
 ## Recommended agent loop
 
-For AI agents, prefer the high-level tools first and fall back to primitives only
+For AI agents, prefer the verified tools first and fall back to primitives only
 when needed:
 
-1. `launch_app` or `list_windows`, then `set_target`.
-2. `observe` to get windows, actionable elements, recommended locators, likely
-   actions, session memory, and optionally a screenshot.
-3. `plan_steps` with the user goal.
-4. `run_steps` with `dryRun=true`.
-5. `act_and_observe` or `run_steps` with `dryRun=false`.
-6. `repair_locator` if a locator fails or becomes ambiguous.
+1. `launch_app`, or `list_windows` then `set_target`.
+2. `observe_scene` to get expiring target references, windows, states and
+   supported actions; `capture_scene` when the layout matters.
+3. `act_verified` with an explicit postcondition, with `dryRun=true` to preview,
+   then with `dryRun=false`.
+4. Observe again after every dispatch, and never repeat a
+   `dispatched_unconfirmed` action blindly.
+5. `run_verified_steps` for a form or a wizard. After a cancelled or lost batch,
+   read `memory.lastBatch` in `get_agent_state` before running it again.
+6. `save_app_profile` and `run_app_profile` for a workflow to reuse.
 
-`get_winsight_guide` exposes this playbook directly through MCP so an agent can
-recover even when external docs are not in context.
+To script a scenario instead, use `observe`, `plan_steps`, then `run_steps` with
+`dryRun=true` before `dryRun=false`, and `repair_locator` when a locator fails or
+becomes ambiguous.
+
+`get_winsight_guide` returns the preferred loop and the recovery rules through MCP,
+so an agent can recover even when external docs are not in context.
 
 ### Optional: visual regression baselines
 
@@ -349,7 +367,7 @@ For measured model trials and application-specific suites, see
 
 | Tool                          | Purpose                                                |
 | ----------------------------- | ------------------------------------------------------ |
-| `set_target` / `get_target` / `clear_target` | Set/read/clear the session default process so process-scoped tools can omit `processId` |
+| `set_target` / `switch_target` / `get_target` / `clear_target` | Set (with an optional alias), switch, read or clear the session default process so process-scoped tools can omit `processId` |
 | `observe`                     | One-call orientation: windows, actionable elements, recommended locators, likely actions, memory, optional screenshot |
 | `plan_steps`                  | Draft a conservative `run_steps` plan from a natural-language goal |
 | `repair_locator`              | Rank replacement locators from the current UI and session memory |
@@ -363,10 +381,12 @@ For measured model trials and application-specific suites, see
 | `get_winsight_guide`          | Embedded agent playbook for the preferred loop and repair policy, plus the running build and its registered tools |
 | `observe_scene`               | Expiring observation with `eN` target references, windows, focus, states and supported actions |
 | `act_verified`                | Act once on an `observe_scene` reference and verify an explicit postcondition |
+| `run_verified_steps`          | Run 1 to 20 verified steps in one call, each on a fresh observation; stops at the first step that is not verified |
 | `capture_scene`               | Capture a window of an observation, annotated with its `eN` references |
 | `observe_dom_scene`           | Observe an authorized WebView2 page with the same observation contract |
 | `locate_scene_target`         | Vision fallback that adds a located target to a new observation |
-| `save_app_profile` / `run_app_profile` | Save and run a recipe pinned to the executable version and SHA256 |
+| `save_app_profile` / `run_app_profile` / `list_app_profiles` / `delete_app_profile` | Save, run, list or delete a recipe pinned to the executable version and SHA256 |
+| `save_verified_history_as_profile` | Turn the verified actions of the session into such a recipe |
 | `launch_app`                  | Start an app and wait until its window is ready (returns a classified descriptor) |
 | `close_app`                   | Request graceful closure, or explicitly force termination |
 | `list_windows`                | Enumerate top-level windows (classified; per-process surfaces dialogs/popups/menus) |
@@ -375,6 +395,7 @@ For measured model trials and application-specific suites, see
 | `snapshot_ui` / `diff_ui`     | Capture a UI baseline and report what an action changed (windows, elements, field values) |
 | `click_element`               | Click a located element (single/double/right, strict locators) |
 | `click_point`                 | Click a window-relative or bounded screen coordinate (acts on a visually grounded point); the pointer settles before the press, and `focusWindow` raises the target first |
+| `diagnose_pointer`            | Try four ways of moving the pointer to a point, without clicking, to find out why a click is refused |
 | `type_text`                   | Type into a located element (refuses WebView2 targets) |
 | `send_key_chord`              | Focus a window and send a keyboard chord with scan codes and extended-key flags |
 | `get_focused_element`         | Report the element that owns keyboard focus, and whether it is inside WebView2 |
@@ -387,11 +408,15 @@ For measured model trials and application-specific suites, see
 | `read_text_visually`          | Read the text a window draws with the offline Windows OCR engine, with rectangles in window coordinates |
 | `hover_element`               | Hover an element and capture/assert its tooltip popup (or HelpText fallback) |
 | `select_item`                 | Select an item by exact name, substring or pattern in a ComboBox/ListBox/Tab/Tree |
+| `select_file_dialog`          | Enter a path in an open Windows Open, Save or folder dialog and confirm it |
 | `drag`                        | Drag between elements or points, paced for OLE drag and drop |
 | `manage_window`               | Move, resize, maximize, minimize or restore a window    |
 | `get_element_state`           | Read an element's state (value, toggle, selection, focus) |
 | `wait_for_element`            | Wait until an element exists/disappears/enables/shows, value or name matches, child count reached, or state is stable |
+| `wait_any`                    | Wait until the first of 1 to 10 conditions holds (element, value, window, OCR text or visual change) |
+| `watch_ui_events`             | Listen to UI Automation events for a limited time, to catch popups and menus that close quickly |
 | `assert_element`              | Assert a condition on an element (equals/contains/greater_than/checked/enabled/...) with clear pass/fail |
+| `audit_ui_accessibility`      | Score a window's UIA tree for accessibility and testability issues |
 | `read_managed_state`          | Read a managed field via CLRMD attach                  |
 | `capture_screenshot`          | PNG capture of a topmost or title-scoped window, returned inline as an MCP image (PrintWindow PW_RENDERFULLCONTENT) |
 | `compare_visual_baseline`     | Compare a captured window to a baseline PNG (SSIM + pixel diff) |

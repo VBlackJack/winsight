@@ -372,8 +372,8 @@ pixels from both the SSIM denominator and the pixel-diff ratio.
 
 ### Winsight.Core/Modules/UserActivity
 
-Tells a person's input from Winsight's on a shared desktop, without a
-low-level hook (which endpoint products flag).
+Tells a person's input from Winsight's on a shared desktop, by default without a
+low-level hook (which endpoint products flag). `WINSIGHT_INPUT_HOOK=1` adds one.
 
 - `InputLedger`: named shared memory (`Local\Winsight.InputLedger.<session>`)
   holding the last injection window (start, end, in progress) and the last
@@ -461,15 +461,16 @@ Logging is forced to stderr: stdout is reserved for the MCP protocol.
 ## Tool boundary safety
 
 Every tool method on `Winsight.Mcp` is wrapped by `ToolSafety.SafeInvoke`
-(`SafeInvokeAsync` for the vision tool, `SafeInvokeContent` for the
+(`SafeInvokeAsync` for the asynchronous tools, `SafeInvokeContent` for the
 image-returning capture tools). The guard:
 
 - Catches every non-fatal exception thrown inside the tool body and
   returns a structured `OperationResult { success: false, error }` JSON
-  the agent can read and recover from. `SafeInvokeContent` returns the
-  same failure JSON inside an error `CallToolResult` text block, so the
-  error shape is identical whether a tool returns a string or rich
-  content (text plus an inline image).
+  the agent can read and recover from. Tools that return a string add
+  `data.code` and `data.cause`. `SafeInvokeContent` returns `success` and
+  `error` only, inside an error `CallToolResult` text block.
+- Rethrows a cancellation asked by the client, so that the call ends as
+  cancelled instead of returning a failure.
 - Mirrors the original exception (with full stack) to **stderr** so a
   human attaching to the host process can see what happened. Stdout
   remains reserved for MCP protocol traffic.
@@ -494,8 +495,9 @@ The universal guard pins the failure to the calling tool only.
 `TrySet` enforce optional allowlists before any process-scoped tool runs:
 `WINSIGHT_ALLOWED_PROCESS_IDS`, `WINSIGHT_ALLOWED_PROCESS_NAMES`, and
 `WINSIGHT_ALLOWED_EXECUTABLES` for `launch_app`. `ToolAccessPolicy.GuardMutation`
-gates every screen-changing tool: dry-run preview first, then the
-yield-to-user refusal. The CDP tools also require
+gates every screen-changing tool: dry-run preview first, then the refusal of a
+locked session (`session_locked`), then the yield-to-user refusal
+(`user_active`). The CDP tools also require
 the requested port to be a listening socket owned by a WebView2 process
 discovered under the authorized host process, so a raw loopback port is not
 enough to bypass the process policy. `WINSIGHT_DRY_RUN` blocks mutating MCP
@@ -561,9 +563,10 @@ persisted to disk. Repairable high-level failures share the same data shape:
   baseline-based SSIM + pixel diff; unsupervised anomaly detection would be a
   separate feature if there is a concrete need later.
 - Process-injection-based instrumentation (DLL injection, MinHook).
-- Low-level input hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) in the server.
-  User activity is attributed by time through the input ledger instead; the
-  WPF lab's keyboard hook is a test target, not part of Winsight.
+- Low-level input hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) by default. User
+  activity is attributed by time through the input ledger; the hook that
+  `WINSIGHT_INPUT_HOOK` installs is optional. The WPF lab's keyboard hook is a
+  test target, not part of Winsight.
 - DPI-aware coordinate mapping for multi-monitor setups.
 - D3D11 `Present` hook for capturing surfaces UIA cannot see.
 - Cross-elevation UIA / CLRMD inspection. A standard-user winsight host

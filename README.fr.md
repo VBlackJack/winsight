@@ -11,8 +11,8 @@ Windows en cours de développement, au-delà de ce que permet UI Automation seul
 
 ## Démarrer en 60 secondes
 
-**Recommandé:** téléchargez `Winsight-Setup-0.8.0-win-x64.exe` depuis
-[v0.8.0](https://github.com/VBlackJack/winsight/releases/tag/v0.8.0) et suivez
+**Recommandé:** téléchargez `Winsight-Setup-0.8.1-win-x64.exe` depuis
+[v0.8.1](https://github.com/VBlackJack/winsight/releases/tag/v0.8.1) et suivez
 l'assistant. Sélectionnez **Codex, Claude Desktop, Claude Code et/ou Gemini CLI**,
 puis redémarrez-les. Aucune commande en terminal ni aucune installation de .NET
 n'est nécessaire. Les clients eux-mêmes doivent déjà être installés. Lors d'une
@@ -21,14 +21,14 @@ d'exécution. Redémarrez ensuite les applications clientes qui les ont lancés.
 l'installation signale encore un fichier utilisé, fermez ces applications et
 choisissez **Recommencer**. Consultez le [guide d'installation](docs/installation.html).
 
-Pour la version portable Windows x64, téléchargez `winsight-0.8.0-win-x64.zip` et
-`SHA256SUMS.txt` depuis [v0.8.0](https://github.com/VBlackJack/winsight/releases/tag/v0.8.0).
+Pour la version portable Windows x64, téléchargez `winsight-0.8.1-win-x64.zip` et
+`SHA256SUMS.txt` depuis [v0.8.1](https://github.com/VBlackJack/winsight/releases/tag/v0.8.1).
 Vérifiez l'archive avec `Get-FileHash -Algorithm SHA256`, extrayez-la, puis
 déclarez le chemin absolu de `winsight-mcp.exe` comme commande stdio de votre
 client MCP. L'archive inclut le runtime .NET; aucune installation de SDK n'est
 requise. Les poids des modèles de vision et les identifiants d'API se
 configurent séparément. Consultez les
-[notes de version](docs/fr/release-notes/v0.8.0.md) pour la configuration et les
+[notes de version](docs/fr/release-notes/v0.8.1.md) pour la configuration et les
 limites de validation.
 
 Pour compiler depuis les sources:
@@ -147,14 +147,19 @@ winsight/
 │   ├── Winsight.Core.Tests Tests unitaires xUnit de la couche moteur
 │   ├── Winsight.Mcp.Tests  Tests unitaires xUnit de la frontière des outils MCP (ToolSafety, wrappers)
 │   └── Winsight.E2E        Scénarios de bout en bout sur SampleWpfApp et WpfLabApp
+├── installer/              Script Inno Setup de l'installeur Windows
 ├── tools/
 │   ├── Winsight.Eval/      Exécuteur d'évaluation indépendant du modèle
-│   ├── run-mcp.ps1         Lance une copie du serveur compilé, pour que la compilation reste déverrouillée
+│   ├── build-setup.ps1     Construit l'installeur, l'archive portable et leurs empreintes
+│   ├── provision-vision-model.ps1 Prépare le modèle de vision local
 │   ├── release-preflight.ps1 Contrôles avant release (arbre propre, notes, tag, CI)
+│   ├── run-mcp.ps1         Lance une copie du serveur compilé, pour que la compilation reste déverrouillée
 │   └── smoke-mcp.ps1       Test de fumée JSON-RPC du serveur stdio
 └── docs/                   Documentation anglaise; docs/fr/ contient les versions françaises
     ├── architecture.md
+    ├── installation.html   Guide d'installation, en français et en anglais
     ├── local-onnx-grounder.md
+    ├── model-evaluation.md
     ├── runbook.md
     ├── tools-reference.md
     └── verified-control.md
@@ -195,6 +200,11 @@ que le tag est absent en local et sur `origin`, et que l'exécution de la CI
 pour `HEAD` a réussi. Le code de sortie `0` signifie prêt, `2` qu'un prérequis
 (`git` ou `gh`) manque, `3` qu'un contrôle a échoué.
 
+Posez ensuite le tag sur ce commit, construisez les fichiers depuis ce commit avec
+`tools\build-setup.ps1` et un `-OutputDirectory` neuf, publiez-les avec
+`SHA256SUMS.txt`, puis contrôlez les empreintes des fichiers téléchargés depuis la
+page de release.
+
 ## Exécuter le serveur MCP
 
 Le serveur parle MCP sur stdio. Compilez-le une fois, puis déclarez le script
@@ -216,12 +226,14 @@ dotnet build src\Winsight.Mcp -c Release
         "-ExecutionPolicy",
         "Bypass",
         "-File",
-        "G:\\_Projects\\winsight\\tools\\run-mcp.ps1"
+        "C:\\path\\to\\winsight\\tools\\run-mcp.ps1"
       ]
     }
   }
 }
 ```
+
+Remplacez `C:\\path\\to\\winsight` par le chemin de votre clone.
 
 `tools\run-mcp.ps1` copie le serveur MCP compilé dans `%TEMP%\winsight-mcp-runtime`
 avant de le lancer. Ainsi `src\Winsight.Mcp\bin` reste recompilable pendant qu'un
@@ -305,21 +317,28 @@ toujours prioritaire.
 
 ## Boucle d'agent recommandée
 
-Pour les agents IA, privilégiez d'abord les outils de haut niveau et ne revenez
-aux primitives qu'en cas de besoin:
+Pour les agents IA, privilégiez d'abord les outils vérifiés et ne revenez aux
+primitives qu'en cas de besoin:
 
-1. `launch_app` ou `list_windows`, puis `set_target`.
-2. `observe` pour obtenir les fenêtres, les éléments actionnables, les
-   localisateurs recommandés, les actions probables, la mémoire de session et,
-   en option, une capture d'écran.
-3. `plan_steps` avec l'objectif de l'utilisateur.
-4. `run_steps` avec `dryRun=true`.
-5. `act_and_observe` ou `run_steps` avec `dryRun=false`.
-6. `repair_locator` si un localisateur échoue ou devient ambigu.
+1. `launch_app`, ou `list_windows` puis `set_target`.
+2. `observe_scene` pour obtenir des références de cible à durée de vie limitée,
+   les fenêtres, les états et les actions prises en charge; `capture_scene` quand
+   la disposition compte.
+3. `act_verified` avec une postcondition explicite, avec `dryRun=true` pour
+   prévisualiser, puis avec `dryRun=false`.
+4. Observez de nouveau après chaque envoi, et ne répétez jamais à l'aveugle une
+   action `dispatched_unconfirmed`.
+5. `run_verified_steps` pour un formulaire ou un assistant. Après un lot annulé
+   ou perdu, lisez `memory.lastBatch` dans `get_agent_state` avant de le relancer.
+6. `save_app_profile` et `run_app_profile` pour un parcours à réutiliser.
 
-`get_winsight_guide` expose ce mode opératoire directement via MCP, afin qu'un
-agent puisse se rétablir même quand la documentation externe n'est pas dans son
-contexte.
+Pour écrire plutôt un scénario, utilisez `observe`, `plan_steps`, puis
+`run_steps` avec `dryRun=true` avant `dryRun=false`, et `repair_locator` quand un
+localisateur échoue ou devient ambigu.
+
+`get_winsight_guide` renvoie la boucle recommandée et les règles de reprise via
+MCP, afin qu'un agent puisse se rétablir même quand la documentation externe
+n'est pas dans son contexte.
 
 ### Facultatif: références de régression visuelle
 
@@ -366,7 +385,7 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 
 | Outil                         | Rôle                                                   |
 | ----------------------------- | ------------------------------------------------------ |
-| `set_target` / `get_target` / `clear_target` | Définir, lire ou effacer le processus par défaut de la session, pour que les outils liés à un processus puissent omettre `processId` |
+| `set_target` / `switch_target` / `get_target` / `clear_target` | Définir (avec un alias facultatif), changer, lire ou effacer le processus par défaut de la session, pour que les outils liés à un processus puissent omettre `processId` |
 | `observe`                     | Orientation en un appel: fenêtres, éléments actionnables, localisateurs recommandés, actions probables, mémoire, capture d'écran facultative |
 | `plan_steps`                  | Ébaucher un plan `run_steps` prudent à partir d'un objectif en langage naturel |
 | `repair_locator`              | Classer des localisateurs de remplacement à partir de l'interface courante et de la mémoire de session |
@@ -380,10 +399,12 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 | `get_winsight_guide`          | Mode opératoire intégré pour la boucle recommandée et la politique de réparation, plus la version compilée en cours et ses outils déclarés |
 | `observe_scene`               | Observation à durée de vie limitée avec des références de cible `eN`, fenêtres, focus, états et actions prises en charge |
 | `act_verified`                | Agir une fois sur une référence `observe_scene` et vérifier une postcondition explicite |
+| `run_verified_steps`          | Exécuter de 1 à 20 étapes vérifiées en un appel, chacune sur une nouvelle observation; s'arrête à la première étape non vérifiée |
 | `capture_scene`               | Capturer une fenêtre d'une observation, annotée avec ses références `eN` |
 | `observe_dom_scene`           | Observer une page WebView2 autorisée avec le même contrat d'observation |
 | `locate_scene_target`         | Repli sur la vision qui ajoute une cible localisée à une nouvelle observation |
-| `save_app_profile` / `run_app_profile` | Enregistrer et exécuter une recette liée à la version et au SHA256 de l'exécutable |
+| `save_app_profile` / `run_app_profile` / `list_app_profiles` / `delete_app_profile` | Enregistrer, exécuter, lister ou supprimer une recette liée à la version et au SHA256 de l'exécutable |
+| `save_verified_history_as_profile` | Transformer les actions vérifiées de la session en une telle recette |
 | `launch_app`                  | Démarrer une application et attendre que sa fenêtre soit prête (renvoie un descripteur classé) |
 | `close_app`                   | Demander une fermeture propre, ou forcer explicitement l'arrêt |
 | `list_windows`                | Énumérer les fenêtres de premier niveau (classées; par processus, fait apparaître dialogues, popups et menus) |
@@ -392,6 +413,7 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 | `snapshot_ui` / `diff_ui`     | Capturer une référence de l'interface et indiquer ce qu'une action a modifié (fenêtres, éléments, valeurs des champs) |
 | `click_element`               | Cliquer sur un élément localisé (simple/double/droit, localisateurs stricts) |
 | `click_point`                 | Cliquer sur une coordonnée relative à la fenêtre ou une coordonnée d'écran bornée (agit sur un point ancré visuellement); le pointeur se stabilise avant l'appui, et `focusWindow` met d'abord la cible au premier plan |
+| `diagnose_pointer`            | Essayer quatre façons de déplacer le pointeur vers un point, sans cliquer, pour comprendre pourquoi un clic est refusé |
 | `type_text`                   | Saisir dans un élément localisé (refuse les cibles WebView2) |
 | `send_key_chord`              | Donner le focus à une fenêtre et envoyer une combinaison de touches avec codes de balayage et indicateurs de touches étendues |
 | `get_focused_element`         | Indiquer l'élément qui détient le focus clavier, et s'il se trouve dans WebView2 |
@@ -404,11 +426,15 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 | `read_text_visually`          | Lire le texte affiché par une fenêtre avec le moteur OCR hors ligne de Windows, avec des rectangles en coordonnées de fenêtre |
 | `hover_element`               | Survoler un élément et capturer/vérifier sa fenêtre d'infobulle (ou repli sur HelpText) |
 | `select_item`                 | Sélectionner un élément par nom exact, sous-chaîne ou motif dans un ComboBox/ListBox/Tab/Tree |
+| `select_file_dialog`          | Saisir un chemin dans une boîte de dialogue Windows ouverte (Ouvrir, Enregistrer ou dossier) et la valider |
 | `drag`                        | Glisser entre des éléments ou des points, au rythme du glisser-déposer OLE |
 | `manage_window`               | Déplacer, redimensionner, agrandir, réduire ou restaurer une fenêtre |
 | `get_element_state`           | Lire l'état d'un élément (valeur, bascule, sélection, focus) |
 | `wait_for_element`            | Attendre qu'un élément existe, disparaisse, soit activé ou visible, que sa valeur ou son nom corresponde, qu'un nombre d'enfants soit atteint, ou que son état soit stable |
+| `wait_any`                    | Attendre que la première de 1 à 10 conditions soit remplie (élément, valeur, fenêtre, texte OCR ou changement visuel) |
+| `watch_ui_events`             | Écouter les événements UI Automation pendant une durée limitée, pour saisir les popups et menus qui se ferment vite |
 | `assert_element`              | Vérifier une condition sur un élément (equals/contains/greater_than/checked/enabled/...) avec réussite/échec clair |
+| `audit_ui_accessibility`      | Noter l'arbre UIA d'une fenêtre sur ses défauts d'accessibilité et de testabilité |
 | `read_managed_state`          | Lire un champ managé par attachement CLRMD             |
 | `capture_screenshot`          | Capture PNG d'une fenêtre au premier plan ou désignée par son titre, renvoyée en ligne comme image MCP (PrintWindow PW_RENDERFULLCONTENT) |
 | `compare_visual_baseline`     | Comparer une fenêtre capturée à un PNG de référence (SSIM + différence de pixels) |
