@@ -28,7 +28,6 @@ public class FileDialogScenarioTests(ITestOutputHelper output)
     private const string ChosenPathLabelId = "ChosenPathLabel";
     private const string CancelButtonName = "Cancel";
     private const string DismissButtonName = "OK";
-    private const string OverwritePromptTitle = "Confirm Save As";
     private const string ExistingContent = "do not overwrite";
     private const int CloseTimeoutMs = 10_000;
 
@@ -57,8 +56,16 @@ public class FileDialogScenarioTests(ITestOutputHelper output)
 
         OperationResult result = Select(pid, path);
 
+        // The question may carry the dialog's own title: it is told apart as a second
+        // standard dialog window.
         FileDialogFailure failure = AssertStillOpen(result);
-        failure.Windows!.Select(w => w.Title).Should().Contain(OverwritePromptTitle);
+        failure.Windows.Should().Contain(w =>
+            w.ClassName == FileDialogSelector.StandardDialogClass && w.WindowHandle != failure.WindowHandle);
+        File.ReadAllText(path).Should().Be(ExistingContent);
+
+        // While it waits for an answer, the disabled dialog is left alone.
+        OperationResult blocked = Select(pid, Path.Combine(folder, "other.txt"));
+        AssertFailure(blocked, FileDialogSelector.DialogBlockedCode);
         File.ReadAllText(path).Should().Be(ExistingContent);
     });
 
@@ -146,11 +153,14 @@ public class FileDialogScenarioTests(ITestOutputHelper output)
         output.WriteLine($"select_file_dialog method: {selection.Method}");
     }
 
-    private static FileDialogFailure AssertStillOpen(OperationResult result)
+    private static FileDialogFailure AssertStillOpen(OperationResult result) =>
+        AssertFailure(result, FileDialogSelector.DialogStillOpenCode);
+
+    private static FileDialogFailure AssertFailure(OperationResult result, string code)
     {
         result.Success.Should().BeFalse();
         FileDialogFailure failure = result.Data.Should().BeOfType<FileDialogFailure>().Subject;
-        failure.Code.Should().Be(FileDialogSelector.DialogStillOpenCode, result.Error);
+        failure.Code.Should().Be(code, result.Error);
         return failure;
     }
 

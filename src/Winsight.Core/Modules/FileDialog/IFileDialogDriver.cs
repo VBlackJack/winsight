@@ -30,6 +30,13 @@ internal interface IFileDialogDriver
 {
     IReadOnlyList<WindowDescriptor> ListWindows(int processId);
 
+    /// <summary>Whether the window holds a file name input, enabled or not.</summary>
+    bool HasFileNameEdit(long windowHandle);
+
+    /// <summary>False while a modal box in front of the window has disabled it.</summary>
+    bool IsEnabled(long windowHandle);
+
+    /// <summary>The single enabled file name input of the window, or null.</summary>
     IFileDialogControl? FindFileNameEdit(long windowHandle);
 
     IFileDialogControl? FindConfirmButton(long windowHandle);

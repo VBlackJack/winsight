@@ -43,11 +43,15 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
 
     public IReadOnlyList<WindowDescriptor> ListWindows(int processId) => _discovery.List(processId);
 
-    public IFileDialogControl? FindFileNameEdit(long windowHandle) =>
-        Find(windowHandle, [FlaUIControlType.Edit], FileNameEditAutomationIds, FileNameFallbacks);
+    public bool HasFileNameEdit(long windowHandle) =>
+        FindEdit(windowHandle, enabledOnly: false) is not null;
+
+    public bool IsEnabled(long windowHandle) => IsWindowEnabled(new IntPtr(windowHandle));
+
+    public IFileDialogControl? FindFileNameEdit(long windowHandle) => FindEdit(windowHandle, enabledOnly: true);
 
     public IFileDialogControl? FindConfirmButton(long windowHandle) =>
-        Find(windowHandle, ButtonTypes, [ConfirmButtonAutomationId], ConfirmButtonFallbacks);
+        Find(windowHandle, ButtonTypes, [ConfirmButtonAutomationId], ConfirmButtonFallbacks, enabledOnly: true);
 
     public bool TrySetValue(IFileDialogControl control, string value) =>
         SafeUiaProperties.Read(() =>
@@ -119,22 +123,26 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
 
     public void Dispose() => _automation?.Dispose();
 
+    private Control? FindEdit(long windowHandle, bool enabledOnly) =>
+        Find(windowHandle, [FlaUIControlType.Edit], FileNameEditAutomationIds, FileNameFallbacks, enabledOnly);
+
     /// <summary>
-    /// The one enabled control under the window matching an id, else a name.
+    /// The one control under the window matching an id, else a name.
     /// Ids are tried in order; several matches for one of them count as none.
     /// </summary>
     private Control? Find(
         long windowHandle,
         IReadOnlyList<FlaUIControlType> types,
         IReadOnlyList<string> automationIds,
-        IReadOnlyList<string> names)
+        IReadOnlyList<string> names,
+        bool enabledOnly)
     {
         try
         {
             AutomationElement window = Automation.FromHandle(new IntPtr(windowHandle));
             AutomationElement[] controls = types
                 .SelectMany(type => window.FindAllDescendants(factory => factory.ByControlType(type)))
-                .Where(element => SafeUiaProperties.GetIsEnabled(element))
+                .Where(element => !enabledOnly || SafeUiaProperties.GetIsEnabled(element))
                 .ToArray();
             AutomationElement? found =
                 Single(controls, SafeUiaProperties.GetAutomationId, automationIds)
@@ -162,4 +170,8 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(IntPtr hWnd);
 }

@@ -186,6 +186,42 @@ public class FileDialogSelectorTests
     }
 
     [Fact]
+    public void Message_box_listed_first_is_not_taken_for_the_file_dialog()
+    {
+        FakeDriver driver = new() { MessageBoxListings = int.MaxValue };
+
+        OperationResult result = Select(driver);
+
+        result.Success.Should().BeTrue(result.Error);
+        ((FileDialogSelection)result.Data!).WindowHandle.Should().Be(Dialog);
+    }
+
+    [Fact]
+    public void Message_box_closing_between_the_listing_and_the_lookup_is_waited_out()
+    {
+        FakeDriver driver = new() { MessageBoxListings = 1, DisabledChecks = 2 };
+
+        OperationResult result = Select(driver);
+
+        result.Success.Should().BeTrue(result.Error);
+        ((FileDialogSelection)result.Data!).WindowHandle.Should().Be(Dialog);
+        driver.Calls.Should().Equal("set", "invoke");
+    }
+
+    [Fact]
+    public void Dialog_disabled_by_an_open_question_fails_at_once_and_is_not_written_to()
+    {
+        FakeDriver driver = new() { MessageBoxListings = int.MaxValue, DisabledChecks = int.MaxValue };
+
+        OperationResult result = new FileDialogSelector(driver).Select(Pid, FilePath, dialogTitle: null, LongTimeoutMs);
+
+        FileDialogFailure failure = Failure(result, FileDialogSelector.DialogBlockedCode);
+        failure.WindowHandle.Should().Be(Dialog);
+        failure.Windows!.Select(w => w.WindowHandle).Should().Contain([Prompt, Dialog]);
+        driver.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
     public void No_dialog_is_dialog_not_found()
     {
         FakeDriver driver = new() { DialogOpen = false };
@@ -216,6 +252,7 @@ public class FileDialogSelectorTests
         private bool _promptOpen;
         private int _foregroundChecks;
         private int _transientListings;
+        private int _disabledSeen;
         private string _value = string.Empty;
 
         public bool DialogOpen { get; set; } = true;
@@ -227,6 +264,8 @@ public class FileDialogSelectorTests
         public bool PromptOnInvoke { get; init; }
         public int TransientWindowListings { get; init; }
         public int Listings { get; private set; }
+        public int MessageBoxListings { get; init; }
+        public int DisabledChecks { get; init; }
         public string? FocusError { get; init; }
         public bool ControlFocusFails { get; init; }
         public int ForegroundChecksBeforeLoss { get; init; } = int.MaxValue;
@@ -248,13 +287,19 @@ public class FileDialogSelectorTests
                     return windows;
                 }
             }
+            if (Listings <= MessageBoxListings) windows.Add(Window(Prompt, "Save As"));
             if (_promptOpen) windows.Add(Window(Prompt, "Confirm Save As"));
             if (DialogOpen) windows.Add(Window(Dialog, "Save As"));
             windows.Add(new(Pid, Main, "app", "app", false, 0, 0, 800, 600, WindowClassifier.KindMain, "AppFrame"));
             return windows;
         }
 
-        public IFileDialogControl? FindFileNameEdit(long windowHandle) => HasEdit ? new Control() : null;
+        public bool HasFileNameEdit(long windowHandle) => HasEdit && windowHandle == Dialog;
+
+        public bool IsEnabled(long windowHandle) => windowHandle != Dialog || _disabledSeen++ >= DisabledChecks;
+
+        public IFileDialogControl? FindFileNameEdit(long windowHandle) =>
+            HasFileNameEdit(windowHandle) ? new Control() : null;
 
         public IFileDialogControl? FindConfirmButton(long windowHandle) => new Control();
 

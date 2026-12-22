@@ -40,19 +40,27 @@ public sealed record FileDialogFailure(
     string? Step = null,
     string? CurrentValue = null,
     IReadOnlyList<FileDialogWindow>? Windows = null,
-    bool Closed = false);
+    bool Closed = false,
+    long? WindowHandle = null);
 
 public sealed class FileDialogSelector : IDisposable
 {
     public const string DialogNotFoundCode = "dialog_not_found";
     public const string FileNameNotAcceptedCode = "filename_not_accepted";
     public const string DialogStillOpenCode = "dialog_still_open";
+    public const string DialogBlockedCode = "dialog_blocked";
     public const string ForegroundChangedCode = TextTyper.ForegroundChangedCode;
     public const string BackgroundMethod = "background";
     public const string FocusedMethod = "focused";
     public const string StandardDialogClass = "#32770";
 
     private const int ClosePollIntervalMs = 100;
+
+    // How long a disabled dialog may take to be enabled again by a box that is closing.
+    private const int BlockedGraceMs = 500;
+    private const int StandardDialogRank = 0;
+    private const int OtherDialogRank = 1;
+    private const int OtherWindowRank = 2;
 
     // A window passing by while the dialog closes is not a question: it must be seen twice.
     private const int RaisedWindowConfirmPolls = 2;
@@ -68,18 +76,50 @@ public sealed class FileDialogSelector : IDisposable
 
     public void Dispose() => (_driver as IDisposable)?.Dispose();
 
-    public static WindowDescriptor? PickDialog(IReadOnlyList<WindowDescriptor> windows, string? dialogTitle)
+    public static WindowDescriptor? PickDialog(IReadOnlyList<WindowDescriptor> windows, string? dialogTitle) =>
+        Candidates(windows, dialogTitle).FirstOrDefault();
+
+    /// <summary>The windows that may be the dialog, the most likely first.</summary>
+    private static List<WindowDescriptor> Candidates(IReadOnlyList<WindowDescriptor> windows, string? dialogTitle)
     {
         ArgumentNullException.ThrowIfNull(windows);
         bool titled = !string.IsNullOrWhiteSpace(dialogTitle);
-        List<WindowDescriptor> candidates = titled
-            ? windows.Where(w => w.Title.Contains(dialogTitle!, StringComparison.OrdinalIgnoreCase)).ToList()
-            : windows.ToList();
 
-        // A title the caller gave may also match the application's own window.
-        return candidates.FirstOrDefault(w => string.Equals(w.ClassName, StandardDialogClass, StringComparison.Ordinal))
-            ?? candidates.FirstOrDefault(w => w.Kind == WindowClassifier.KindDialog || w.IsModal)
-            ?? (titled ? candidates.FirstOrDefault() : null);
+        // A title the caller gave may also match the application's own window: it comes last.
+        return windows
+            .Where(w => !titled || w.Title.Contains(dialogTitle!, StringComparison.OrdinalIgnoreCase))
+            .Select(w => (Window: w, Rank: Rank(w)))
+            .Where(c => titled || c.Rank < OtherWindowRank)
+            .OrderBy(c => c.Rank)
+            .Select(c => c.Window)
+            .ToList();
+    }
+
+    private static int Rank(WindowDescriptor window) =>
+        string.Equals(window.ClassName, StandardDialogClass, StringComparison.Ordinal) ? StandardDialogRank
+        : window.Kind == WindowClassifier.KindDialog || window.IsModal ? OtherDialogRank
+        : OtherWindowRank;
+
+    // A message box is a #32770 too: the file dialog is the candidate with a file name input.
+    // A box that is closing still disables the dialog for an instant, hence the short grace.
+    private (IReadOnlyList<WindowDescriptor> Windows, WindowDescriptor? Dialog, bool Enabled) FindDialog(
+        int processId, string? dialogTitle)
+    {
+        Stopwatch grace = Stopwatch.StartNew();
+        while (true)
+        {
+            IReadOnlyList<WindowDescriptor> windows = _driver.ListWindows(processId);
+            List<WindowDescriptor> candidates = Candidates(windows, dialogTitle);
+            WindowDescriptor? dialog =
+                candidates.FirstOrDefault(w => _driver.HasFileNameEdit(w.WindowHandle))
+                ?? candidates.FirstOrDefault();
+            bool enabled = dialog is not null && _driver.IsEnabled(dialog.WindowHandle);
+            if (dialog is null || enabled || grace.ElapsedMilliseconds >= BlockedGraceMs)
+            {
+                return (windows, dialog, enabled);
+            }
+            Thread.Sleep(ClosePollIntervalMs);
+        }
     }
 
     /// <summary>
@@ -90,8 +130,8 @@ public sealed class FileDialogSelector : IDisposable
     public OperationResult Select(int processId, string filePath, string? dialogTitle, int timeoutMs)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
-        IReadOnlyList<WindowDescriptor> before = _driver.ListWindows(processId);
-        WindowDescriptor? dialog = PickDialog(before, dialogTitle);
+        (IReadOnlyList<WindowDescriptor> before, WindowDescriptor? dialog, bool enabled) =
+            FindDialog(processId, dialogTitle);
         if (dialog is null)
         {
             return OperationResult.FailureWith(
@@ -104,6 +144,14 @@ public sealed class FileDialogSelector : IDisposable
             before.Select(w => w.WindowHandle).ToHashSet(),
             Stopwatch.StartNew());
 
+        if (!enabled)
+        {
+            return Fail(
+                attempt, DialogBlockedCode,
+                "A box in front of the file dialog has disabled it: answer that question or message " +
+                "first (see 'windows'). Nothing was written.",
+                "find_dialog");
+        }
         if (TryBackground(attempt) is { } background)
         {
             return background;
@@ -144,7 +192,9 @@ public sealed class FileDialogSelector : IDisposable
         {
             return OperationResult.FailureWith(
                 "The file dialog closed before the path could be confirmed.",
-                new FileDialogFailure(DialogNotFoundCode, attempt.ProcessId, attempt.Dialog.Title));
+                new FileDialogFailure(
+                    DialogNotFoundCode, attempt.ProcessId, attempt.Dialog.Title,
+                    WindowHandle: attempt.Dialog.WindowHandle));
         }
         if (_driver.CheckInputAllowed(attempt.ProcessId) is { } blocked)
         {
@@ -271,7 +321,9 @@ public sealed class FileDialogSelector : IDisposable
             : null;
         return OperationResult.FailureWith(
             message,
-            new FileDialogFailure(code, attempt.ProcessId, attempt.Dialog.Title, step, value, windows));
+            new FileDialogFailure(
+                code, attempt.ProcessId, attempt.Dialog.Title, step, value, windows,
+                WindowHandle: attempt.Dialog.WindowHandle));
     }
 
     private sealed record Attempt(
