@@ -955,7 +955,10 @@ Amener une fenêtre devant (ici et dans tous les outils qui le font) ne la
 restaure que si elle est réduite : une fenêtre agrandie le reste. Une fenêtre
 occupée est attendue jusqu'à 5 secondes ; si elle ne répond toujours pas aux
 messages, elle est refusée avec `target_not_responding`, une
-fenêtre qui reste réduite avec `window_not_restored`.
+fenêtre qui reste réduite avec `window_not_restored`. Quand cette attente a eu
+lieu, le verrouillage de session et `WINSIGHT_YIELD_TO_USER_MS` sont revérifiés
+avant de prendre le premier plan : une saisie arrivée entre-temps fait refuser
+l'appel avec `user_active` et son `data` habituel.
 
 L'étape de focus restaure la fenêtre sélectionnée (une info-bulle ou un menu
 ouvert est ignoré, voir `inspect_ui_tree`), appelle `SetForegroundWindow`, puis

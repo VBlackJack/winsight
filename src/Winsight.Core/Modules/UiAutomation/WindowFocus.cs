@@ -23,6 +23,11 @@ internal sealed record WindowFocusResult(
     IntPtr WindowHandle,
     string WindowTitle)
 {
+    /// <summary>The desktop refusal behind the failure, with the data a caller needs to retry.</summary>
+    public OperationResult? Refusal { get; init; }
+
+    public OperationResult ToOperationResult() => Refusal ?? OperationResult.Failure(Error!);
+
     public static WindowFocusResult Ok(IntPtr windowHandle, string windowTitle) =>
         new(true, null, windowHandle, windowTitle);
 
@@ -39,6 +44,8 @@ internal static class WindowFocus
     // Windows calls a window hung after five seconds without reading its messages;
     // a target merely busy after the previous action is waited for.
     private const int TargetProbeTimeoutMs = 5000;
+    // Past this the target made us wait, long enough for a person to have come back.
+    private const int ProbeWaitRecheckMs = 50;
     private const string TargetNotRespondingCode = "target_not_responding";
     private const string WindowNotRestoredCode = "window_not_restored";
 
@@ -94,6 +101,8 @@ internal static class WindowFocus
 
         // The calls below are synchronous and made while input queues are attached:
         // against a hung window they would block without limit, lease held.
+        uint inputBeforeProbe = backend.LastInputTick;
+        long probeStarted = backend.Milliseconds;
         if (!backend.IsResponding(windowHandle, TargetProbeTimeoutMs))
         {
             return WindowFocusResult.Failure(
@@ -101,6 +110,13 @@ internal static class WindowFocus
                 $"{processId}) does not answer messages, so it was not brought to the foreground.",
                 windowHandle,
                 windowTitle);
+        }
+
+        // The activity was checked before this wait; restoring and raising take the foreground.
+        if (backend.Milliseconds - probeStarted >= ProbeWaitRecheckMs &&
+            backend.RefusalAfterWait(inputBeforeProbe) is { } refusal)
+        {
+            return WindowFocusResult.Failure(refusal.Error!, windowHandle, windowTitle) with { Refusal = refusal };
         }
 
         // Only a minimized window: restoring a maximized one would change every coordinate the caller holds.

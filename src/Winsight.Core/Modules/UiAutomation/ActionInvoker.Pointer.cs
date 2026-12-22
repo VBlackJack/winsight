@@ -223,7 +223,7 @@ public sealed partial class ActionInvoker
                 new IntPtr(window.Handle), windowTitle ?? string.Empty, processId);
             if (!focus.Success)
             {
-                return OperationResult.Failure(focus.Error!);
+                return focus.ToOperationResult();
             }
             // Raising a minimized or covered window can move it: resolve its frame again.
             if (expectedWindow is null)
@@ -476,7 +476,7 @@ public sealed partial class ActionInvoker
                 ? WindowFocus.FocusProcessWindow(processId, windowTitle)
                 : WindowFocus.FocusWindow(host, search.Match!.Candidate.WindowTitle, processId);
         }
-        return focus.Success ? null : OperationResult.Failure(focus.Error!);
+        return focus.Success ? null : focus.ToOperationResult();
     }
 
     private static string DragContext(string role, System.Drawing.Point point) =>

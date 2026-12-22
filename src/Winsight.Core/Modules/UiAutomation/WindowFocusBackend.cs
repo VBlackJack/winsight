@@ -14,6 +14,7 @@
 
 using System.Runtime.InteropServices;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -42,6 +43,18 @@ internal interface IWindowFocusBackend
     bool Attach(uint thread, uint to, bool attach);
 
     void Wait(int milliseconds);
+
+    /// <summary>Monotonic milliseconds, to tell whether the target made us wait.</summary>
+    long Milliseconds { get; }
+
+    /// <summary>The tick of the last input Windows saw.</summary>
+    uint LastInputTick { get; }
+
+    /// <summary>
+    /// The <c>session_locked</c> or <c>user_active</c> refusal that now applies, or
+    /// null. <paramref name="inputTickBeforeWait"/> was read before the wait.
+    /// </summary>
+    OperationResult? RefusalAfterWait(uint inputTickBeforeWait);
 }
 
 internal sealed class NativeWindowFocusBackend : IWindowFocusBackend
@@ -85,6 +98,24 @@ internal sealed class NativeWindowFocusBackend : IWindowFocusBackend
     public bool Attach(uint thread, uint to, bool attach) => NativeMethods.AttachThreadInput(thread, to, attach);
 
     public void Wait(int milliseconds) => Thread.Sleep(milliseconds);
+
+    public long Milliseconds => Environment.TickCount64;
+
+    public uint LastInputTick =>
+        UserActivityMonitor.ReadLastInputTick();
+
+    public OperationResult? RefusalAfterWait(uint inputTickBeforeWait)
+    {
+        if (UserActivityPolicy.EvaluateSessionLock() is { } locked)
+        {
+            return UserActivityRefusals.ToResult(locked);
+        }
+        uint now = UserActivityMonitor.TickNow();
+        YieldRefusal? active = UserActivityAfterWait.Evaluate(
+            UserActivityPolicy.YieldToUserMs, inputTickBeforeWait, LastInputTick, now,
+            UserActivityMonitor.ReadHumanIdleMs, InputLedger.RecordHuman, UserActivityPolicy.IsYieldOverridden);
+        return active is null ? null : UserActivityRefusals.ToResult(active);
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect

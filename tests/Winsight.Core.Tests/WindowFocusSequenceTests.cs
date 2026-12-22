@@ -83,6 +83,30 @@ public sealed class WindowFocusSequenceTests
     }
 
     [Fact]
+    public void A_person_active_after_a_busy_target_answers_keeps_the_foreground()
+    {
+        OperationResult refusal = OperationResult.FailureWith("user_active: typing", new { code = "user_active" });
+        FakeFocus backend = new() { BusyMs = 1000, IconicReads = 1, Refusal = refusal };
+
+        WindowFocusResult result = WindowFocus.FocusWindow(Target, "lab", 42, backend);
+
+        result.Success.Should().BeFalse();
+        result.ToOperationResult().Should().BeSameAs(refusal);
+        backend.Rechecks.Should().Equal(7u);
+        backend.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_target_that_answers_at_once_costs_no_second_activity_read()
+    {
+        FakeFocus backend = new();
+
+        WindowFocus.FocusWindow(Target, "lab", 42, backend).Success.Should().BeTrue();
+
+        backend.Rechecks.Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_hung_foreground_window_is_not_attached_to()
     {
         FakeFocus backend = new() { Hung = Other };
@@ -111,9 +135,25 @@ public sealed class WindowFocusSequenceTests
         /// <summary>How long the target stays busy before it answers again.</summary>
         public int BusyMs { get; init; }
 
+        public long Milliseconds { get; private set; }
+
+        public uint LastInputTick => 7;
+
+        /// <summary>The refusal that applies once the target has answered.</summary>
+        public OperationResult? Refusal { get; init; }
+
+        public List<uint> Rechecks { get; } = new();
+
+        public OperationResult? RefusalAfterWait(uint inputTickBeforeWait)
+        {
+            Rechecks.Add(inputTickBeforeWait);
+            return Refusal;
+        }
+
         public bool IsResponding(IntPtr window, int timeoutMs)
         {
             Probes.Add((window, timeoutMs));
+            Milliseconds += window == Target ? BusyMs : 0;
             return window != Hung && timeoutMs >= (window == Target ? BusyMs : 0);
         }
 

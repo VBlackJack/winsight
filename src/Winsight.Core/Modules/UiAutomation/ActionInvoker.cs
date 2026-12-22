@@ -140,7 +140,7 @@ public sealed partial class ActionInvoker
                     processId);
                 if (!focus.Success)
                 {
-                    return OperationResult.Failure(focus.Error!);
+                    return focus.ToOperationResult();
                 }
             }
 
@@ -220,7 +220,7 @@ public sealed partial class ActionInvoker
             WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
             if (!focus.Success)
             {
-                return OperationResult.Failure(focus.Error!);
+                return focus.ToOperationResult();
             }
 
             Thread.Sleep(FocusInputSettleMs);
@@ -301,7 +301,7 @@ public sealed partial class ActionInvoker
             WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
             if (!focus.Success)
             {
-                return OperationResult.Failure(focus.Error!);
+                return focus.ToOperationResult();
             }
             Thread.Sleep(FocusInputSettleMs);
             FocusedElementInfo? focused;

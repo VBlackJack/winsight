@@ -895,7 +895,10 @@ Raising a window (here and in every tool that does it) restores it only when it
 is minimized: a maximized window stays maximized. A busy window is waited for up
 to 5 seconds; one that still does not answer messages is refused with
 `target_not_responding`, and one that stays minimized
-with `window_not_restored`.
+with `window_not_restored`. When that wait happened, the session lock and
+`WINSIGHT_YIELD_TO_USER_MS` are checked again before the foreground is taken:
+input that arrived meanwhile refuses the call with `user_active` and its usual
+`data`.
 
 The focus step restores the selected window (an open tooltip or menu is
 skipped, see `inspect_ui_tree`), calls `SetForegroundWindow`, then polls

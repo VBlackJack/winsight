@@ -581,6 +581,8 @@ public sealed class UserActivityMonitor : IDisposable
 
     internal static uint TickNow() => unchecked((uint)Environment.TickCount);
 
+    internal static uint ReadLastInputTick() => NativeUserActivityBackend.Instance.LastInputTick(TickNow());
+
     private sealed class NativeUserActivityBackend : IUserActivityBackend
     {
         public static readonly NativeUserActivityBackend Instance = new();
