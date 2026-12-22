@@ -286,13 +286,13 @@ public sealed class AutonomyLoopTests
         try
         {
             using Process self = Process.GetCurrentProcess();
-            string emptyPath = FileDialogTool.SelectFileDialog(new WindowDiscovery(), new ActionInvoker(), new SessionTarget(), "   ", processId: self.Id);
+            string emptyPath = FileDialogTool.SelectFileDialog(new WindowDiscovery(), new SessionTarget(), "   ", processId: self.Id);
             using (JsonDocument doc = JsonDocument.Parse(emptyPath))
             {
                 doc.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
             }
 
-            string dry = FileDialogTool.SelectFileDialog(new WindowDiscovery(), new ActionInvoker(), new SessionTarget(), @"C:\temp\report.txt", processId: self.Id);
+            string dry = FileDialogTool.SelectFileDialog(new WindowDiscovery(), new SessionTarget(), @"C:\temp\report.txt", processId: self.Id);
             using (JsonDocument doc = JsonDocument.Parse(dry))
             {
                 doc.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
