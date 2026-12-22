@@ -38,7 +38,7 @@ internal sealed record ClipboardSnapshot(IReadOnlyList<ClipboardFormatData> Form
 /// monitors. Callers check <see cref="ClipboardPolicy"/> first; this class
 /// never logs clipboard contents.
 /// </summary>
-public sealed class ClipboardService
+public sealed class ClipboardService : IPasteClipboard
 {
     public const int DefaultTimeoutMs = 5000;
 
@@ -92,13 +92,29 @@ public sealed class ClipboardService
     /// <see cref="WriteText(string)"/>, also giving the clipboard sequence number
     /// left by the write (0 when unknown) for <see cref="Restore"/> to compare.
     /// </summary>
-    internal OperationResult WriteText(string text, out uint sequenceNumber)
+    internal OperationResult WriteText(string text, out uint sequenceNumber) =>
+        WriteText(text, out sequenceNumber, out _);
+
+    /// <inheritdoc cref="IPasteClipboard.WriteText"/>
+    public OperationResult WriteText(string text, out uint sequenceNumber, out bool mayHaveEmptied)
     {
         ArgumentNullException.ThrowIfNull(text);
         uint written = 0;
+        // Stays false when the work is cancelled before it starts. A call that
+        // timed out after starting may still empty the clipboard, so it reads true.
+        bool reached = false;
         OperationResult result = Run(window =>
         {
-            Open(window);
+            reached = true;
+            try
+            {
+                Open(window);
+            }
+            catch (InvalidOperationException)
+            {
+                reached = false;
+                throw;
+            }
             try
             {
                 EmptyClipboard();
@@ -114,8 +130,14 @@ public sealed class ClipboardService
             }
         });
         sequenceNumber = written;
+        mayHaveEmptied = reached;
         return result;
     }
+
+    ClipboardSnapshot IPasteClipboard.Capture() => Capture();
+
+    bool IPasteClipboard.Restore(ClipboardSnapshot snapshot, uint writtenSequence, string writtenText) =>
+        Restore(snapshot, writtenSequence, writtenText);
 
     internal ClipboardSnapshot Capture() =>
         Invoke(window =>

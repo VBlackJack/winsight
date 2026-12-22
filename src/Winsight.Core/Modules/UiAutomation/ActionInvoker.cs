@@ -51,6 +51,7 @@ public sealed partial class ActionInvoker
     private const string RestoredFull = "full";
     private const string RestoredPartial = "partial";
     private const string RestoredFailed = "failed";
+    private const string RestoredUntouched = "untouched";
     private const string RestoredSkipped = "skipped";
     private const string FocusedWindowChanged =
         "The target window changed while it was brought to the foreground. Observe again before retrying.";
@@ -336,18 +337,18 @@ public sealed partial class ActionInvoker
                     return SendInputFailure(ex, integrity);
                 }
             }
-            return PasteText(text, restoreDelayMs ?? DefaultRestoreDelayMs, StillTargeted, sent, integrity);
+            return PasteText(new ClipboardService(), text, restoreDelayMs ?? DefaultRestoreDelayMs, StillTargeted, sent, integrity);
         }
     }
 
-    private static OperationResult PasteText(
+    internal static OperationResult PasteText(
+        IPasteClipboard clipboard,
         string text,
         int restoreDelayMs,
         Func<bool> stillTargeted,
         TypeKeysResult sent,
         IntegrityComparison integrity)
     {
-        ClipboardService clipboard = new();
         ClipboardSnapshot saved;
         try
         {
@@ -359,7 +360,7 @@ public sealed partial class ActionInvoker
         }
 
         OperationResult outcome;
-        OperationResult written = clipboard.WriteText(text, out uint writtenSequence);
+        OperationResult written = clipboard.WriteText(text, out uint writtenSequence, out bool mayHaveEmptied);
         if (!written.Success)
         {
             outcome = OperationResult.FailureWith(written.Error!, sent);
@@ -386,7 +387,9 @@ public sealed partial class ActionInvoker
             }
         }
 
-        string restored = ClipboardRestore.Run(
+        // A clipboard the write never emptied is left alone: restoring it could
+        // replace what a person copied since it was saved.
+        string restored = !written.Success && !mayHaveEmptied ? RestoredUntouched : ClipboardRestore.Run(
             () => clipboard.Restore(saved, writtenSequence, text), saved.Skipped.Count) switch
         {
             ClipboardRestoreOutcome.Full => RestoredFull,
