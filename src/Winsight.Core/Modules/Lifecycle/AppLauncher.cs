@@ -485,7 +485,7 @@ public sealed class AppLauncher
 
         public ILaunchedProcess Start(ProcessStartInfo startInfo)
         {
-            Process started = Process.Start(startInfo)
+            Process started = ProtocolSafeStart.Start(startInfo)
                 ?? throw new InvalidOperationException("Process.Start returned null.");
             return new NativeLaunchedProcess(started);
         }
