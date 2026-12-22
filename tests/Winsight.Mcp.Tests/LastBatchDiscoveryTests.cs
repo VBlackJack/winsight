@@ -36,5 +36,6 @@ public sealed class LastBatchDiscoveryTests
         guide.RootElement.GetProperty("data").GetProperty("errorPolicy").GetProperty("batch_cancelled")
             .GetString().Should().Contain(Member);
         McpServerConfiguration.Instructions.Should().Contain(Member);
+        tools.Single(t => t.Name == "get_session_memory").Description.Should().Contain(Member);
     }
 }

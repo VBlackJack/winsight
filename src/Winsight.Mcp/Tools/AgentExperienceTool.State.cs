@@ -34,7 +34,7 @@ public static partial class AgentExperienceTool
         "4. If timed_out repeats while nobody is touching the machine, inspect get_user_activity diagnostics (cursorMoved, recentInputs, inputKind). Only the human can enable WINSIGHT_INPUT_HOOK=1 (separates hardware from foreign injected input) or WINSIGHT_YIELD_OVERRIDE=1 (logged host-only per-session override) in server environment configuration.",
     ];
     [McpServerTool(Name = "get_session_memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Return Winsight's session memory: recent observed locators and recent repairable failures.")]
+    [Description("Return Winsight's session memory: recent observed locators, recent repairable failures and lastBatch, the steps of the last batch.")]
     public static string GetSessionMemory(SessionTarget target, SessionMemory memory)
     {
         return ToolSafety.SafeInvoke(() =>
