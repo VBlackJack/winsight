@@ -7,6 +7,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-22
+
 ### Fixed
 
 - `backgroundOnly=true` on `act_verified` and `run_verified_steps` runs while a person is active, as its description says. With `WINSIGHT_YIELD_TO_USER_MS` set, the desktop lease checked the rule a second time and the action answered `blocked` with `user_active`. A locked session still refuses it.
