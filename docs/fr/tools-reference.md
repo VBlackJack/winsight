@@ -1666,7 +1666,12 @@ référence avant l'action.
 
 **Retour**: `{ condition, met, elapsedMs, frames, ssim, localSsimMin, pixelDiffRatio, region }`;
 en cas d'expiration du délai, l'appel échoue avec `timed_out` et les mêmes
-données.
+données. Deux champs de plus situent la différence, sous la forme d'un rectangle
+en coordonnées de fenêtre autour des blocs 16x16 qui diffèrent: `changedRegion`
+quand `wait_for_visual_change` réussit (par rapport à la référence), et
+`changingRegion` quand `wait_for_visual_stable` expire (entre les deux dernières
+captures; absent quand elles sont identiques). Passez une `region` qui exclut
+`changingRegion` (une horloge, un indicateur animé) pour attendre le reste.
 
 ## `read_text_visually`
 

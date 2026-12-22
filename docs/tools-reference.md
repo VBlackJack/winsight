@@ -1559,7 +1559,12 @@ effect of an action, put a `run_steps` `wait_visual_change` step right after it:
 the runner captures the reference before the action.
 
 **Returns** - `{ condition, met, elapsedMs, frames, ssim, localSsimMin, pixelDiffRatio, region }`;
-on timeout the call fails with `timed_out` and the same data.
+on timeout the call fails with `timed_out` and the same data. Two more fields
+locate the difference, as a box in window coordinates around the 16x16 blocks
+that differ: `changedRegion` on a successful `wait_for_visual_change` (against
+the reference), and `changingRegion` on a `wait_for_visual_stable` timeout
+(between the last two captures; absent when they are identical). Pass a `region`
+that excludes `changingRegion` (a clock, a spinner) to wait for the rest.
 
 ## `read_text_visually`
 

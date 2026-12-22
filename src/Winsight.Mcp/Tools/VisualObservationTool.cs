@@ -50,7 +50,8 @@ public static class VisualObservationTool
                  "runner captures the reference before the action, so a fast change is not missed. Change " +
                  "means global SSIM, worst-block SSIM or pixel ratio crossing the compare_visual_baseline " +
                  "thresholds. Returns { condition, met, elapsedMs, frames, ssim, localSsimMin, " +
-                 "pixelDiffRatio, region }; fails with timed_out and the same data. Read-only.")]
+                 "pixelDiffRatio, region, changedRegion? } (changedRegion bounds what differs, in window " +
+                 "coordinates); fails with timed_out and the same data. Read-only.")]
     public static string WaitForVisualChange(
         VisualWaiter waiter,
         SessionTarget target,
@@ -97,8 +98,9 @@ public static class VisualObservationTool
     [Description("Wait until the window, or a region of it, stops changing (an animation, a redraw or a " +
                  "load has settled), instead of sleeping. Captures every pollMs and succeeds after " +
                  "stableComparisons consecutive comparisons show no change. Returns { condition, met, " +
-                 "elapsedMs, frames, ssim, localSsimMin, pixelDiffRatio, region }; fails with timed_out and " +
-                 "the same data. Read-only.")]
+                 "elapsedMs, frames, ssim, localSsimMin, pixelDiffRatio, region }; fails with timed_out, the " +
+                 "same data and changingRegion (window coordinates still changing): pass a region that " +
+                 "excludes it. Read-only.")]
     public static string WaitForVisualStable(
         VisualWaiter waiter,
         SessionTarget target,
