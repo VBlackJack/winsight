@@ -22,7 +22,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `run_steps` wait steps and `click_and_wait` accept `expectedCount` and `childControlType` for `child_count`.
 - `describe_ui` and `diff_ui` report `truncated` and `truncationReason`; `diff_ui` answers `inconclusive` instead of `no_change` when a snapshot was partial.
 - Both READMEs list every `WINSIGHT_` variable, checked by a test.
-- `capture_screenshot` parameters `scale` (0.1 to 1) and `region` return a smaller image and a `captureId`. `click_point`, `hover_point` and `scroll_point` accept that `captureId` and then read `x` and `y` as pixels of the image. A capture that no longer describes the window is refused (`capture_stale`, with the reason, or `capture_unknown`) before anything is sent.
+- `capture_screenshot` parameters `scale` (0.1 to 1) and `region` return a smaller image and a `captureId`. `click_point`, `hover_point` and `scroll_point`, as tools and as `run_steps` steps, accept that `captureId` and then read `x` and `y` as pixels of the image. A capture that no longer describes the window is refused (`capture_stale`, with the reason, or `capture_unknown`) before anything is sent.
 - `wait_for_visual_change` reports `changedRegion`, and a `wait_for_visual_stable` timeout reports `changingRegion`, the area to leave out.
 
 ### Changed
@@ -37,6 +37,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The keyboard fallback of `type_text` needs the element's window, or a window owning it, in front (`foreground_changed` otherwise) and checks it before every character.
 - CI runs with a read-only token, checks formatting, and fails when a package has a known vulnerability.
 - **Breaking:** the `outputPath` of a screenshot must end in `.png` (`output_path_not_png`).
+- A `screenshot` step of `run_steps` applies `scale` and `region`; `region` was ignored there.
 - `replay_steps` with a `processId` replaces only the recorded default process, and refuses a trace where that is ambiguous (`replay_target_ambiguous`).
 - With a process allow-list, `list_windows` and `get_user_activity` leave out the titles of other processes.
 
