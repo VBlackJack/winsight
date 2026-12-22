@@ -28,6 +28,8 @@ public static class RunStepsTool
     private const string ScreenshotAction = "screenshot";
     private const string ScreenshotPrefix = "screenshot-";
     private const string ReplayAmbiguousCode = "replay_target_ambiguous";
+    private const string RunToolName = "run_steps";
+    private const string ReplayToolName = "replay_steps";
 
     [McpServerTool(Name = "run_steps", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Run a sequence of UI steps in a single call, instead of one round trip per action. " +
@@ -91,96 +93,14 @@ public static class RunStepsTool
         [Description("Stop before a screen-changing step when the foreground moved to a window outside the " +
                      "batch's processes since the previous one (someone took the screen). Default true.")]
         bool stopOnForegroundChange = true,
+        SessionMemory? memory = null,
         CancellationToken cancellationToken = default)
     {
-        return ToolSafety.SafeInvoke(() =>
-        {
-            if (steps is null || steps.Count == 0)
-            {
-                return JsonSerializer.Serialize(
-                    OperationResult.Failure("steps is required and must contain at least one step."),
-                    JsonOptions.Default);
-            }
-            // The batch process id falls back to the session default; per-step
-            // processId still overrides it inside the runner.
-            int? effectiveProcessId = processId ?? target.ProcessId;
-            if (!ValidateBatchPolicy(steps, effectiveProcessId, out string policyError))
-            {
-                return JsonSerializer.Serialize(OperationResult.Failure(policyError), JsonOptions.Default);
-            }
-            if (captureExceptions && effectiveProcessId is null)
-            {
-                return JsonSerializer.Serialize(
-                    OperationResult.Failure(
-                        "captureExceptions requires a process id (pass processId or call set_target); " +
-                        "the exception session targets one process."),
-                    JsonOptions.Default);
-            }
-
-            bool effectiveDryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled;
-            int? budgetMs = maxDurationMs ?? CallCapPolicy.CapMs;
-
-            // Fill a default capture path for screenshot steps that omit one, so
-            // the engine layer stays free of the output-directory convention.
-            // Dry-run still reports the path it would use, but does not prune or
-            // write captures.
-            List<BatchStep> prepared = steps
-                .Select(step =>
-                    string.Equals(step.Action?.Trim(), ScreenshotAction, StringComparison.OrdinalIgnoreCase)
-                    && string.IsNullOrEmpty(step.OutputPath)
-                        ? step with
-                        {
-                            OutputPath = ScreenshotOutput.BuildTimestampedPath(
-                                ScreenshotPrefix,
-                                pruneOldCaptures: !effectiveDryRun),
-                        }
-                        : step)
-                .ToList();
-
-            BatchResult result;
-            if (captureExceptions)
-            {
-                BatchResult? batch = null;
-                IReadOnlyList<DiagnosticEvent> exceptions = diagnostics.CaptureExceptionsDuring(
-                    effectiveProcessId!.Value,
-                    () => batch = runner.Run(
-                        prepared,
-                        effectiveProcessId,
-                        stopOnError,
-                        budgetMs,
-                        effectiveDryRun,
-                        stopOnForegroundChange,
-                        cancellationToken));
-                result = batch! with { Exceptions = exceptions };
-            }
-            else
-            {
-                result = runner.Run(
-                    prepared,
-                    effectiveProcessId,
-                    stopOnError,
-                    budgetMs,
-                    effectiveDryRun,
-                    stopOnForegroundChange,
-                    cancellationToken);
-            }
-
-            result = result with { DryRun = effectiveDryRun };
-            var replay = new BatchReplay(
-                DateTime.UtcNow,
-                prepared,
-                effectiveProcessId,
-                stopOnError,
-                maxDurationMs,
-                result);
-            string? tracePath = TraceRecorder.WriteReplay(replay, traceRun);
-            if (!string.IsNullOrEmpty(tracePath))
-            {
-                result = result with { TracePath = tracePath };
-            }
-
-            return JsonSerializer.Serialize(result, JsonOptions.Default);
-        }, cancellationToken: cancellationToken);
+        return ToolSafety.SafeInvoke(
+            () => RunBatch(
+                RunToolName, runner, diagnostics, target, steps, processId, stopOnError, captureExceptions,
+                maxDurationMs, dryRun, traceRun, stopOnForegroundChange, memory, cancellationToken),
+            cancellationToken: cancellationToken);
     }
 
     [McpServerTool(Name = "replay_steps", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
@@ -197,6 +117,7 @@ public static class RunStepsTool
         int? processId = null,
         [Description("Keep true for safe inspection; set false to re-execute mutating actions.")]
         bool dryRun = true,
+        SessionMemory? memory = null,
         CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
@@ -237,7 +158,8 @@ public static class RunStepsTool
                 return JsonSerializer.Serialize(refusal, JsonOptions.Default);
             }
             int? effectiveProcessId = processId ?? replay.DefaultProcessId ?? target.ProcessId;
-            return RunSteps(
+            return RunBatch(
+                ReplayToolName,
                 runner,
                 diagnostics,
                 target,
@@ -248,8 +170,156 @@ public static class RunStepsTool
                 maxDurationMs: replay.MaxDurationMs,
                 dryRun: dryRun,
                 traceRun: true,
-                cancellationToken: cancellationToken);
+                stopOnForegroundChange: true,
+                memory,
+                cancellationToken);
         }, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// The body of run_steps and replay_steps. <paramref name="toolName"/> is the
+    /// one the client called, which the journal names.
+    /// </summary>
+    private static string RunBatch(
+        string toolName,
+        StepRunner runner,
+        DiagnosticsObserver diagnostics,
+        SessionTarget target,
+        IReadOnlyList<BatchStep> steps,
+        int? processId,
+        bool stopOnError,
+        bool captureExceptions,
+        int? maxDurationMs,
+        bool dryRun,
+        bool traceRun,
+        bool stopOnForegroundChange,
+        SessionMemory? memory,
+        CancellationToken cancellationToken)
+    {
+        if (steps is null || steps.Count == 0)
+        {
+            return JsonSerializer.Serialize(
+                OperationResult.Failure("steps is required and must contain at least one step."),
+                JsonOptions.Default);
+        }
+        // The batch process id falls back to the session default; per-step
+        // processId still overrides it inside the runner.
+        int? effectiveProcessId = processId ?? target.ProcessId;
+        if (!ValidateBatchPolicy(steps, effectiveProcessId, out string policyError))
+        {
+            return JsonSerializer.Serialize(OperationResult.Failure(policyError), JsonOptions.Default);
+        }
+        if (captureExceptions && effectiveProcessId is null)
+        {
+            return JsonSerializer.Serialize(
+                OperationResult.Failure(
+                    "captureExceptions requires a process id (pass processId or call set_target); " +
+                    "the exception session targets one process."),
+                JsonOptions.Default);
+        }
+
+        bool effectiveDryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled;
+        int? budgetMs = maxDurationMs ?? CallCapPolicy.CapMs;
+
+        // Fill a default capture path for screenshot steps that omit one, so
+        // the engine layer stays free of the output-directory convention.
+        // Dry-run still reports the path it would use, but does not prune or
+        // write captures.
+        List<BatchStep> prepared = steps
+            .Select(step =>
+                string.Equals(step.Action?.Trim(), ScreenshotAction, StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrEmpty(step.OutputPath)
+                    ? step with
+                    {
+                        OutputPath = ScreenshotOutput.BuildTimestampedPath(
+                            ScreenshotPrefix,
+                            pruneOldCaptures: !effectiveDryRun),
+                    }
+                    : step)
+            .ToList();
+
+        BatchJournal? journal = null;
+        string? tracePath = null;
+
+        // Journals next to the run, so that a failure while closing the
+        // exception session cannot lose what ran.
+        BatchResult RunAndRecord()
+        {
+            if (!effectiveDryRun && memory is not null)
+            {
+                journal = BatchJournal.Begin(memory, toolName, effectiveProcessId, prepared.Count, cancellationToken);
+            }
+            try
+            {
+                BatchResult run = runner.Run(
+                    prepared,
+                    effectiveProcessId,
+                    stopOnError,
+                    budgetMs,
+                    effectiveDryRun,
+                    stopOnForegroundChange,
+                    cancellationToken);
+                journal?.Record(run);
+                return run;
+            }
+            catch (BatchCanceledException cancelled)
+            {
+                journal?.Record(cancelled.Partial, cancelled.InterruptedAtIndex);
+                throw;
+            }
+        }
+
+        void WriteReplay(BatchResult written)
+        {
+            var replay = new BatchReplay(
+                DateTime.UtcNow,
+                prepared,
+                effectiveProcessId,
+                stopOnError,
+                maxDurationMs,
+                written with { DryRun = effectiveDryRun });
+            string? path = TraceRecorder.WriteReplay(replay, traceRun);
+            if (!string.IsNullOrEmpty(path))
+            {
+                tracePath = path;
+                journal?.AttachTrace(path);
+            }
+        }
+
+        BatchResult result;
+        try
+        {
+            if (captureExceptions)
+            {
+                BatchResult? batch = null;
+                IReadOnlyList<DiagnosticEvent> exceptions = diagnostics.CaptureExceptionsDuring(
+                    effectiveProcessId!.Value,
+                    () => batch = RunAndRecord());
+                result = batch! with { Exceptions = exceptions };
+            }
+            else
+            {
+                result = RunAndRecord();
+            }
+        }
+        catch (BatchCanceledException cancelled)
+        {
+            WriteReplay(cancelled.Partial);
+            throw;
+        }
+        finally
+        {
+            journal?.Dispose();
+        }
+
+        result = result with { DryRun = effectiveDryRun };
+        WriteReplay(result);
+        if (tracePath is not null)
+        {
+            result = result with { TracePath = tracePath };
+        }
+
+        return JsonSerializer.Serialize(result, JsonOptions.Default);
     }
 
     /// <summary>
