@@ -16,7 +16,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `launch_app` reports `targetSet` and `targetError`, and every launch failure has a code: `executable_not_found`, `start_failed`, `exited_during_startup`, `window_timeout` (with the process id left running), `handoff_unconfirmed` (with candidate processes).
 - `close_app` parameter `timeoutMs` (default 5000, 1 to 30000). A close that does not finish fails with `still_running` and lists `blockingWindows`, modal ones first; an unreachable process fails with `access_denied`.
 - Physical input refusals name their reason: `point_occluded` (with the handle and process of the covering window), `point_out_of_bounds`, `point_off_desktop`, `element_has_no_bounds`, `target_not_responding`, `window_not_restored`.
-- `select_file_dialog` returns `method` (`background` or `focused`). Its failures carry a code (`dialog_not_found`, `filename_not_accepted`, `dialog_still_open`, `foreground_changed`), the windows open in the process, and the value left in the file name field.
+- `select_file_dialog` returns `method` (`background` or `focused`). Its failures carry a code (`dialog_not_found`, `dialog_blocked` when a question or message box must be answered first, `filename_not_accepted`, `dialog_still_open`, `foreground_changed`), the dialog handle, the windows open in the process, and the value left in the file name field.
 - The installer offers an unchecked task that makes Winsight wait while the person uses the mouse and keyboard (`--yield-ms 3000`).
 - Both READMEs list every `WINSIGHT_` variable, checked by a test.
 - `capture_screenshot` parameters `scale` (0.1 to 1) and `region` return a smaller image and a `captureId`. `click_point`, `hover_point` and `scroll_point` accept that `captureId` and then read `x` and `y` as pixels of the image. A capture that no longer describes the window is refused (`capture_stale`, with the reason, or `capture_unknown`) before anything is sent.
@@ -45,7 +45,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A window that does not answer messages no longer blocks a call that raises it.
 - Extreme coordinates and wheel values are refused instead of raising an arithmetic error after the pointer moved.
 - Pasting with `type_keys` no longer loses the clipboard or reports a failure after the paste was sent when a clipboard call fails, leaves alone what a person copied meanwhile (`restored: "skipped"`), and cancels a clipboard write that timed out before starting.
-- `select_file_dialog` never types a path into another window.
+- `select_file_dialog` never types a path into another window, and no longer takes a message box for the file dialog.
 - The visual click recipe no longer asks `click_point` for a dry run it does not have.
 - A screenshot no longer overwrites an existing file that is not a PNG (`output_path_not_overwritten`), and a failed write leaves the existing file intact.
 - `winsight-configure` applies `--compact` and `--yield-ms` to an existing Winsight registration, where they were silently ignored. It never lowers a longer yield delay.
