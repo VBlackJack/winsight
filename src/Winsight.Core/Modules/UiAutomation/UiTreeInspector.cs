@@ -169,7 +169,7 @@ public sealed class UiTreeInspector
         SafeUiaProperties.GetBoundingRectangle(element);
 
     private static string? ReadValue(AutomationElement element) =>
-        SafeUiaProperties.GetValue(element);
+        SafeUiaProperties.GetIsPassword(element) ? null : SafeUiaProperties.GetValue(element);
 
     private static AutomationElement[] SafeChildren(AutomationElement element) =>
         SafeUiaProperties.GetChildren(element);
