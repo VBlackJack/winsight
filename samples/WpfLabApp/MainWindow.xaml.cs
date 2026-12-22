@@ -208,6 +208,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (LabCombo.SelectedItem is ComboBoxItem item)
+        {
+            ComboSelection.Text = $"Selected: {item.Content}";
+        }
+    }
+
     private void OnContextItemClick(object sender, RoutedEventArgs e) =>
         DropStatus.Text = "Context item chosen";
 

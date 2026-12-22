@@ -14,6 +14,7 @@
 
 using System.Drawing;
 using FlaUI.Core.Input;
+using FlaUI.Core.Definitions;
 using FluentAssertions;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.UiAutomation;
@@ -358,5 +359,49 @@ public sealed class ClickPacerTests
         _now += elapsedMs;
 
         pacer.DelayFor(button, new Point(x, 100)).Should().Be(0);
+    }
+}
+
+public sealed class ElementIdentityTests
+{
+    private static readonly ElementIdentity Item = new(42, ControlType.ListItem, "Choice C", new Rectangle(10, 20, 240, 22));
+
+    [Fact]
+    public void Two_peers_of_one_element_are_the_same_element()
+    {
+        ElementPointer.IsSameElement(Item, Item with { }).Should().BeTrue();
+    }
+
+    public static TheoryData<string> Differences() => new() { "process", "type", "name", "bounds" };
+
+    [Theory]
+    [MemberData(nameof(Differences))]
+    public void One_difference_alone_is_another_element(string difference)
+    {
+        ElementIdentity other = difference switch
+        {
+            "process" => Item with { ProcessId = 43 },
+            "type" => Item with { ControlType = ControlType.Text },
+            "name" => Item with { Name = "Choice B" },
+            _ => Item with { Bounds = new Rectangle(10, 20, 240, 23) },
+        };
+
+        ElementPointer.IsSameElement(Item, other).Should().BeFalse();
+    }
+
+    [Fact]
+    public void An_empty_rectangle_never_matches()
+    {
+        ElementIdentity empty = Item with { Bounds = Rectangle.Empty };
+
+        ElementPointer.IsSameElement(empty, empty).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Unreadable_values_never_match()
+    {
+        ElementPointer.IsSameElement(Item with { Name = null }, Item with { Name = null }).Should().BeFalse();
+        ElementPointer.IsSameElement(Item with { ControlType = null }, Item with { ControlType = null }).Should().BeFalse();
+        ElementPointer.IsSameElement(Item with { ProcessId = 0 }, Item with { ProcessId = 0 }).Should().BeFalse();
     }
 }

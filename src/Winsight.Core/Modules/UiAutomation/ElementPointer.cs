@@ -16,10 +16,17 @@ using System.Drawing;
 using System.Globalization;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 
 namespace Winsight.Core.Modules.UiAutomation;
+
+/// <summary>
+/// What tells two UI Automation peers of one element apart from anything covering
+/// it; a null or zero value is one that could not be read.
+/// </summary>
+internal sealed record ElementIdentity(int ProcessId, ControlType? ControlType, string? Name, Rectangle Bounds);
 
 /// <summary>What must hold before a physical click is aimed at an element.</summary>
 internal static class ElementPointer
@@ -50,21 +57,29 @@ internal static class ElementPointer
     }
 
     /// <summary>
+    /// Whether two peers show the same element: same process, control type, name
+    /// and rectangle. A cover cannot share all four.
+    /// </summary>
+    internal static bool IsSameElement(ElementIdentity target, ElementIdentity candidate) =>
+        target.ProcessId != 0 && target.ControlType is not null && target.Name is not null &&
+        !target.Bounds.IsEmpty && target == candidate;
+
+    /// <summary>
     /// Whether UI Automation's element at <paramref name="point"/> is
-    /// <paramref name="target"/> or one of its descendants.
+    /// <paramref name="target"/> or one of its descendants. Runtime ids alone are
+    /// not enough: for an item of an open WPF ComboBox the search returns the data
+    /// peer under the ComboBox, FromPoint the wrapper peer under the popup.
     /// </summary>
     internal static bool PointReaches(UIA3Automation automation, AutomationElement target, Point point)
     {
         int[] wanted = SafeUiaProperties.GetRuntimeId(target);
-        if (wanted.Length == 0)
-        {
-            return false;
-        }
+        ElementIdentity identity = IdentityOf(target);
         ITreeWalker walker = automation.TreeWalkerFactory.GetRawViewWalker();
         AutomationElement? current = SafeUiaProperties.Read<AutomationElement?>(() => automation.FromPoint(point));
         for (int depth = 0; current is not null && depth < MaxAncestorDepth; depth++)
         {
-            if (SafeUiaProperties.GetRuntimeId(current).AsSpan().SequenceEqual(wanted))
+            if ((wanted.Length > 0 && SafeUiaProperties.GetRuntimeId(current).AsSpan().SequenceEqual(wanted)) ||
+                IsSameElement(identity, IdentityOf(current)))
             {
                 return true;
             }
@@ -73,6 +88,12 @@ internal static class ElementPointer
         }
         return false;
     }
+
+    private static ElementIdentity IdentityOf(AutomationElement element) => new(
+        SafeUiaProperties.Read(() => element.Properties.ProcessId.ValueOrDefault),
+        SafeUiaProperties.Read<ControlType?>(() => element.Properties.ControlType.ValueOrDefault),
+        SafeUiaProperties.Read<string?>(() => element.Properties.Name.ValueOrDefault),
+        SafeUiaProperties.Read(() => element.BoundingRectangle));
 
     /// <summary>
     /// Null when a click at <paramref name="point"/> reaches the element with

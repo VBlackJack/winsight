@@ -34,6 +34,13 @@ public class PhysicalTargetScenarioTests
     private const string DialogTitle = "Winsight Sample - Note";
     private const string MenuHostId = "DropStatus";
     private const string MenuItemId = "LabContextItem";
+    private const string ComboId = "LabCombo";
+    private const string ComboItemId = "LabChoiceC";
+    private const string ComboCoveredId = "ComboSelection";
+    private const string ChosenText = "Selected: Choice C";
+    private const string LabTitle = "Winsight WPF Lab";
+    // The drop-down slides open: its items move until the animation ends.
+    private const int DropDownSettleMs = 500;
     private const string ToolWindowArgument = "--covering-tool-window";
     private const string HarmlessChord = "Ctrl+Shift+PageDown";
     private const int WindowTimeoutMs = 3000;
@@ -143,6 +150,47 @@ public class PhysicalTargetScenarioTests
 
         chosen.Success.Should().BeTrue(chosen.Error);
         lab.WaitForName(MenuHostId, "Context item chosen").Should().BeTrue(lab.ReadName(MenuHostId));
+    }
+
+    [Fact]
+    public void An_item_of_an_open_combo_box_found_through_the_main_window_is_clicked()
+    {
+        using WpfLabSession lab = WpfLabSession.Start();
+        ActionInvoker invoker = OpenDropDown(lab);
+
+        OperationResult chosen = invoker.Click(
+            lab.ProcessId, new ElementLocator(AutomationId: ComboItemId), windowTitle: LabTitle);
+
+        chosen.Success.Should().BeTrue(chosen.Error);
+        lab.WaitForName(ComboCoveredId, ChosenText).Should().BeTrue(lab.ReadName(ComboCoveredId));
+    }
+
+    [Fact]
+    public void An_element_under_an_open_drop_down_is_refused()
+    {
+        using WpfLabSession lab = WpfLabSession.Start();
+        ActionInvoker invoker = OpenDropDown(lab);
+
+        OperationResult clicked = invoker.Click(
+            lab.ProcessId, new ElementLocator(AutomationId: ComboCoveredId), windowTitle: LabTitle);
+
+        clicked.Success.Should().BeFalse();
+        clicked.Error.Should().StartWith("point_occluded:");
+    }
+
+    private static ActionInvoker OpenDropDown(WpfLabSession lab)
+    {
+        ActionInvoker invoker = new();
+        OperationResult raised = invoker.SendKeyChord(lab.ProcessId, HarmlessChord);
+        raised.Success.Should().BeTrue(raised.Error);
+        OperationResult opened = invoker.Click(lab.ProcessId, new ElementLocator(AutomationId: ComboId));
+        opened.Success.Should().BeTrue(opened.Error);
+        OperationResult shown = new ElementWaiter().Wait(
+            lab.ProcessId, new ElementLocator(AutomationId: ComboItemId), WaitCondition.Exists,
+            cancellationToken: TestContext.Current.CancellationToken);
+        shown.Success.Should().BeTrue(shown.Error);
+        Thread.Sleep(DropDownSettleMs);
+        return invoker;
     }
 
     [Fact]

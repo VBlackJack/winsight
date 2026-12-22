@@ -57,6 +57,23 @@
                         </ContextMenu>
                     </TextBlock.ContextMenu>
                 </TextBlock>
+                <ComboBox x:Name="LabCombo"
+                          Width="240"
+                          HorizontalAlignment="Left"
+                          Margin="0,6,0,0"
+                          AutomationProperties.AutomationId="LabCombo"
+                          AutomationProperties.Name="Choices"
+                          SelectionChanged="OnComboSelectionChanged">
+                    <ComboBoxItem Content="Choice A" AutomationProperties.AutomationId="LabChoiceA" />
+                    <ComboBoxItem Content="Choice B" AutomationProperties.AutomationId="LabChoiceB" />
+                    <ComboBoxItem Content="Choice C" AutomationProperties.AutomationId="LabChoiceC" />
+                    <ComboBoxItem Content="Choice D" AutomationProperties.AutomationId="LabChoiceD" />
+                </ComboBox>
+                <!-- Directly below the ComboBox so its open drop-down covers it. -->
+                <TextBlock x:Name="ComboSelection"
+                           Text="Selected: none"
+                           HorizontalAlignment="Left"
+                           AutomationProperties.AutomationId="ComboSelection" />
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
                     <Button x:Name="HelpButton"
                             Content="Help"
