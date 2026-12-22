@@ -12,8 +12,9 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `backgroundOnly=true` on `act_verified` and `run_verified_steps` runs while a person is active, as its description says. With `WINSIGHT_YIELD_TO_USER_MS` set, the desktop lease checked the rule a second time and the action answered `blocked` with `user_active`. A locked session still refuses it.
-- A `backgroundOnly` action leaves the keyboard focus where it is. UI Automation focuses the target before most actions unless told not to, so a value set in the background could move the focus to its field. It also never falls back to a pointer click when a pattern disappears between the check and the action.
-- `select_item` closes the drop-down list when the requested item does not exist, instead of leaving it open.
+- A `backgroundOnly` action no longer takes the keyboard focus. UI Automation focuses the target before most actions unless told not to, so a background action could take the foreground from the person's window. The setting is now off for every UI Automation client of the server, because on a WPF window the first one to reach the window, usually an observation, decides for the later ones. Ordinary actions focus their target themselves, so they behave as before. An application can still move the focus inside its own window, as a WPF drop-down list does when `select_item` opens it, or a WinForms tab control when its tab changes. A background action also never falls back to a pointer click when a pattern disappears between the check and the action.
+- The background method of `select_file_dialog` uses the same setting.
+- `select_item` closes the drop-down list when the requested item does not exist, instead of leaving it open. For a missing item in a list box, it answers with the available items instead of an unexpected error.
 
 ## [0.8.1] - 2026-12-22
 
