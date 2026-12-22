@@ -79,4 +79,26 @@ public sealed class CdpKeyEventFactoryTests
     {
         CdpKeyEventFactory.CreateSequence(string.Empty).Should().BeEmpty();
     }
+
+    [Fact]
+    public void CreateSequence_SurrogatePair_BecomesOneInsertTextEvent()
+    {
+        IReadOnlyList<CdpKeyEvent> events = CdpKeyEventFactory.CreateSequence("\ud83d\ude00");
+
+        CdpKeyEvent insert = events.Should().ContainSingle().Subject;
+        insert.EventType.Should().Be("insertText");
+        insert.Text.Should().Be("\ud83d\ude00");
+    }
+
+    // Not a theory: a lone surrogate does not survive the serialization of test data.
+    [Fact]
+    public void CreateSequence_LoneSurrogate_IsRefusedWithItsPosition()
+    {
+        foreach ((string text, int position) in new[] { ("ab\ud83d", 2), ("\ude00a", 0), ("a\ud83db", 1) })
+        {
+            Action act = () => CdpKeyEventFactory.CreateSequence(text);
+
+            act.Should().Throw<ArgumentException>().WithMessage($"*position {position}*");
+        }
+    }
 }

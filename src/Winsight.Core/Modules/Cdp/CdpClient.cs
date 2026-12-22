@@ -31,6 +31,7 @@ public sealed class CdpClient : IAsyncDisposable
 {
     private const string EvaluateMethod = "Runtime.evaluate";
     private const string DispatchKeyEventMethod = "Input.dispatchKeyEvent";
+    private const string InsertTextMethod = "Input.insertText";
     private const string FocusScriptPrefix =
         "(() => { const el = document.querySelector(";
     private const string FocusScriptSuffix =
@@ -100,27 +101,39 @@ public sealed class CdpClient : IAsyncDisposable
     }
 
     /// <summary>
-    /// Type text into the page as real key events. When
+    /// Type text into the page as real key events (characters outside the basic
+    /// plane are inserted without one). When
     /// <paramref name="focusSelector"/> is provided, the matching element is
     /// focused first and an <see cref="InvalidOperationException"/> is thrown
     /// if no element matches.
     /// </summary>
-    /// <returns>The number of key events dispatched.</returns>
+    /// <returns>The number of input commands dispatched.</returns>
     public async Task<int> TypeTextAsync(
         string text,
         string? focusSelector = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        // A lone newline or tab is a key press, so blank text is valid.
+        ArgumentException.ThrowIfNullOrEmpty(text);
+        // Built first: a refused text must not move the focus.
+        IReadOnlyList<CdpKeyEvent> sequence = CdpKeyEventFactory.CreateSequence(text);
 
         if (!string.IsNullOrWhiteSpace(focusSelector))
         {
             await FocusAsync(focusSelector, cancellationToken).ConfigureAwait(false);
         }
 
-        IReadOnlyList<CdpKeyEvent> sequence = CdpKeyEventFactory.CreateSequence(text);
         foreach (CdpKeyEvent keyEvent in sequence)
         {
+            if (keyEvent.EventType == CdpKeyEventFactory.InsertText)
+            {
+                Dictionary<string, object?> insertion = new() { ["text"] = keyEvent.Text };
+                using JsonDocument inserted = await SendCommandAsync(
+                    InsertTextMethod, insertion, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(CdpDefaults.InterKeyDelayMs, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
             Dictionary<string, object?> parameters = new()
             {
                 ["type"] = keyEvent.EventType,
