@@ -375,6 +375,8 @@ instantané de `get_user_activity` et `waitedMs` la durée totale d'attente. En
 cas d'expiration, l'appel échoue avec `timed_out` et les mêmes données. Après
 un refus `user_active`, appelez `wait_for_user_idle` avec un vrai délai (par
 exemple `idleMs=3000, timeoutMs=30000`), puis `observe_scene`, puis agissez.
+Une action `act_verified` qui n'a besoin ni de souris, ni de clavier, ni du focus
+peut s'exécuter entre-temps avec [`backgroundOnly=true`](verified-control.md).
 
 L'annulation et [le plafond d'appel](#annulation-et-plafond-dappel)
 s'appliquent.
@@ -1185,7 +1187,8 @@ correspondance.
 | `Tab`                         | Sélection de l'élément d'onglet                 |
 | tout autre type               | Recherche d'un descendant SelectionItem         |
 
-Si l'élément est introuvable, l'erreur liste les noms des éléments disponibles.
+Si l'élément est introuvable, l'erreur liste les noms des éléments disponibles et
+la liste `ComboBox` ouverte est refermée.
 
 **Renvoie**: un `OperationResult` dont `data.selectedName` est le nom complet
 de l'élément sélectionné.

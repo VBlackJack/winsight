@@ -351,7 +351,9 @@ input excluded, or until the full `timeoutMs` elapses. Read-only.
 `get_user_activity` snapshot and `waitedMs` is the full end-to-end wait
 duration. On timeout the call fails with `timed_out` and the same data. After a
 `user_active` refusal, call `wait_for_user_idle` with a real timeout (for
-example `idleMs=3000, timeoutMs=30000`), then `observe_scene`, then act.
+example `idleMs=3000, timeoutMs=30000`), then `observe_scene`, then act. An
+`act_verified` action that needs neither mouse, keyboard nor focus can run
+meanwhile with [`backgroundOnly=true`](verified-control.md).
 
 Cancellation and [the call cap](#cancellation-and-call-cap) apply.
 
@@ -1113,7 +1115,8 @@ are strict: when several items match, the call fails and lists them. An exact
 | `Tab`                  | Tab item select                                 |
 | anything else          | Descendant search for a SelectionItem element   |
 
-On a missing item, the error lists the available item names.
+On a missing item, the error lists the available item names and an opened
+`ComboBox` list is closed again.
 
 **Returns**: an `OperationResult` whose `data.selectedName` is the full name of
 the selected item.
