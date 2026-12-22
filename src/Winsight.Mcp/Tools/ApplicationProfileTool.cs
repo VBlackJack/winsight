@@ -64,28 +64,56 @@ public static class ApplicationProfileTool
             }
             if (dryRun || ToolAccessPolicy.IsDryRunEnabled) return VerifiedSceneTool.Serialize(OperationResult.OkWith(new { dryRun = true, profile, verified = false }));
             List<JsonElement> results = new();
+            using BatchJournal journal = BatchJournal.Begin(
+                store.Services.Memory, "run_app_profile", pid, profile.Steps.Count, cancellationToken);
             for (int stepIndex = 0; stepIndex < profile.Steps.Count; stepIndex++)
             {
                 ProfileStep step = profile.Steps[stepIndex];
                 cancellationToken.ThrowIfCancellationRequested();
+                journal.Start(stepIndex);
                 progress?.Report(new ProgressNotificationValue
                 {
                     Progress = stepIndex,
                     Total = profile.Steps.Count,
                     Message = $"Profile '{name}' step {stepIndex + 1}/{profile.Steps.Count}: {step.Action}",
                 });
-                if (process.HasExited) return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Profile process exited.", results });
+                if (process.HasExited)
+                {
+                    journal.Block(stepIndex, step.Action, "blocked");
+                    return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Profile process exited.", results });
+                }
                 SceneStore.Entry scene = VerifiedSceneTool.Capture(store, pid, step.WindowTitle);
-                if (scene.ProcessStart != processStart) return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Profile process was replaced.", results });
+                if (scene.ProcessStart != processStart)
+                {
+                    journal.Block(stepIndex, step.Action, "blocked");
+                    return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Profile process was replaced.", results });
+                }
                 SceneElement[] matches = scene.Capture.Elements.Where(e => VerifiedSceneTool.Matches(e, step.Target)).ToArray();
-                if (scene.Capture.Truncated || matches.Length != 1) return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Target is ambiguous, missing or scene truncated.", completed = results.Count, results });
+                if (scene.Capture.Truncated || matches.Length != 1)
+                {
+                    journal.Block(stepIndex, step.Action, "blocked");
+                    return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Target is ambiguous, missing or scene truncated.", completed = results.Count, results });
+                }
                 string? text = step.TextParameter is null ? null : parameters![step.TextParameter];
                 SceneAction request = new(scene.Id, matches[0].Ref, step.Action, step.Expect, Text: text, ItemName: step.ItemName);
                 string output = await VerifiedSceneTool.Execute(store, request, cancellationToken).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(output);
                 results.Add(document.RootElement.Clone());
-                if (!document.RootElement.GetProperty("verified").GetBoolean()) return VerifiedSceneTool.Serialize(new { status = "stopped", verified = false, completed = results.Count - 1, results });
+                bool verified = document.RootElement.GetProperty("verified").GetBoolean();
+                journal.Add(stepIndex, step.Action, verified, verified ? null : BatchJournal.CodeOfUnverified(document.RootElement));
+                // Execute reports a cancellation as a status, so it has to be read here.
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    journal.Cancel(stepIndex);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+                if (!verified)
+                {
+                    journal.Fail(stepIndex);
+                    return VerifiedSceneTool.Serialize(new { status = "stopped", verified = false, completed = results.Count - 1, results });
+                }
             }
+            journal.Complete();
             progress?.Report(new ProgressNotificationValue
             {
                 Progress = profile.Steps.Count,

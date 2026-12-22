@@ -114,11 +114,14 @@ public static class VerifiedBatchTool
             using Process process = Process.GetProcessById(pid);
             long processStart = process.StartTime.ToUniversalTime().Ticks;
             List<JsonElement> results = new();
+            using BatchJournal journal = BatchJournal.Begin(
+                store.Services.Memory, "run_verified_steps", pid, steps.Length, cancellationToken);
 
             for (int i = 0; i < steps.Length; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 VerifiedBatchStep step = steps[i];
+                journal.Start(i);
                 progress?.Report(new ProgressNotificationValue
                 {
                     Progress = i,
@@ -128,6 +131,7 @@ public static class VerifiedBatchTool
 
                 if (process.HasExited)
                 {
+                    journal.Block(i, step.Action, "blocked");
                     return VerifiedSceneTool.Serialize(new
                     {
                         status = "blocked",
@@ -142,6 +146,7 @@ public static class VerifiedBatchTool
                 SceneStore.Entry scene = VerifiedSceneTool.Capture(store, pid, step.WindowTitle);
                 if (scene.ProcessStart != processStart)
                 {
+                    journal.Block(i, step.Action, "stale");
                     return VerifiedSceneTool.Serialize(new
                     {
                         status = "stale",
@@ -161,6 +166,7 @@ public static class VerifiedBatchTool
                         : matches.Length == 0
                             ? "Step target was not found in live scene."
                             : $"Step target matched {matches.Length} elements (ambiguous).";
+                    journal.Block(i, step.Action, "blocked");
                     return VerifiedSceneTool.Serialize(new
                     {
                         status = "blocked",
@@ -187,8 +193,18 @@ public static class VerifiedBatchTool
                 using JsonDocument doc = JsonDocument.Parse(output);
                 results.Add(doc.RootElement.Clone());
 
-                if (!doc.RootElement.GetProperty("verified").GetBoolean())
+                bool verified = doc.RootElement.GetProperty("verified").GetBoolean();
+                journal.Add(i, step.Action, verified, verified ? null : BatchJournal.CodeOfUnverified(doc.RootElement));
+                // Execute reports a cancellation as a status, so it has to be read here.
+                if (cancellationToken.IsCancellationRequested)
                 {
+                    journal.Cancel(i);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                if (!verified)
+                {
+                    journal.Fail(i);
                     object? recovery = !process.HasExited ? VerifiedSceneTool.Capture(store, pid, step.WindowTitle) : null;
                     return VerifiedSceneTool.Serialize(new
                     {
@@ -202,6 +218,7 @@ public static class VerifiedBatchTool
                 }
             }
 
+            journal.Complete();
             progress?.Report(new ProgressNotificationValue
             {
                 Progress = steps.Length,

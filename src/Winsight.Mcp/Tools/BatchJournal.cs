@@ -54,6 +54,18 @@ internal sealed partial class BatchJournal : IDisposable
         _inProgress = null;
     }
 
+    /// <summary>End on a step that could not run.</summary>
+    public void Block(int index, string action, string code)
+    {
+        Add(index, action, false, code);
+        Fail(index);
+    }
+
+    /// <summary>The code of a verified step that did not verify: <c>data.code</c>, else its status.</summary>
+    public static string? CodeOfUnverified(JsonElement result) =>
+        CodeOf(result.TryGetProperty("data", out JsonElement data) ? (object?)data : null, null)
+        ?? result.GetProperty("status").GetString();
+
     public void Complete() => End(BatchOutcome.Completed, null, null);
 
     public void Fail(int index) => End(BatchOutcome.Failed, index, null);
