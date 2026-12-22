@@ -256,6 +256,31 @@ public sealed class PointerExtremeAndDragTests
         refusal.Data.Should().BeEquivalentTo(new { code = "point_out_of_bounds", width = 800, height = 600 });
     }
 
+    [Theory]
+    [InlineData("click")]
+    [InlineData("scroll")]
+    [InlineData("drag")]
+    public void A_pointer_moved_while_the_target_was_checked_presses_nothing(string operation)
+    {
+        ScriptedPointer pointer = new();
+        Func<string?> revalidate = () =>
+        {
+            pointer.MoveTo(new Point(700, 700));
+            return null;
+        };
+
+        OperationResult? refusal = operation switch
+        {
+            "click" => PointerDispatch.Click(From, ClickStyle.Primary, revalidate: revalidate, driver: pointer),
+            "scroll" => PointerDispatch.Scroll(From, 1, false, revalidate: revalidate, driver: pointer),
+            _ => PointerDispatch.Drag(From, new[] { Over }, Timing, revalidate, pointer),
+        };
+
+        refusal!.Error.Should().StartWith($"{PointerDispatch.CursorMovedCode}:");
+        pointer.Calls.Should().OnlyContain(call => call.StartsWith("move", StringComparison.Ordinal) ||
+            call.StartsWith("wait", StringComparison.Ordinal));
+    }
+
     private sealed class ScriptedPointer : IPointerDriver
     {
         public List<string> Calls { get; } = new();

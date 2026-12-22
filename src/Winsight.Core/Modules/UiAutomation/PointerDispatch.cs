@@ -378,7 +378,13 @@ public static class PointerDispatch
         {
             return moved;
         }
-        return revalidate?.Invoke() is { } refusal ? OperationResult.Failure(refusal) : null;
+        if (revalidate?.Invoke() is { } refusal)
+        {
+            return OperationResult.Failure(refusal);
+        }
+        // Revalidating reads other processes and takes time: the pointer is read
+        // again, last, so that nothing slow separates this from the press.
+        return CheckPosition(pointer, point, settle, startPosition: null, moveResult: null, integrity: integrity);
     }
 
     private static OperationResult? CheckPosition(
