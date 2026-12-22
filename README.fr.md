@@ -460,6 +460,7 @@ Garde-fous facultatifs:
 | `WINSIGHT_DRY_RUN` | `1`/`true`/`yes` bloque les outils qui modifient l'état et les écritures de captures de `run_steps`, et renvoie ce qui aurait été exécuté |
 | `WINSIGHT_ALLOW_CLIPBOARD` | `1`/`true`/`yes` active les outils de presse-papiers et `type_keys mode=paste`; désactivé par défaut car le presse-papiers peut contenir des secrets |
 | `WINSIGHT_YIELD_TO_USER_MS` | Millisecondes: toute action qui modifie l'écran échoue avec `user_active` tant qu'une saisie humaine est plus récente que cette durée. Non défini ou `0` le désactive |
+| `WINSIGHT_MAX_CALL_MS` | Millisecondes, 1000 ou plus: les outils d'attente répondent `call_capped` à cette limite, et `run_steps` l'utilise comme budget par défaut, pour qu'un client qui limite la durée des requêtes reçoive quand même une réponse. Non défini ou `0` le désactive |
 | `WINSIGHT_TRACE` / `WINSIGHT_TRACE_DIR` | Écrire les traces JSONL des outils et les artefacts de relecture de `run_steps` |
 
 ## Licence
