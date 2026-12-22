@@ -7,6 +7,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
 ### Added
 
 - `user_active` and `session_locked` refusals carry structured `data`: `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }` and `{ code, source }`. The error text is unchanged.
@@ -28,15 +30,15 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Breaking:** tools that are not read-only refuse an argument they do not know (`unknown_argument`, with its path and the closest accepted name) instead of dropping it and running. A `dryRun` placed inside a `run_steps` step, for example, used to be ignored and the step executed. Read-only tools still run and append a warning.
-- Call arguments that differ from the schema without losing anything are converted: parameter names that differ only by case, a number where text is expected, `"true"` or `"false"` for a boolean, and a JSON string for an array or object.
 - **Breaking:** `launch_app` no longer binds an unidentified new window when a stub launcher hands off. It accepts the requested title, the process name, the package of the execution alias, or a title with a word starting with the executable name; otherwise it fails with `handoff_unconfirmed` and does not set a target.
+- **Breaking:** the `outputPath` of a screenshot must end in `.png` (`output_path_not_png`).
+- Call arguments that differ from the schema without losing anything are converted: parameter names that differ only by case, a number where text is expected, `"true"` or `"false"` for a boolean, and a JSON string for an array or object.
 - `launch_app` clears the previous session target when the new one is refused, and checks authorization before a dry run.
 - `wait_for_user_idle` omits `activity.diagnostics` on success and shortens it on timeout unless `includeDiagnostics` is `true`.
-- `select_file_dialog` works through UI Automation without focus first, then with the dialog in front, and addresses the dialog by handle. `filePath` rejects control characters.
+- `select_file_dialog` works through UI Automation without focus first, then with the dialog in front, and addresses the dialog by handle. `filePath` rejects control characters, and a failure no longer repeats it.
 - Raising a window restores it only when it is minimized; a maximized window stays maximized.
 - The keyboard fallback of `type_text` needs the element's window, or a window owning it, in front (`foreground_changed` otherwise) and checks it before every character.
 - CI runs with a read-only token, checks formatting, and fails when a package has a known vulnerability.
-- **Breaking:** the `outputPath` of a screenshot must end in `.png` (`output_path_not_png`).
 - A `screenshot` step of `run_steps` applies `scale` and `region`; `region` was ignored there.
 - `replay_steps` with a `processId` replaces only the recorded default process, and refuses a trace where that is ambiguous (`replay_target_ambiguous`).
 - With a process allow-list, `list_windows` and `get_user_activity` leave out the titles of other processes.
@@ -65,7 +67,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A screenshot no longer overwrites an existing file that is not a PNG (`output_path_not_overwritten`), and a failed write leaves the existing file intact.
 - Two captures made at the same time as the first ones of a session no longer fail with `Value cannot be null. (Parameter 'encoder')`.
 - `winsight-configure` applies `--compact` and `--yield-ms` to an existing Winsight registration, where they were silently ignored. It never lowers a longer yield delay.
-- Installing or removing Winsight keeps the comments and layout of a Codex `config.toml`.
+- Installing or removing Winsight keeps the comments and layout of a Codex `config.toml`. When the entry cannot be added without dropping comments, configuration fails and the setup log gives the entry to add by hand.
 
 ## [0.6.0] - 2026-11-23
 
