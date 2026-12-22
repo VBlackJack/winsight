@@ -561,7 +561,8 @@ Tous les critères fournis se combinent par un ET. Au moins un critère autre qu
   profondeur 5. Il cible les contrôles WPF dont le parent expose un `Name` non
   lisible par un humain (par exemple un nom de type de view-model) alors que le
   libellé utile est porté par un `TextBlock` enfant ou par un descendant porteur
-  de valeur.
+  de valeur. Seuls les éléments retenus par les autres critères sont parcourus, et
+  la recherche s'arrête à la première occurrence.
 - **Les éléments hors écran** sont amenés dans la zone visible (motif
   ScrollItem) avant toute action physique de la souris.
 

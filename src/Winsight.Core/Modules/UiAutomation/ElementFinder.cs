@@ -142,9 +142,16 @@ internal static class ElementFinder
                     continue;
                 }
                 (string automationId, string name, string className, string controlType) = snapshot;
-                List<string>? descendantTexts = !string.IsNullOrEmpty(locator.DescendantText)
-                    ? CollectDescendantTexts(current, health)
-                    : null;
+                // The subtree is searched only for an element the other criteria accept.
+                string[]? descendantTexts = null;
+                if (!string.IsNullOrEmpty(locator.DescendantText) &&
+                    LocatorMatcher.Matches(
+                        locator with { DescendantText = null }, automationId, name, className, controlType))
+                {
+                    descendantTexts = FindDescendantText(current, locator.DescendantText, health) is { } found
+                        ? [found]
+                        : [];
+                }
                 if (LocatorMatcher.Matches(
                     locator,
                     automationId,
@@ -325,53 +332,26 @@ internal static class ElementFinder
             element.Properties.ClassName.ValueOrDefault ?? string.Empty,
             element.Properties.ControlType.ValueOrDefault.ToString());
 
-    private static List<string> CollectDescendantTexts(AutomationElement element, WalkHealth health)
+    private static string? FindDescendantText(AutomationElement element, string wanted, WalkHealth health) =>
+        DescendantTextSearch.Find(
+            element,
+            current => SafeChildren(current, health),
+            current => ReadTexts(current, health),
+            wanted,
+            UiaDefaults.MaxDescendantTextDepth,
+            UiaDefaults.MaxTraversalNodes,
+            health.Truncate);
+
+    private static IEnumerable<string?> ReadTexts(AutomationElement element, WalkHealth health)
     {
-        List<string> texts = new();
-        Queue<(AutomationElement Element, int Depth)> queue = new();
-        foreach (AutomationElement child in SafeChildren(element, health))
+        if (health.TryRead(() => element.Properties.Name.ValueOrDefault, out string? name))
         {
-            queue.Enqueue((child, 1));
+            yield return name;
         }
-
-        while (queue.Count > 0)
+        if (!SafeUiaProperties.GetIsPassword(element) &&
+            health.TryRead(() => element.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault, out string? value))
         {
-            if (texts.Count >= UiaDefaults.MaxDescendantTextNodes)
-            {
-                health.Truncate();
-                texts.Add("<descendant text truncated>");
-                break;
-            }
-
-            (AutomationElement current, int depth) = queue.Dequeue();
-            if (health.TryRead(() => current.Properties.Name.ValueOrDefault, out string? name))
-            {
-                AddIfNotEmpty(texts, name);
-            }
-            if (!SafeUiaProperties.GetIsPassword(current) &&
-                health.TryRead(() => current.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault, out string? value))
-            {
-                AddIfNotEmpty(texts, value);
-            }
-
-            if (depth >= UiaDefaults.MaxDescendantTextDepth)
-            {
-                continue;
-            }
-            foreach (AutomationElement child in SafeChildren(current, health))
-            {
-                queue.Enqueue((child, depth + 1));
-            }
-        }
-
-        return texts;
-    }
-
-    private static void AddIfNotEmpty(List<string> texts, string? text)
-    {
-        if (!string.IsNullOrEmpty(text))
-        {
-            texts.Add(text);
+            yield return value;
         }
     }
 

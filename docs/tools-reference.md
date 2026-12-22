@@ -522,7 +522,8 @@ All provided criteria combine with AND. At least one criterion other than
 - **Descendant text**: `descendantText` checks descendants up to depth 5.
   It targets WPF controls whose parent exposes a non-human `Name`
   (for example a view-model type name) while the useful label is carried
-  by a child `TextBlock` or value-bearing descendant.
+  by a child `TextBlock` or value-bearing descendant. Only elements accepted by the
+  other criteria are searched, and the search stops at the first hit.
 - **Off-screen elements** are scrolled into view (ScrollItem pattern)
   before any physical mouse action.
 

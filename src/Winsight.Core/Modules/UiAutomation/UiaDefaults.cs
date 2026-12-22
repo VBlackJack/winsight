@@ -58,9 +58,6 @@ public static class UiaDefaults
     /// <summary>Hard cap for a single UIA breadth-first walk.</summary>
     public const int MaxTraversalNodes = 10_000;
 
-    /// <summary>Hard cap for descendant text collection below one candidate element.</summary>
-    public const int MaxDescendantTextNodes = 500;
-
     /// <summary>Upper bound for describe_ui output.</summary>
     public const int MaxDescribeResults = 1_000;
 
