@@ -1,0 +1,129 @@
+// Copyright 2026 Julien Bombled
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using FluentAssertions;
+using Winsight.Core.Models;
+using Winsight.Core.Modules.UiAutomation;
+using Xunit;
+
+namespace Winsight.Core.Tests;
+
+public sealed class WindowFocusSequenceTests
+{
+    private static readonly IntPtr Target = new(0x10);
+    private static readonly IntPtr Other = new(0x20);
+    private const uint OwnThread = 1;
+    private const uint TargetThread = 2;
+    private const uint OtherThread = 3;
+
+    [Fact]
+    public void A_maximized_window_is_not_restored()
+    {
+        FakeFocus backend = new();
+
+        WindowFocusResult result = WindowFocus.FocusWindow(Target, "lab", 42, backend);
+
+        result.Success.Should().BeTrue(result.Error);
+        backend.Calls.Should().NotContain("restore").And.Contain("raise");
+    }
+
+    [Fact]
+    public void A_minimized_window_is_restored_and_awaited_before_it_is_raised()
+    {
+        FakeFocus backend = new() { IconicReads = 3 };
+
+        WindowFocus.FocusWindow(Target, "lab", 42, backend).Success.Should().BeTrue();
+
+        backend.Calls.Should().ContainInOrder("restore", "wait", "raise");
+        backend.IconicReads.Should().Be(0);
+    }
+
+    [Fact]
+    public void A_window_that_stays_minimized_is_refused()
+    {
+        FakeFocus backend = new() { IconicReads = int.MaxValue };
+
+        WindowFocusResult result = WindowFocus.FocusWindow(Target, "lab", 42, backend);
+
+        result.Error.Should().StartWith("window_not_restored:");
+        backend.Calls.Should().NotContain("raise");
+    }
+
+    [Fact]
+    public void A_hung_target_is_refused_without_touching_it()
+    {
+        FakeFocus backend = new() { Hung = Target, IconicReads = 1 };
+
+        WindowFocusResult result = WindowFocus.FocusWindow(Target, "lab", 42, backend);
+
+        result.Error.Should().StartWith("target_not_responding:");
+        backend.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_hung_foreground_window_is_not_attached_to()
+    {
+        FakeFocus backend = new() { Hung = Other };
+
+        WindowFocus.FocusWindow(Target, "lab", 42, backend).Success.Should().BeTrue();
+
+        backend.Calls.Should().Equal("attach 2", "raise", "detach 2");
+    }
+
+    private sealed class FakeFocus : IWindowFocusBackend
+    {
+        public List<string> Calls { get; } = new();
+
+        public IntPtr Hung { get; init; }
+
+        public int IconicReads { get; set; }
+
+        public uint CurrentThreadId => OwnThread;
+
+        public IntPtr ForegroundWindow { get; private set; } = Other;
+
+        public uint ThreadOf(IntPtr window) => window == Target ? TargetThread : OtherThread;
+
+        public bool IsResponding(IntPtr window) => window != Hung;
+
+        public bool IsIconic(IntPtr window)
+        {
+            if (IconicReads <= 0)
+            {
+                return false;
+            }
+            IconicReads--;
+            return true;
+        }
+
+        public WindowBounds? Bounds(IntPtr window) => new(0, 0, 800, 600);
+
+        public void RestoreAsync(IntPtr window) => Calls.Add("restore");
+
+        public bool Raise(IntPtr window)
+        {
+            Calls.Add("raise");
+            ForegroundWindow = window;
+            return true;
+        }
+
+        public bool Attach(uint thread, uint to, bool attach)
+        {
+            Calls.Add($"{(attach ? "attach" : "detach")} {to}");
+            return true;
+        }
+
+        public void Wait(int milliseconds) => Calls.Add("wait");
+    }
+}

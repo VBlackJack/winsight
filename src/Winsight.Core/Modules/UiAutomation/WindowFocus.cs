@@ -13,7 +13,7 @@
 // limitations under the License.
 
 using System.Diagnostics;
-using System.Runtime.InteropServices;
+using Winsight.Core.Models;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -32,9 +32,11 @@ internal sealed record WindowFocusResult(
 
 internal static class WindowFocus
 {
-    private const int SW_RESTORE = 9;
     private const int FocusTimeoutMs = 1000;
     private const int FocusPollIntervalMs = 25;
+    private const int RestoreTimeoutMs = 2000;
+    private const string TargetNotRespondingCode = "target_not_responding";
+    private const string WindowNotRestoredCode = "window_not_restored";
 
     internal static WindowFocusResult FocusProcessWindow(int processId, string? windowTitle)
     {
@@ -69,7 +71,14 @@ internal static class WindowFocus
     internal static WindowFocusResult FocusWindow(
         IntPtr windowHandle,
         string windowTitle,
-        int processId)
+        int processId) =>
+        FocusWindow(windowHandle, windowTitle, processId, NativeWindowFocusBackend.Instance);
+
+    internal static WindowFocusResult FocusWindow(
+        IntPtr windowHandle,
+        string windowTitle,
+        int processId,
+        IWindowFocusBackend backend)
     {
         if (windowHandle == IntPtr.Zero)
         {
@@ -79,51 +88,72 @@ internal static class WindowFocus
                 windowTitle);
         }
 
-        uint currentThread = NativeMethods.GetCurrentThreadId();
-        uint targetThread = NativeMethods.GetWindowThreadProcessId(windowHandle, out _);
-        IntPtr initialForeground = NativeMethods.GetForegroundWindow();
-        uint foregroundThread = initialForeground == IntPtr.Zero
-            ? 0
-            : NativeMethods.GetWindowThreadProcessId(initialForeground, out _);
+        // The calls below are synchronous and made while input queues are attached:
+        // against a hung window they would block without limit, lease held.
+        if (!backend.IsResponding(windowHandle))
+        {
+            return WindowFocusResult.Failure(
+                $"{TargetNotRespondingCode}: window 0x{windowHandle.ToInt64():x} (\"{windowTitle}\", process " +
+                $"{processId}) does not answer messages, so it was not brought to the foreground.",
+                windowHandle,
+                windowTitle);
+        }
+
+        // Only a minimized window: restoring a maximized one would change every coordinate the caller holds.
+        if (backend.IsIconic(windowHandle))
+        {
+            backend.RestoreAsync(windowHandle);
+            if (!WaitUntilRestored(windowHandle, backend))
+            {
+                return WindowFocusResult.Failure(
+                    $"{WindowNotRestoredCode}: window 0x{windowHandle.ToInt64():x} (\"{windowTitle}\", process " +
+                    $"{processId}) was not restored after {RestoreTimeoutMs} ms.",
+                    windowHandle,
+                    windowTitle);
+            }
+        }
+
+        uint currentThread = backend.CurrentThreadId;
+        uint targetThread = backend.ThreadOf(windowHandle);
+        IntPtr initialForeground = backend.ForegroundWindow;
+        uint foregroundThread = initialForeground == IntPtr.Zero ? 0 : backend.ThreadOf(initialForeground);
         bool attachedTarget = targetThread != 0 &&
             targetThread != currentThread &&
-            NativeMethods.AttachThreadInput(currentThread, targetThread, attach: true);
+            backend.Attach(currentThread, targetThread, attach: true);
         bool attachedForeground = foregroundThread != 0 &&
             foregroundThread != currentThread &&
             foregroundThread != targetThread &&
-            NativeMethods.AttachThreadInput(currentThread, foregroundThread, attach: true);
+            backend.IsResponding(initialForeground) &&
+            backend.Attach(currentThread, foregroundThread, attach: true);
         bool setForegroundRequested;
         try
         {
-            NativeMethods.ShowWindow(windowHandle, SW_RESTORE);
-            NativeMethods.BringWindowToTop(windowHandle);
-            setForegroundRequested = NativeMethods.SetForegroundWindow(windowHandle);
-            NativeMethods.SetFocus(windowHandle);
+            setForegroundRequested = backend.Raise(windowHandle);
         }
         finally
         {
             if (attachedForeground)
             {
-                NativeMethods.AttachThreadInput(currentThread, foregroundThread, attach: false);
+                backend.Attach(currentThread, foregroundThread, attach: false);
             }
             if (attachedTarget)
             {
-                NativeMethods.AttachThreadInput(currentThread, targetThread, attach: false);
+                backend.Attach(currentThread, targetThread, attach: false);
             }
         }
 
         Stopwatch stopwatch = Stopwatch.StartNew();
         while (stopwatch.ElapsedMilliseconds <= FocusTimeoutMs)
         {
-            IntPtr foreground = NativeMethods.GetForegroundWindow();
+            IntPtr foreground = backend.ForegroundWindow;
             if (foreground == windowHandle)
             {
                 return WindowFocusResult.Ok(windowHandle, windowTitle);
             }
-            Thread.Sleep(FocusPollIntervalMs);
+            backend.Wait(FocusPollIntervalMs);
         }
 
-        IntPtr currentForeground = NativeMethods.GetForegroundWindow();
+        IntPtr currentForeground = backend.ForegroundWindow;
         return WindowFocusResult.Failure(
             $"Focus did not move to window 0x{windowHandle.ToInt64():x} " +
             $"(\"{windowTitle}\", process {processId}) after {FocusTimeoutMs} ms. " +
@@ -133,34 +163,24 @@ internal static class WindowFocus
             windowTitle);
     }
 
-    private static class NativeMethods
+    // Callers read the bounds right after: wait until the frame stops changing.
+    private static bool WaitUntilRestored(IntPtr windowHandle, IWindowFocusBackend backend)
     {
-        [DllImport("user32.dll")]
-        public static extern IntPtr GetForegroundWindow();
-
-        [DllImport("kernel32.dll")]
-        public static extern uint GetCurrentThreadId();
-
-        [DllImport("user32.dll")]
-        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool BringWindowToTop(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool SetForegroundWindow(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        public static extern IntPtr SetFocus(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        WindowBounds? previous = null;
+        for (int waited = 0; waited <= RestoreTimeoutMs; waited += FocusPollIntervalMs)
+        {
+            backend.Wait(FocusPollIntervalMs);
+            if (backend.IsIconic(windowHandle))
+            {
+                continue;
+            }
+            WindowBounds? current = backend.Bounds(windowHandle);
+            if (current is not null && current == previous)
+            {
+                return true;
+            }
+            previous = current;
+        }
+        return false;
     }
 }
