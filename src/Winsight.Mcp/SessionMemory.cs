@@ -41,12 +41,53 @@ public sealed record LoopWarning(
     int ConsecutiveFailures,
     string PivotSuggestion);
 
+/// <summary>How the last batch ended, as reported by <see cref="LastBatch.Outcome"/>.</summary>
+public static class BatchOutcome
+{
+    public const string Running = "running";
+    public const string Completed = "completed";
+    public const string Failed = "failed";
+    public const string TimedOut = "timed_out";
+    public const string ForegroundChanged = "foreground_changed";
+    public const string Cancelled = "cancelled";
+}
+
+/// <summary>
+/// One step that ran. It deliberately has no error message, data or typed text:
+/// those quote field values and text read on the screen.
+/// </summary>
+public sealed record LastBatchStep(int Index, string Action, string? Label, bool Success, string? Code);
+
+/// <summary>What a finished (or abandoned) batch reports to the session memory.</summary>
+public sealed record BatchOutcomeReport(
+    string Outcome,
+    int Completed,
+    int? FailedAtIndex,
+    int? InterruptedAtIndex,
+    string? TracePath,
+    IReadOnlyList<LastBatchStep> Steps);
+
+public sealed record LastBatch(
+    string ToolName,
+    string Outcome,
+    DateTime StartedAtUtc,
+    DateTime? FinishedAtUtc,
+    int? ProcessId,
+    int Completed,
+    int Total,
+    int? FailedAtIndex,
+    int? InterruptedAtIndex,
+    string? TracePath,
+    IReadOnlyList<LastBatchStep> Steps,
+    int OmittedSteps);
+
 public sealed record SessionMemorySnapshot(
     int? TargetProcessId,
     string? LastWindowTitle,
     DateTime? LastObservationUtc,
     IReadOnlyList<LocatorMemoryEntry> Locators,
-    IReadOnlyList<SessionFailure> Failures);
+    IReadOnlyList<SessionFailure> Failures,
+    LastBatch? LastBatch = null);
 
 public sealed record LocatorMemoryMatch(
     int Score,
@@ -55,6 +96,8 @@ public sealed record LocatorMemoryMatch(
 
 public sealed class SessionMemory
 {
+    internal const int MaxBatchSteps = 50;
+    internal const int MaxBatchTextLength = 80;
     private const int MaxEntries = 200;
     private const int MaxFailures = 50;
     private static readonly char[] TermSeparators = { ' ', '-', '_', '.', ':' };
@@ -65,6 +108,69 @@ public sealed class SessionMemory
     private readonly Dictionary<int, List<ProfileStep>> _verifiedSteps = new();
     private string? _lastWindowTitle;
     private DateTime? _lastObservationUtc;
+    private LastBatch? _lastBatch;
+    private long _batchSequence;
+    private long _lastBatchId;
+
+    /// <summary>Record that a batch is running and return the id that ends it.</summary>
+    public long BeginBatch(string toolName, int? processId, int total)
+    {
+        lock (_gate)
+        {
+            _lastBatchId = ++_batchSequence;
+            _lastBatch = new LastBatch(
+                toolName, BatchOutcome.Running, DateTime.UtcNow, null, processId, 0, total, null, null, null, [], 0);
+            return _lastBatchId;
+        }
+    }
+
+    /// <summary>
+    /// Publish how a batch ended, unless a batch that started later already holds
+    /// the entry. May be called again for the same batch, to add its trace path.
+    /// </summary>
+    public void EndBatch(long id, BatchOutcomeReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        LastBatchStep[] kept = report.Steps
+            .TakeLast(MaxBatchSteps)
+            .Select(step => step with { Action = Cut(step.Action)!, Label = Cut(step.Label) })
+            .ToArray();
+
+        lock (_gate)
+        {
+            // Only the batch that started last may write the entry; Clear() drops it for good.
+            if (id != _lastBatchId || _lastBatch is null)
+            {
+                return;
+            }
+
+            _lastBatch = _lastBatch with
+            {
+                Outcome = report.Outcome,
+                FinishedAtUtc = DateTime.UtcNow,
+                Completed = report.Completed,
+                FailedAtIndex = report.FailedAtIndex,
+                InterruptedAtIndex = report.InterruptedAtIndex,
+                TracePath = report.TracePath,
+                Steps = kept,
+                OmittedSteps = report.Steps.Count - kept.Length,
+            };
+        }
+    }
+
+    private static string? Cut(string? text)
+    {
+        if (text is null || text.Length <= MaxBatchTextLength)
+        {
+            return text;
+        }
+
+        // Half a surrogate pair does not serialize.
+        int length = char.IsHighSurrogate(text[MaxBatchTextLength - 1])
+            ? MaxBatchTextLength - 1
+            : MaxBatchTextLength;
+        return text[..length];
+    }
 
     public void RecordObservation(
         int processId,
@@ -191,7 +297,8 @@ public sealed class SessionMemory
                     .ToList(),
                 _failures
                     .OrderByDescending(failure => failure.TimestampUtc)
-                    .ToList());
+                    .ToList(),
+                _lastBatch);
         }
     }
 
@@ -232,6 +339,7 @@ public sealed class SessionMemory
             _verifiedSteps.Clear();
             _lastWindowTitle = null;
             _lastObservationUtc = null;
+            _lastBatch = null;
         }
     }
 
