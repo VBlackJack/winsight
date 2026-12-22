@@ -110,10 +110,11 @@ internal sealed class NativeWindowFocusBackend : IWindowFocusBackend
         {
             return UserActivityRefusals.ToResult(locked);
         }
-        uint now = UserActivityMonitor.TickNow();
-        YieldRefusal? active = UserActivityAfterWait.Evaluate(
-            UserActivityPolicy.YieldToUserMs, inputTickBeforeWait, LastInputTick, now,
-            UserActivityMonitor.ReadHumanIdleMs, InputLedger.RecordHuman, UserActivityPolicy.IsYieldOverridden);
+        YieldRefusal? active = UserActivityPolicy.EvaluateYield(
+            UserActivityPolicy.YieldToUserMs,
+            () => UserActivityMonitor.ReadHumanIdleMsAfterWait(inputTickBeforeWait),
+            UserActivityPolicy.IsYieldOverridden,
+            Console.Error.WriteLine);
         return active is null ? null : UserActivityRefusals.ToResult(active);
     }
 

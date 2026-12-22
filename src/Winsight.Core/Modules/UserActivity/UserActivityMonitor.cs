@@ -213,17 +213,43 @@ public sealed class UserActivityMonitor : IDisposable
         return refusal;
     }
 
+    /// <summary>
+    /// <see cref="ReadHumanIdleMs"/> after a wait made with an injection window open
+    /// and nothing sent: an input tick that moved meanwhile is not Winsight's.
+    /// </summary>
+    internal static long? ReadHumanIdleMsAfterWait(uint inputTickBeforeWait) =>
+        Sample(
+            NativeUserActivityBackend.Instance,
+            NativeUserActivityBackend.Instance.ReadCursorPosition(),
+            cursorMoved: false,
+            SharedMicroMoveDetector,
+            SharedHookHealthTracker,
+            inputTickBeforeWait).HumanIdleMs;
+
+    internal long? HumanIdleMsAfterWait(uint inputTickBeforeWait) =>
+        Sample(
+            _backend,
+            _backend.ReadCursorPosition(),
+            cursorMoved: false,
+            _microMoveDetector,
+            _hookHealthTracker,
+            inputTickBeforeWait).HumanIdleMs;
+
     private static SampleResult Sample(
         IUserActivityBackend backend,
         CursorPoint? cursor,
         bool cursorMoved,
         PeriodicMicroMoveDetector microMoveDetector,
-        InputHookHealthTracker hookHealthTracker)
+        InputHookHealthTracker hookHealthTracker,
+        uint? inputTickBeforeSilentWait = null)
     {
         uint now = backend.TickNow();
         uint lastInput = backend.LastInputTick(now);
         LedgerState ledger = backend.ReadLedger();
-        InputAttribution attribution = InputAttributor.Attribute(now, lastInput, ledger);
+        // The open window claims all input by time alone; nothing was sent during a silent wait.
+        InputAttribution attribution = inputTickBeforeSilentWait is uint before && lastInput != before
+            ? new InputAttribution(false, lastInput)
+            : InputAttributor.Attribute(now, lastInput, ledger);
         HookInputState hook = backend.ReadHookState();
         (bool effectiveHookActive, string? inputHookWarning) = hookHealthTracker.Evaluate(
             now,
@@ -247,7 +273,7 @@ public sealed class UserActivityMonitor : IDisposable
 
             if (attribution.LastInputIsWinsight)
             {
-                microMoveDetector.ObserveNonHumanCursor(cursor);
+                microMoveDetector.ObserveNonHumanCursor(lastInput, cursor);
                 source = SourceWinsight;
                 inputKind = hookMatchesLastInput ? hook.LastInputKind : KindUnknown;
                 injectedByOther = false;
@@ -256,7 +282,7 @@ public sealed class UserActivityMonitor : IDisposable
             else if (hookMatchesLastInput && hook.LastEventInjected)
             {
                 // Input was flagged LLMHF_INJECTED / LLKHF_INJECTED and did not come from Winsight.
-                microMoveDetector.ObserveNonHumanCursor(cursor);
+                microMoveDetector.ObserveNonHumanCursor(lastInput, cursor);
                 source = SourceOtherInjected;
                 inputKind = hook.LastInputKind;
                 injectedByOther = true;
@@ -315,7 +341,7 @@ public sealed class UserActivityMonitor : IDisposable
             }
             else
             {
-                microMoveDetector.ObserveNonHumanCursor(cursor);
+                microMoveDetector.ObserveNonHumanCursor(lastInput, cursor);
                 source = SourceWinsight;
                 humanTick = attribution.HumanTick;
             }
