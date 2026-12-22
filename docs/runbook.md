@@ -48,7 +48,7 @@ The screen may be in use by a person or by another agent session.
 4. Set `WINSIGHT_YIELD_TO_USER_MS` (for example `5000`) in the server
    environment to make every screen-changing tool fail with `user_active` while
    a person is active. Only `backgroundOnly=true` actions still run: they send no
-   mouse or keyboard input and leave the focus alone.
+   mouse or keyboard input and do not take the focus.
 5. If phantom input keeps resetting `humanIdleMs`, set `WINSIGHT_INPUT_HOOK=1`
    in the server environment to distinguish real hardware input from
    `other_injected` input via `LLMHF_INJECTED` / `LLKHF_INJECTED`. If Windows

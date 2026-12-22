@@ -524,6 +524,12 @@ La journalisation est forcée sur stderr: stdout est réservé au protocole MCP.
 - Chaque appel d'outil construit et libère sa propre instance
   `UIA3Automation`. Les outils restent ainsi sans état et on évite les
   surprises d'appartements COM entre requêtes MCP parallèles.
+- `UiaClient.Create` est le seul endroit qui en crée une, avec `AutoSetFocus`
+  désactivé. Sur une fenêtre WPF, le premier client du processus qui atteint la
+  fenêtre décide si les appels de patterns donnent le focus à leur cible: un seul
+  client au réglage par défaut, même en lecture seule, ferait déplacer le focus par
+  les actions en arrière-plan suivantes. Les actions ordinaires appellent
+  `UiaClient.FocusBeforePattern` juste avant l'appel du pattern.
 - Le `DataTarget` de CLRMD a de même une portée limitée à l'appel.
   L'attachement se fait sans suspension (`suspend: false`) pour éviter les
   problèmes d'interaction avec le GC sur .NET 9 / .NET 10.

@@ -39,7 +39,7 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
 
     public UiaFileDialogDriver(WindowDiscovery discovery) => _discovery = discovery;
 
-    private UIA3Automation Automation => _automation ??= new UIA3Automation();
+    private UIA3Automation Automation => _automation ??= UiaClient.Create();
 
     public IReadOnlyList<WindowDescriptor> ListWindows(int processId) => _discovery.List(processId);
 
@@ -53,18 +53,20 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
     public IFileDialogControl? FindConfirmButton(long windowHandle) =>
         Find(windowHandle, ButtonTypes, [ConfirmButtonAutomationId], ConfirmButtonFallbacks, enabledOnly: true);
 
-    public bool TrySetValue(IFileDialogControl control, string value) =>
+    public bool TrySetValue(IFileDialogControl control, string value, bool takeFocus) =>
         SafeUiaProperties.Read(() =>
         {
-            FlaUI.Core.Patterns.IValuePattern? pattern = Element(control).Patterns.Value.PatternOrDefault;
+            AutomationElement element = Element(control);
+            FlaUI.Core.Patterns.IValuePattern? pattern = element.Patterns.Value.PatternOrDefault;
             if (pattern is null || pattern.IsReadOnly.ValueOrDefault) return false;
+            if (takeFocus) UiaClient.FocusBeforePattern(element);
             pattern.SetValue(value);
             return true;
         }, false);
 
     public string? ReadValue(IFileDialogControl control) => SafeUiaProperties.GetValue(Element(control));
 
-    public bool TryInvoke(IFileDialogControl control) =>
+    public bool TryInvoke(IFileDialogControl control, bool takeFocus) =>
         SafeUiaProperties.Read(() =>
         {
             AutomationElement element = Element(control);
@@ -75,6 +77,7 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
                     .Select(child => child.Patterns.Invoke.PatternOrDefault)
                     .FirstOrDefault(found => found is not null);
             if (pattern is null) return false;
+            if (takeFocus) UiaClient.FocusBeforePattern(element);
             pattern.Invoke();
             return true;
         }, false);

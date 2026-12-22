@@ -24,7 +24,8 @@ internal interface IFileDialogControl;
 /// Desktop operations of <see cref="FileDialogSelector"/>. Every lookup is
 /// scoped to one window handle, never to a title, which another window may share.
 /// Only <see cref="SelectAll"/>, <see cref="SendStroke"/> and <see cref="TryClick"/>
-/// send physical input; <see cref="Focus"/> and <see cref="FocusControl"/> move focus.
+/// send physical input; <see cref="Focus"/> and <see cref="FocusControl"/> move focus, and so do
+/// <see cref="TrySetValue"/> and <see cref="TryInvoke"/> when asked to take it.
 /// </summary>
 internal interface IFileDialogDriver
 {
@@ -41,11 +42,11 @@ internal interface IFileDialogDriver
 
     IFileDialogControl? FindConfirmButton(long windowHandle);
 
-    bool TrySetValue(IFileDialogControl control, string value);
+    bool TrySetValue(IFileDialogControl control, string value, bool takeFocus);
 
     string? ReadValue(IFileDialogControl control);
 
-    bool TryInvoke(IFileDialogControl control);
+    bool TryInvoke(IFileDialogControl control, bool takeFocus);
 
     /// <summary>Why input cannot reach the process (for instance it runs elevated), or null.</summary>
     OperationResult? CheckInputAllowed(int processId);

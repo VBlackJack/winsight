@@ -77,7 +77,7 @@ public sealed class AffordanceScanner
             ? Math.Min(maxResults, UiaDefaults.MaxDescribeResults)
             : DefaultMaxResults;
 
-        using UIA3Automation automation = new();
+        using UIA3Automation automation = UiaClient.Create();
         IReadOnlyList<WindowRoot> windows = ElementFinder.ResolveWindows(automation, processId, windowTitle);
 
         List<ElementState> states = new();

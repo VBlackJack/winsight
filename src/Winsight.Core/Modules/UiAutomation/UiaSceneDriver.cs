@@ -54,7 +54,7 @@ public sealed class UiaSceneDriver : ISceneDriver
         TimeSpan? timeBudget = null,
         TimeProvider? timeProvider = null)
     {
-        using UIA3Automation automation = new();
+        using UIA3Automation automation = UiaClient.Create();
         IReadOnlyList<WindowDescriptor> windows = _discovery.List(processId);
         List<SceneElement> nodes = new();
         TraversalBudget budget = timeBudget is TimeSpan explicitBudget
@@ -154,12 +154,7 @@ public sealed class UiaSceneDriver : ISceneDriver
         using DesktopInputLease lease = action.BackgroundOnly
             ? DesktopInputLease.AcquireWithoutInput()
             : DesktopInputLease.Acquire();
-        using UIA3Automation automation = new();
-        if (action.BackgroundOnly)
-        {
-            // UI Automation focuses the target before most pattern calls unless told not to.
-            automation.NativeAutomation2.AutoSetFocus = 0;
-        }
+        using UIA3Automation automation = UiaClient.Create();
         AutomationElement? element = Resolve(automation, node);
         if (element is null) return OperationResult.Failure("stale: target identity, state, or geometry changed.");
         List<AutomationElement> extras = new();
@@ -197,24 +192,28 @@ public sealed class UiaSceneDriver : ISceneDriver
         }
         beforeDispatch();
 
+        // An ordinary action takes the focus, as UI Automation does by default; a background-only one never does.
+        Action<AutomationElement> focus = action.BackgroundOnly ? static _ => { } : UiaClient.FocusBeforePattern;
         switch (action.Action)
         {
             case "activate":
-                if (invoke is not null) invoke.Invoke();
-                else if (toggle is not null) toggle.Toggle();
+                if (invoke is not null) { focus(element); invoke.Invoke(); }
+                else if (toggle is not null) { focus(element); toggle.Toggle(); }
                 else if (ClickNode(automation, node, element, ClickStyle.Primary) is { } refused) return refused;
                 break;
-            case "set_value": element.Patterns.Value.Pattern.SetValue(action.Text!); break;
-            case "select": element.Patterns.SelectionItem.Pattern.Select(); break;
+            case "set_value": focus(element); element.Patterns.Value.Pattern.SetValue(action.Text!); break;
+            case "select": focus(element); element.Patterns.SelectionItem.Pattern.Select(); break;
             case "select_many":
+                focus(element);
                 element.Patterns.SelectionItem.Pattern.Select();
-                foreach (AutomationElement other in extras) other.Patterns.SelectionItem.Pattern.AddToSelection();
+                foreach (AutomationElement other in extras) { focus(other); other.Patterns.SelectionItem.Pattern.AddToSelection(); }
                 break;
-            case "select_item": return ActionInvoker.SelectPinnedItem(element, action.ItemName!);
-            case "expand": element.Patterns.ExpandCollapse.Pattern.Expand(); break;
-            case "collapse": element.Patterns.ExpandCollapse.Pattern.Collapse(); break;
+            case "select_item": return ActionInvoker.SelectPinnedItem(element, action.ItemName!, focus);
+            case "expand": focus(element); element.Patterns.ExpandCollapse.Pattern.Expand(); break;
+            case "collapse": focus(element); element.Patterns.ExpandCollapse.Pattern.Collapse(); break;
             case "scroll_into_view": element.Patterns.ScrollItem.Pattern.ScrollIntoView(); break;
             case "scroll":
+                focus(element);
                 element.Patterns.Scroll.Pattern.Scroll(ScrollAmount.NoAmount,
                 action.Text == "up" ? ScrollAmount.LargeDecrement : ScrollAmount.LargeIncrement); break;
             case "focus": element.Focus(); break;

@@ -63,7 +63,7 @@ public sealed class UiEventWatcher
             return OperationResult.Failure($"maxEvents must be between 1 and {MaxEventsLimit}.");
         }
 
-        using UIA3Automation automation = new();
+        using UIA3Automation automation = UiaClient.Create();
         IReadOnlyList<WindowRoot> roots = ElementFinder.ResolveWindows(automation, processId, windowTitle);
         if (roots.Count == 0)
         {

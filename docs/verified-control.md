@@ -211,7 +211,8 @@ only to the completed run; it does not guarantee all future runs.
   `Select`, `Expand`, `Collapse`, `Scroll`). These actions run even while a person
   is active: they are not subject to `WINSIGHT_YIELD_TO_USER_MS`. A locked session
   still refuses them. The application may still react on its own, for example by
-  opening a dialog, so avoid the application the person is working in.
+  opening a dialog or, when `select_item` opens a WPF drop-down list or a WinForms
+  tab changes, by moving the focus inside its window. So avoid the application the person is working in.
 - **Named multi-app targets (`set_target` + `switch_target`)**: bind short
   aliases to multiple processes in a session and switch between them without
   passing raw PIDs.

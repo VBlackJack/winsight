@@ -60,8 +60,14 @@ public sealed class BackgroundOnlyScenarioTests : IDisposable
         accepted.GetProperty("status").GetString().Should().Be("verified", accepted.ToString());
     }
 
-    [Fact]
-    public async Task Background_actions_leave_the_foreground_and_the_pointer_alone()
+    // Fresh windows for each action: once one has taken the foreground, the next ones could not be judged.
+    [Theory]
+    [InlineData("IncrementButton", "activate", "name", "Count: 1", "CountLabel", null)]
+    [InlineData("FeatureToggle", "activate", "toggle", "On", "FeatureToggle", null)]
+    [InlineData(ListId, "expand", "any_change", null, null, null)]
+    [InlineData(ListId, "select_item", "selected_item", OtherItem, ListId, OtherItem)]
+    public async Task Background_actions_leave_the_foreground_and_the_pointer_alone(
+        string id, string action, string expectKind, string? expected, string? expectedOn, string? item)
     {
         Process sample = StartSample();
         Process person = StartSample();
@@ -73,22 +79,43 @@ public sealed class BackgroundOnlyScenarioTests : IDisposable
         IsForeground(person).Should().BeTrue();
         PersonIsActive();
         Point pointer = Mouse.Position;
-        SceneStore store = new();
+        SceneExpectation expect = new(
+            expectKind, expected, expectedOn is null ? null : new ElementLocator(AutomationId: expectedOn));
 
-        (string Id, string Action, SceneExpectation Expect, string? Item)[] actions =
-        [
-            ("IncrementButton", "activate", new("name", "Count: 1", new ElementLocator(AutomationId: "CountLabel")), null),
-            ("FeatureToggle", "activate", new("toggle", "On", new ElementLocator(AutomationId: "FeatureToggle")), null),
-            (ListId, "select_item", new("selected_item", OtherItem, new ElementLocator(AutomationId: ListId)), OtherItem),
-        ];
-        foreach ((string id, string action, SceneExpectation expect, string? item) in actions)
+        JsonElement result = await Act(new SceneStore(), sample, id, action, expect, backgroundOnly: true, item);
+
+        result.GetProperty("status").GetString().Should().Be("verified", result.ToString());
+        IsForeground(person).Should().BeTrue($"{action} on {id} must not take the foreground");
+        Mouse.Position.Should().Be(pointer);
+    }
+
+    // On a WPF window, the observation that precedes the action used to decide whether the focus moves.
+    [Fact]
+    public void A_background_action_keeps_the_keyboard_focus_that_an_ordinary_one_takes()
+    {
+        Process sample = StartSample();
+        UiaSceneDriver driver = new();
+        SceneElement Element(string id) => driver.Capture(sample.Id, SampleTitle, 200).Elements
+            .Single(e => e.Locator.AutomationId == id);
+        void Act(string id, string action, bool backgroundOnly)
         {
-            JsonElement result = await Act(store, sample, id, action, expect, backgroundOnly: true, item);
-
-            result.GetProperty("status").GetString().Should().Be("verified", result.ToString());
-            IsForeground(person).Should().BeTrue($"{action} on {id} must not take the foreground");
-            Mouse.Position.Should().Be(pointer);
+            SceneElement target = Element(id);
+            OperationResult result = driver.Act(
+                target,
+                new SceneAction("o", target.Ref, action, new SceneExpectation("exists"), BackgroundOnly: backgroundOnly),
+                [], () => { });
+            result.Success.Should().BeTrue(result.Error);
         }
+
+        Act("ResetButton", "focus", backgroundOnly: false);
+        Element("ResetButton").Focused.Should().BeTrue();
+
+        Act("IncrementButton", "activate", backgroundOnly: true);
+        Act("FeatureToggle", "activate", backgroundOnly: true);
+        Element("ResetButton").Focused.Should().BeTrue("a background action leaves the keyboard where it is");
+
+        Act("IncrementButton", "activate", backgroundOnly: false);
+        Element("IncrementButton").Focused.Should().BeTrue("an ordinary action focuses its target");
     }
 
     [Fact]

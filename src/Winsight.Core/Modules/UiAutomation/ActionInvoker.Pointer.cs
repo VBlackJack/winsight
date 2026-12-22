@@ -348,7 +348,7 @@ public sealed partial class ActionInvoker
         using DesktopInputLease desktopLease = DesktopInputLease.Acquire();
         lock (DesktopInputGate)
         {
-            using UIA3Automation automation = new();
+            using UIA3Automation automation = UiaClient.Create();
             // A drag is physical input: raise the target window first, so a
             // window left on top of it does not swallow the press.
             if (FocusDragSource(automation, processId, source, windowTitle) is { } focusFailure)

@@ -164,7 +164,7 @@ public sealed class FileDialogSelector : IDisposable
     {
         long handle = attempt.Dialog.WindowHandle;
         IFileDialogControl? edit = _driver.FindFileNameEdit(handle);
-        if (edit is null || !TrySetAndVerify(edit, attempt.FilePath))
+        if (edit is null || !TrySetAndVerify(edit, attempt.FilePath, takeFocus: false))
         {
             return null;
         }
@@ -174,7 +174,7 @@ public sealed class FileDialogSelector : IDisposable
         }
 
         // An Invoke that reports a failure may still have confirmed the dialog.
-        bool invoked = _driver.TryInvoke(button);
+        bool invoked = _driver.TryInvoke(button, takeFocus: false);
         if (invoked ? WaitUntilClosed(attempt) : !IsOpen(attempt))
         {
             return Selected(attempt, BackgroundMethod);
@@ -215,13 +215,13 @@ public sealed class FileDialogSelector : IDisposable
                 attempt, FileNameNotAcceptedCode,
                 "The dialog has no single File name input.", "type_path");
         }
-        if (!TrySetAndVerify(edit, attempt.FilePath) && TypePath(attempt, edit) is { } notTyped)
+        if (!TrySetAndVerify(edit, attempt.FilePath, takeFocus: true) && TypePath(attempt, edit) is { } notTyped)
         {
             return notTyped;
         }
 
         if (_driver.FindConfirmButton(handle) is not { } button ||
-            !(_driver.TryInvoke(button) || !IsOpen(attempt) || _driver.TryClick(button, handle)))
+            !(_driver.TryInvoke(button, takeFocus: true) || !IsOpen(attempt) || _driver.TryClick(button, handle)))
         {
             return Fail(
                 attempt, DialogStillOpenCode,
@@ -230,8 +230,8 @@ public sealed class FileDialogSelector : IDisposable
         return WaitUntilClosed(attempt) ? Selected(attempt, FocusedMethod) : StillOpen(attempt, "confirm");
     }
 
-    private bool TrySetAndVerify(IFileDialogControl edit, string filePath) =>
-        _driver.TrySetValue(edit, filePath) &&
+    private bool TrySetAndVerify(IFileDialogControl edit, string filePath, bool takeFocus) =>
+        _driver.TrySetValue(edit, filePath, takeFocus) &&
         string.Equals(_driver.ReadValue(edit), filePath, StringComparison.Ordinal);
 
     /// <summary>Keyboard fallback. Null once the path is in the edit, else the failure.</summary>

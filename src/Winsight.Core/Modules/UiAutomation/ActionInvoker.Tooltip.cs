@@ -56,7 +56,7 @@ public sealed partial class ActionInvoker
                     $"timeoutMs must be between 1 and {MaxTooltipTimeoutMs}.");
             }
 
-            using UIA3Automation automation = new();
+            using UIA3Automation automation = UiaClient.Create();
             ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
             if (!search.Found)
             {

@@ -52,7 +52,7 @@ L'écran peut être utilisé par une personne ou par une autre session d'agent.
    l'environnement du serveur pour que tout outil qui modifie l'écran échoue
    avec `user_active` tant qu'une personne est active. Seules les actions
    `backgroundOnly=true` s'exécutent encore: elles n'envoient ni souris ni clavier
-   et laissent le focus où il est.
+   et ne prennent pas le focus.
 5. Si des entrées fantômes réinitialisent `humanIdleMs`, activez
    `WINSIGHT_INPUT_HOOK=1` dans l'environnement serveur pour séparer les
    entrées matérielles des injections tierces (`other_injected`) via

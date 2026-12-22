@@ -458,6 +458,11 @@ Logging is forced to stderr: stdout is reserved for the MCP protocol.
 - Each tool call constructs and disposes its own `UIA3Automation` instance.
   This keeps tools stateless and avoids COM apartment surprises across
   parallel MCP requests.
+- `UiaClient.Create` is the only place that creates one, with `AutoSetFocus` off.
+  On a WPF window, the first client of the process that reaches the window decides
+  whether pattern calls focus their target, so one client with the default setting,
+  even a read-only one, would make later background actions move the focus.
+  Ordinary actions call `UiaClient.FocusBeforePattern` just before the pattern call.
 - CLRMD's `DataTarget` is similarly scoped per call. Attach is non-suspending
   (`suspend: false`) to avoid GC interaction issues on .NET 9 / .NET 10.
 

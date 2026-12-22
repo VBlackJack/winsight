@@ -74,7 +74,7 @@ public sealed partial class ActionInvoker
         using DesktopInputLease desktopLease = DesktopInputLease.Acquire();
         lock (DesktopInputGate)
         {
-            using UIA3Automation automation = new();
+            using UIA3Automation automation = UiaClient.Create();
             ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
             if (!search.Found)
             {
@@ -118,7 +118,7 @@ public sealed partial class ActionInvoker
         using DesktopInputLease desktopLease = DesktopInputLease.Acquire();
         lock (DesktopInputGate)
         {
-            using UIA3Automation automation = new();
+            using UIA3Automation automation = UiaClient.Create();
             ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
             if (!search.Found)
             {
@@ -147,6 +147,7 @@ public sealed partial class ActionInvoker
             FlaUI.Core.Patterns.IValuePattern? valuePattern = element.Patterns.Value.PatternOrDefault;
             if (valuePattern is not null && !valuePattern.IsReadOnly.ValueOrDefault)
             {
+                UiaClient.FocusBeforePattern(element);
                 valuePattern.SetValue(text);
                 return OperationResult.Ok();
             }
@@ -225,7 +226,7 @@ public sealed partial class ActionInvoker
 
             Thread.Sleep(FocusInputSettleMs);
             FocusedElementInfo? focused;
-            using (UIA3Automation automation = new())
+            using (UIA3Automation automation = UiaClient.Create())
             {
                 focused = FocusedElementReader.FocusBeforeInput(
                     () => FocusedElementReader.ReadFocus(automation, processId), allowWebView2Input);
@@ -306,7 +307,7 @@ public sealed partial class ActionInvoker
             }
             Thread.Sleep(FocusInputSettleMs);
             FocusedElementInfo? focused;
-            using (UIA3Automation automation = new())
+            using (UIA3Automation automation = UiaClient.Create())
             {
                 focused = FocusedElementReader.FocusBeforeInput(
                     () => FocusedElementReader.ReadFocus(automation, processId), allowWebView2Input);
@@ -476,6 +477,7 @@ public sealed partial class ActionInvoker
         FlaUI.Core.Patterns.IInvokePattern? invokePattern = element.Patterns.Invoke.PatternOrDefault;
         if (invokePattern is not null)
         {
+            UiaClient.FocusBeforePattern(element);
             invokePattern.Invoke();
             return OperationResult.Ok();
         }
@@ -483,6 +485,7 @@ public sealed partial class ActionInvoker
         FlaUI.Core.Patterns.ITogglePattern? togglePattern = element.Patterns.Toggle.PatternOrDefault;
         if (togglePattern is not null)
         {
+            UiaClient.FocusBeforePattern(element);
             togglePattern.Toggle();
             return OperationResult.Ok();
         }
