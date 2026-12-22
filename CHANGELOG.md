@@ -19,6 +19,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `select_file_dialog` returns `method` (`background` or `focused`). Its failures carry a code (`dialog_not_found`, `filename_not_accepted`, `dialog_still_open`, `foreground_changed`), the windows open in the process, and the value left in the file name field.
 - The installer offers an unchecked task that makes Winsight wait while the person uses the mouse and keyboard (`--yield-ms 3000`).
 - Both READMEs list every `WINSIGHT_` variable, checked by a test.
+- `capture_screenshot` parameters `scale` (0.1 to 1) and `region` return a smaller image and a `captureId`. `click_point`, `hover_point` and `scroll_point` accept that `captureId` and then read `x` and `y` as pixels of the image. A capture that no longer describes the window is refused (`capture_stale`, with the reason, or `capture_unknown`) before anything is sent.
+- `wait_for_visual_change` reports `changedRegion`, and a `wait_for_visual_stable` timeout reports `changingRegion`, the area to leave out.
 
 ### Changed
 
@@ -31,6 +33,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Raising a window restores it only when it is minimized; a maximized window stays maximized.
 - The keyboard fallback of `type_text` needs the element's window in front (`foreground_changed` otherwise) and checks it before every character.
 - CI runs with a read-only token, checks formatting, and fails when a package has a known vulnerability.
+- **Breaking:** the `outputPath` of a screenshot must end in `.png` (`output_path_not_png`).
 
 ### Fixed
 
@@ -44,6 +47,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Pasting with `type_keys` no longer loses the clipboard or reports a failure after the paste was sent when a clipboard call fails, leaves alone what a person copied meanwhile (`restored: "skipped"`), and cancels a clipboard write that timed out before starting.
 - `select_file_dialog` never types a path into another window.
 - The visual click recipe no longer asks `click_point` for a dry run it does not have.
+- A screenshot no longer overwrites an existing file that is not a PNG (`output_path_not_overwritten`), and a failed write leaves the existing file intact.
 - `winsight-configure` applies `--compact` and `--yield-ms` to an existing Winsight registration, where they were silently ignored. It never lowers a longer yield delay.
 - Installing or removing Winsight keeps the comments and layout of a Codex `config.toml`.
 
