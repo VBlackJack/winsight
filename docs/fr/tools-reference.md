@@ -709,6 +709,17 @@ et clique dessus.
 souris au centre. `double` et `right` sont toujours des actions physiques de la
 souris.
 
+**Contrôles du clic physique** - `double`, `right`, et `single` sur un élément
+sans Invoke ni Toggle ne sont envoyés que s'ils atteignent l'élément. La fenêtre
+racine sous le point doit être celle qui héberge l'élément, ou la fenêtre
+trouvée, ou être liée à l'une d'elles par la chaîne des propriétaires (popup,
+menu, boîte de dialogue). Le contrôle a lieu avant le déplacement du pointeur,
+puis après la pause. Refus : `point_occluded` (`data` : `occluderHandle`,
+`occluderProcessId`, `occluderProcessName`), `element_has_no_bounds` et
+`point_off_desktop`. Invoke et Toggle ne sont pas contrôlés : ils fonctionnent
+toujours sur une fenêtre couverte ou réduite. Les actions `right_click`,
+`double_click` et `drag_to` de `act_verified` suivent la même règle.
+
 **Renvoie**: `OperationResult`:
 
 ```json
@@ -795,6 +806,13 @@ au premier plan vérifiée que pour `send_key_chord` et `drag`), son cadre est
 résolu de nouveau, et l'appel échoue si la fenêtre a changé pendant cette
 opération.
 
+**Refus** - un point couvert échoue avec `point_occluded` ; `data` donne
+`occluderHandle`, `occluderProcessId` et `occluderProcessName` (jamais le titre
+de la fenêtre). Un point relatif hors de la fenêtre échoue avec
+`point_out_of_bounds` et `data.width` / `data.height`. `scroll_point` et
+`hover_point` font de même. Deux clics séparés au même endroit sont espacés
+au-delà du délai de double-clic : ils ne fusionnent jamais.
+
 **Renvoie**: `OperationResult` dont `data` indique le point d'écran absolu qui
 a été cliqué:
 
@@ -853,6 +871,12 @@ une entrée clavier synthétique dans WebView2 a déjà fait planter `ctfmon`, l
 de saisie de texte. Utilisez `type_into_webview` (CDP) pour le contenu web;
 voir `get_focused_element` pour les signaux de détection.
 
+**Repli clavier** - après le focus sur l'élément, la frappe ne commence que si
+sa fenêtre (ou un popup ou un dialogue du même propriétaire) est au premier
+plan, ce qui est revérifié avant chaque caractère. Sinon l'appel échoue avec
+`foreground_changed` et `data.sentCharacters` / `data.totalCharacters`. Passer
+`focusWindow=true` pour mettre la fenêtre devant.
+
 **Renvoie**: `OperationResult` (même forme que `click_element`).
 
 ## `send_key_chord`
@@ -867,6 +891,11 @@ devenue la fenêtre au premier plan, puis envoie un raccourci clavier via
 | `chord`       | string  | oui    | Raccourci tel que `Ctrl+Shift+N`, `Alt+F4`, `Ctrl+Enter` |
 | `windowTitle` | string? | non    | Limite le focus aux fenêtres dont le titre contient ce texte |
 | `allowWebView2Input` | bool | non  | Envoie même quand le focus clavier se trouve dans une surface WebView2 (défaut false) |
+
+Amener une fenêtre devant (ici et dans tous les outils qui le font) ne la
+restaure que si elle est réduite : une fenêtre agrandie le reste. Une fenêtre
+qui ne répond plus aux messages est refusée avec `target_not_responding`, une
+fenêtre qui reste réduite avec `window_not_restored`.
 
 L'étape de focus restaure la fenêtre sélectionnée (une info-bulle ou un menu
 ouvert est ignoré, voir `inspect_ui_tree`), appelle `SetForegroundWindow`, puis
@@ -1070,6 +1099,10 @@ vérification de la cible. Comme pour `click_point`, un enfant inter-processus
 hébergé par cette fenêtre (une surface WebView2) lui appartient.
 Vérifiez le résultat avec `wait_for_element` ou `get_element_state`: c'est
 l'application qui décide de ce que signifie un dépôt.
+
+Le bouton n'est enfoncé qu'après l'arrivée du pointeur sur la source et un
+nouveau contrôle de celle-ci ; sinon rien n'est enfoncé (`cursor_moved`,
+`move_not_applied` ou `point_occluded`).
 
 **Renvoie**
 

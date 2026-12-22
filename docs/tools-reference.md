@@ -664,6 +664,17 @@ and click it.
 **Resolution order** (`single`): Invoke pattern → Toggle pattern → mouse
 click on center. `double` and `right` are always physical mouse actions.
 
+**Physical click checks** - `double`, `right`, and `single` on an element
+without Invoke or Toggle are sent only when they reach the element. The root
+window under the point must be the one hosting the element, or the matched
+window, or be linked to one of them by the owner chain (popup, menu, dialog).
+This is checked before the pointer moves and again after it settles. Refusals:
+`point_occluded` (`data`: `occluderHandle`, `occluderProcessId`,
+`occluderProcessName`), `element_has_no_bounds` and `point_off_desktop`.
+Invoke and Toggle are not checked, so they still work on a covered or minimized
+window. The `right_click`, `double_click` and `drag_to` actions of
+`act_verified` follow the same rule.
+
 **Returns**: `OperationResult`:
 
 ```json
@@ -744,6 +755,13 @@ including another window of the same process, is refused. With
 `send_key_chord` and `drag`), its frame is resolved again, and the call fails
 if the window changed while it was raised.
 
+**Refusals** - a covered point fails with `point_occluded`; `data` gives
+`occluderHandle`, `occluderProcessId` and `occluderProcessName` (never the
+window title). A window-relative point outside the window fails with
+`point_out_of_bounds` and `data.width` / `data.height`. `scroll_point` and
+`hover_point` do the same. Two separate clicks at one place are spaced past the
+double-click time, so they never merge into a double click.
+
 **Returns**: `OperationResult` whose `data` reports the absolute screen point
 that was clicked:
 
@@ -798,6 +816,12 @@ synthetic keyboard input into WebView2 has crashed `ctfmon`, the text input
 host. Use `type_into_webview` (CDP) for web content; see `get_focused_element`
 for the detection signals.
 
+**Keyboard fallback** - after focusing the element, typing starts only when its
+window (or a popup or dialog of the same owner) is in the foreground, checked
+again before every character. Otherwise the call fails with
+`foreground_changed` and `data.sentCharacters` / `data.totalCharacters`. Pass
+`focusWindow=true` to raise the window.
+
 **Returns**: `OperationResult` (same shape as `click_element`).
 
 ## `send_key_chord`
@@ -812,6 +836,11 @@ then send a keyboard chord through `SendInput`. This tool does not use
 | `chord`       | string  | yes      | Chord such as `Ctrl+Shift+N`, `Alt+F4`, `Ctrl+Enter` |
 | `windowTitle` | string? | no       | Scope focus to windows whose title contains this text |
 | `allowWebView2Input` | bool | no    | Send even when keyboard focus is inside a WebView2 surface (default false) |
+
+Raising a window (here and in every tool that does it) restores it only when it
+is minimized: a maximized window stays maximized. A window that does not answer
+messages is refused with `target_not_responding`, and one that stays minimized
+with `window_not_restored`.
 
 The focus step restores the selected window (an open tooltip or menu is
 skipped, see `inspect_ui_tree`), calls `SetForegroundWindow`, then polls
@@ -1003,6 +1032,10 @@ with `click_point`, a cross-process child hosted by that window (a WebView2
 surface) belongs to it.
 Verify the outcome with `wait_for_element` or `get_element_state`: the
 application decides what a drop means.
+
+The button is pressed only after the pointer reached the source and the source
+was checked again; otherwise nothing is pressed (`cursor_moved`,
+`move_not_applied` or `point_occluded`).
 
 **Returns**
 
