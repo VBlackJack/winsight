@@ -4,18 +4,26 @@
 
 ## Preferred AI Loop
 
-Use the high-level agent tools first:
+Use the verified tools first:
 
-1. `launch_app` or `list_windows`, then `set_target`.
-2. `observe` to get windows, actionable elements, recommended locators, likely
-   actions, recent memory, and an optional screenshot path.
-3. `plan_steps` with the user goal.
-4. `run_steps` with `dryRun=true`.
-5. `act_and_observe` or `run_steps` with `dryRun=false`.
-6. `repair_locator` when an element is not found or a locator is ambiguous.
+1. `launch_app`, or `list_windows` then `set_target`.
+2. `observe_scene` to get expiring target references, windows, states and
+   supported actions.
+3. `act_verified` with an explicit postcondition, with `dryRun=true` to preview,
+   then with `dryRun=false`.
+4. Observe again after every dispatch. Never repeat a `dispatched_unconfirmed`
+   action blindly.
+5. `run_verified_steps` for several steps in one call. After a cancelled or lost
+   batch, read `memory.lastBatch` in `get_agent_state` before running it again:
+   the input of the interrupted step may already have been sent.
+6. `save_app_profile` and `run_app_profile` for a workflow to reuse.
 
-`get_winsight_guide` returns this playbook through MCP. Use it when an agent
-needs to recover without external documentation in context.
+To script a scenario instead: `observe`, `plan_steps` with the user goal, then
+`run_steps` with `dryRun=true` before `dryRun=false`, and `repair_locator` when an
+element is not found or a locator is ambiguous.
+
+`get_winsight_guide` returns the preferred loop and the recovery rules through MCP.
+Use it when an agent needs to recover without external documentation in context.
 
 `plan_steps` is intentionally conservative for selection controls. If the goal
 looks like "select" or the best candidate is a combo/list/tab, the draft clicks
@@ -53,16 +61,18 @@ The screen may be in use by a person or by another agent session.
    `humanIdleMs`. A lightweight background sampler (`WINSIGHT_ACTIVITY_SAMPLE_MS`,
    default `250` ms, `0` disables) feeds the detector and `recentInputs` between
    tool calls. While `sessionLocked` is `true`, all UI input tools refuse with
-   `session_locked` while read-only tools keep working. For an explicit logged
-   per-session bypass, only the human can set `WINSIGHT_YIELD_OVERRIDE=1` in
-   host configuration (never via a tool argument).
+   `session_locked` while read-only tools keep working. For a logged
+   per-session bypass of `user_active` only, never of `session_locked`, the human
+   can set `WINSIGHT_YIELD_OVERRIDE=1` in host configuration (never via a tool
+   argument).
 6. To capture floating menus, dropdowns, or tooltips over a window, pass
    `captureSource="screen"` to `capture_screenshot`, `capture_scene`, or
-   `observe(includeScreenshot=true)` (refused when hidden or occluded by another
-   process unless `allowOccluded=true`). To bound UIA tree walks on very large
+   `observe(includeScreenshot=true)` (always refused when the window is hidden or
+   minimized; refused when another process occludes it unless `allowOccluded=true`). To bound UIA tree walks on very large
    applications, set `WINSIGHT_SCENE_TRAVERSAL_BUDGET_MS` (default `5000` ms);
-   when hit, `observe_scene`, `inspect_ui_tree`, and `snapshot_ui` return
-   `truncated=true` with `truncationReason="time_budget"`.
+   when hit, `observe_scene`, `inspect_ui_tree`, `describe_ui`, `snapshot_ui` and
+   `diff_ui` return `truncated=true` with `truncationReason="time_budget"`, and
+   `diff_ui` answers `inconclusive` instead of `no_change`.
 
 For GPU-drawn UIs without an automation tree (iced, winit, egui), click with
 `click_point focusWindow=true`. The pointer rests on the point before the press
@@ -189,6 +199,12 @@ Registration failure is reported in the wizard and returns exit code 3 in silent
 mode; logs are under `%LOCALAPPDATA%\Winsight\logs`. A conflicting Winsight
 registration must be removed in the client before retrying. Uninstall acts after
 confirmation, refuses configuration errors and preserves entries repointed elsewhere.
+
+An update closes the running Winsight servers. If a client starts its server again
+while files are being replaced, setup stops on a locked file: close that client and
+choose **Try again**. Uninstalling while servers are running cleans the client
+configurations but leaves the files in use behind, and the servers keep running:
+close the clients first.
 
 Configuration formats were checked against the official
 [Codex documentation](https://developers.openai.com/codex/mcp),

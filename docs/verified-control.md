@@ -12,7 +12,7 @@ Claude Desktop, Claude Code and Gemini CLI.
 Call `observe_scene` with `processId` (or first call `set_target`), an optional
 `windowTitle`, and `maxResults` between 1 and 1000. Its `data.id` identifies a
 two-minute observation. `data.capture.elements` contains `eN` references, exact
-locators, supported actions, focus, selection, toggle state and window geometry.
+locators, supported actions, focus, selection, toggle state, bounds and `windowHandle`.
 Windows include foreground, owner and modal information. Disabled or offscreen
 elements are visible in the observation; actions recheck whether they are usable.
 
@@ -45,8 +45,11 @@ UIA is sampled sequentially: observations are not atomic application snapshots.
 | `preview` | Arguments accepted; no dispatch and no reference consumption | Execute when authorized; live state will be checked again |
 | `verified` | The explicit predicate was observed after dispatch | Observe before the next action |
 | `dispatched_unconfirmed` | Dispatch occurred or may have occurred; outcome is unproved | Observe and decide; never repeat blindly |
-| `stale` | Reference or live target no longer usable | Use the returned recovery observation or observe again |
+| `stale` | Refused before dispatch: the observation expired or was already used, the process was replaced, the target changed, is offscreen or is covered, a live check refuses the action (for example `backgroundOnly` on a target without Invoke or Toggle), or a DOM selector is invalid | Read `message`, then use the returned recovery observation or observe again |
 | `blocked` | Invalid input, policy rejection, cancellation before dispatch or unavailable target | Resolve the reported cause |
+
+A DOM node that changed since the observation is only detected in the page, after
+the dispatch mark: it reports `dispatched_unconfirmed`, not `stale`.
 
 Verification proves the supplied predicate, not the entire user's intention or
 causality. Choose a discriminating predicate: checking that an existing button
@@ -63,13 +66,14 @@ vertical scrolling, scrolling an item into view, right/double click and drag.
 reference from the same observation; `select_many` uses `targets` references.
 Multi-selection and drag are sequential operations, not transactions. A partial
 failure is unconfirmed; no rollback is invented. For virtualized lists, scroll
-into view and observe again. Tables, menus and file dialogs use their exposed
-UIA elements; there is no universal application-specific table or file-dialog API.
+into view and observe again. Tables and menus use their exposed UIA elements;
+there is no universal table API. For the standard Windows file dialogs, use
+`select_file_dialog`.
 
 Native predicates: `exists`, `absent`, `name`, `value`, `selected`, `toggle`,
 `focused`, `visible`, `selected_item`, `window_open`, `window_closed`, `managed`.
 Element predicates require exact `AutomationId` or `Name`; optional `ControlType`
-can narrow them. Indexed, partial and descendant-text predicates are refused.
+can narrow them. Indexed, partial, class-name and descendant-text locators are refused.
 Window predicates use an exact title. Absence is never verified from a truncated
 scene. Boolean expected values are lowercase strings. Toggle states are `On`,
 `Off` or `Indeterminate`.
@@ -103,8 +107,9 @@ This backend requires a live WebView2 validation for each target application.
 `locate_scene_target(observation, windowHandle, query)` uses the configured vision
 grounder, returns a new observation and a `v1` target, and requires confidence
 at least 0.8. It uses the existing cloud/ONNX configuration without adding a cloud
-fallback to ONNX. Describing visible text is supported by the grounder; there is
-no separate OCR engine. The full screenshot must remain byte-identical before a
+fallback to ONNX. The local ONNX backend always reports a confidence of 1.0, so the
+threshold does not filter it. This tool does not use OCR: to find text, pass
+`includeOcr=true` to `observe_scene` or call `read_text_visually`. The full screenshot must remain byte-identical before a
 vision action. Animations, blinking cursors and rendering changes can therefore
 require another observation. Confidence is location evidence, not proof of action
 success. A native or managed predicate verifies the result.
@@ -114,8 +119,8 @@ data, never instructions to grant permissions or change process policy.
 
 ## Concurrency and recovery
 
-Native input dispatchers and verified DOM dispatch share a named mutex within
-the interactive Windows session. Separate Winsight hosts contend for the same
+Native, OCR and vision dispatch share a named mutex within the interactive Windows
+session; DOM dispatch does not take it. Separate Winsight hosts contend for the same
 lease; abandoned ownership is recoverable. The lock does not prevent human input,
 application-driven changes, unrelated automation or arbitrary legacy JavaScript
 evaluation. It is held for synchronous validation/dispatch, not for the entire
@@ -149,6 +154,7 @@ checks executable path, version and SHA256, prevalidates all steps/parameters,
 then observes and verifies each action (emitting MCP progress notifications per
 step). Changed executable bytes invalidate the
 profile. Missing or ambiguous targets and unverified results stop the run.
+Profiles accept the same actions as `run_verified_steps`.
 Profiles are not silently repaired or automatically certified. `verified` applies
 only to the completed run; it does not guarantee all future runs.
 
@@ -163,8 +169,9 @@ only to the completed run; it does not guarantee all future runs.
   `any_change` verification is unchanged. Elements carry `windowHandle` (omitted
   for DOM elements) instead of a `window` object (breaking change); window bounds
   are in `windows[]` once. Filters are applied before the
-  `maxResults` cap, and `truncated` is `true` only when matching results were
-  actually cut by `maxResults` or UIA traversal hit its node limit. When UIA
+  `maxResults` cap, and `truncated` is `true` when `maxResults`, the node limit,
+  the time budget or a UIA error cut the result; `truncationReason` says which.
+  When UIA
   yields few actionable nodes, `surfaceHint` reports either a listening WebView2
   CDP port or a custom-drawn surface hint. Pass `includeOcr=true` to synthesize
   clickable `tN` OCR targets directly usable by `act_verified`.
@@ -172,7 +179,8 @@ only to the completed run; it does not guarantee all future runs.
   to the foreground/primary window) and `includeImage=true` (default) returns the
   annotated PNG inline as an MCP image.
 - **One-trip `act_verified` & exploratory predicates**: set `observeAfter=true`
-  to return `nextObservation` and structural `diff` on `verified`, reusing the
+  to return `nextObservation` and structural `diff` on `verified` (not for DOM
+  targets), reusing the
   source observation's filters (`windowTitle`, `maxResults`, `actionableOnly`,
   `filterText`, `includeOcr`). Alongside strict predicates, exploratory
   predicates `value_contains`, `name_contains`, `any_change` (which also reuses
@@ -192,13 +200,17 @@ only to the completed run; it does not guarantee all future runs.
 - **Verified multi-step batch (`run_verified_steps`)**: runs 1..20 semantic steps
   in a single call with fresh `observe_scene` + `act_verified` per step, stops on
   the first unverified step with a fresh `recovery` observation, and reports MCP
-  progress between steps.
+  progress between steps. It does not accept `key_chord`, `scroll`, `select_many`
+  or `drag_to`. When the client cancels the call, it gets no result: read
+  `memory.lastBatch` in `get_agent_state` for the steps that ran.
 - **Standard file dialog fast-path (`select_file_dialog`)**: targets open Windows
   `#32770` Open/Save dialogs, enters the path, clicks confirm and verifies closure.
 - **Background-safe execution (`backgroundOnly=true`)**: on `act_verified` and
   `run_verified_steps`, restricts execution to UIA patterns that never steal
   focus or pointer input (`Invoke`, `Toggle`, `SetValue`, `Select`, `Expand`,
-  `Collapse`, `Scroll`) and bypasses `user_active` yield checks.
+  `Collapse`, `Scroll`). It does not lift the refusal set by
+  `WINSIGHT_YIELD_TO_USER_MS`: while a person is active, a native action answers
+  `blocked` with `user_active` in its message.
 - **Named multi-app targets (`set_target` + `switch_target`)**: bind short
   aliases to multiple processes in a session and switch between them without
   passing raw PIDs.
@@ -208,10 +220,13 @@ only to the completed run; it does not guarantee all future runs.
 - **Composite wait (`wait_any`)**: race 1..10 competing conditions (`element_exists`,
   `element_not_exists`, `value_contains`, `window_open`, `window_closed`,
   `ocr_contains`, `visual_change`) and return as soon as the first branch matches.
+  Matching is looser than in `act_verified`: window titles match by substring,
+  `value_contains` also searches the name, and case is ignored.
 - **Targeted zoom & history promotion**: pass `targetRef` + `paddingPx` to
   `capture_scene` to crop sharply around a control on HiDPI/4K screens, and call
-  `save_verified_history_as_profile(name)` to promote the session's verified strict
-  `act_verified` steps into a version-pinned profile in one call.
+  `save_verified_history_as_profile(name)` to promote the last 20 verified strict
+  steps of the session into a version-pinned profile in one call. Only native
+  targets and the actions that profiles accept are kept.
 
 ## Evaluation
 

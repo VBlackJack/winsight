@@ -25,7 +25,8 @@ namespace Winsight.Mcp.Tests;
 /// <summary>
 /// The tool counts quoted in the READMEs and the tools reference, English and
 /// French, equal the numbers the server really registers: the full set and the
-/// compact profile. A stale count fails here instead of reaching a release.
+/// compact profile. Each of these files also names every registered tool. A
+/// stale count or a missing tool fails here instead of reaching a release.
 /// </summary>
 public sealed class DocumentationToolCountTests
 {
@@ -75,13 +76,36 @@ public sealed class DocumentationToolCountTests
         }
     }
 
-    private static (int Full, int Compact) ReadRegisteredCounts()
+    [Fact]
+    public void Documentation_names_every_registered_tool()
+    {
+        string[] toolNames = ReadRegisteredOptions().ToolCollection!
+            .Select(tool => tool.ProtocolTool.Name)
+            .ToArray();
+        toolNames.Should().NotBeEmpty();
+        string root = RepositoryRoot();
+
+        foreach (string relative in DocumentedFiles)
+        {
+            string text = File.ReadAllText(Path.Combine(root, relative));
+
+            // Backticks matter: some names, such as "observe", are also plain words.
+            toolNames.Where(name => !text.Contains($"`{name}`", StringComparison.Ordinal))
+                .Should().BeEmpty(because: $"{relative} must name every registered tool");
+        }
+    }
+
+    private static McpServerOptions ReadRegisteredOptions()
     {
         ServiceCollection services = new();
         services.AddMcpServer().WithToolsFromAssembly(typeof(Program).Assembly);
         using ServiceProvider provider = services.BuildServiceProvider();
-        McpServerOptions options = provider.GetRequiredService<IOptions<McpServerOptions>>().Value;
+        return provider.GetRequiredService<IOptions<McpServerOptions>>().Value;
+    }
 
+    private static (int Full, int Compact) ReadRegisteredCounts()
+    {
+        McpServerOptions options = ReadRegisteredOptions();
         int full = options.ToolCollection!.Count;
         McpServerConfiguration.ApplyToolProfile(options, CompactProfile);
         return (full, options.ToolCollection!.Count);

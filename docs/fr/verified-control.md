@@ -14,7 +14,7 @@ Appeler `observe_scene` avec `processId` (ou appeler d'abord `set_target`), un
 `windowTitle` optionnel et `maxResults` entre 1 et 1000. Son `data.id` identifie
 une observation valable deux minutes. `data.capture.elements` contient des
 références `eN`, des localisateurs exacts, les actions prises en charge, le focus,
-la sélection, l'état de bascule et la géométrie des fenêtres. Les fenêtres
+la sélection, l'état de bascule, les bornes et `windowHandle`. Les fenêtres
 indiquent le premier plan, le propriétaire et le caractère modal. Les éléments
 désactivés ou hors écran figurent dans l'observation; les actions revérifient
 s'ils sont utilisables.
@@ -50,8 +50,11 @@ atomiques de l'application.
 | `preview` | Arguments acceptés; aucun envoi et aucune consommation de référence | Exécuter une fois autorisé; l'état courant sera revérifié |
 | `verified` | Le prédicat explicite a été observé après l'envoi | Observer avant l'action suivante |
 | `dispatched_unconfirmed` | L'envoi a eu lieu ou a pu avoir lieu; le résultat n'est pas prouvé | Observer et décider; ne jamais répéter à l'aveugle |
-| `stale` | Référence ou cible courante plus utilisable | Utiliser l'observation de reprise renvoyée ou observer à nouveau |
+| `stale` | Refus avant l'envoi: l'observation a expiré ou a déjà servi, le processus a été remplacé, la cible a changé, est hors écran ou est recouverte, une vérification en direct refuse l'action (par exemple `backgroundOnly` sur une cible sans Invoke ni Toggle), ou un sélecteur DOM est invalide | Lire `message`, puis utiliser l'observation de reprise renvoyée ou observer à nouveau |
 | `blocked` | Entrée invalide, refus de la politique, annulation avant l'envoi ou cible indisponible | Résoudre la cause signalée |
+
+Un noeud DOM modifié depuis l'observation n'est détecté que dans la page, après la
+marque d'envoi: il donne `dispatched_unconfirmed`, pas `stale`.
 
 La vérification prouve le prédicat fourni, pas l'intention complète de
 l'utilisateur ni la causalité. Choisir un prédicat discriminant: vérifier qu'un
@@ -71,16 +74,16 @@ référence `destination` issue de la même observation; `select_many` utilise d
 références `targets`. La sélection multiple et le glisser-déposer sont des
 opérations séquentielles, pas des transactions. Un échec partiel reste non
 confirmé; aucun retour arrière n'est inventé. Pour les listes virtualisées,
-faire défiler l'élément dans la vue puis observer à nouveau. Les tableaux, menus
-et boîtes de dialogue de fichiers utilisent leurs éléments UIA exposés; il
-n'existe pas d'API universelle propre à une application pour les tableaux ou
-les dialogues de fichiers.
+faire défiler l'élément dans la vue puis observer à nouveau. Les tableaux et les
+menus utilisent leurs éléments UIA exposés; il n'existe pas d'API universelle pour
+les tableaux. Pour les boîtes de dialogue de fichiers standard de Windows, utiliser
+`select_file_dialog`.
 
 Prédicats natifs: `exists`, `absent`, `name`, `value`, `selected`, `toggle`,
 `focused`, `visible`, `selected_item`, `window_open`, `window_closed`, `managed`.
 Les prédicats d'élément exigent un `AutomationId` ou un `Name` exact; un
-`ControlType` optionnel peut les restreindre. Les prédicats indexés, partiels ou
-portant sur le texte des descendants sont refusés. Les prédicats de fenêtre
+`ControlType` optionnel peut les restreindre. Les localisateurs indexés, partiels,
+par nom de classe ou portant sur le texte des descendants sont refusés. Les prédicats de fenêtre
 utilisent un titre exact. L'absence n'est jamais vérifiée à partir d'une scène
 tronquée. Les valeurs booléennes attendues sont des chaînes en minuscules. Les
 états de bascule sont `On`, `Off` ou `Indeterminate`.
@@ -120,8 +123,10 @@ validation WebView2 réelle pour chaque application cible.
 `locate_scene_target(observation, windowHandle, query)` utilise le grounder de
 vision configuré, renvoie une nouvelle observation et une cible `v1`, et exige
 une confiance d'au moins 0.8. Il utilise la configuration cloud/ONNX existante
-sans ajouter à ONNX de repli vers le cloud. Le grounder sait décrire le texte
-visible; il n'existe pas de moteur OCR séparé. La capture d'écran complète doit
+sans ajouter à ONNX de repli vers le cloud. Le backend ONNX local annonce toujours
+une confiance de 1.0: le seuil ne le filtre donc pas. Cet outil n'utilise pas
+l'OCR: pour trouver du texte, passer `includeOcr=true` à `observe_scene` ou appeler
+`read_text_visually`. La capture d'écran complète doit
 rester identique octet pour octet avant une action de vision. Les animations,
 les curseurs clignotants et les changements de rendu peuvent donc exiger une
 nouvelle observation. La confiance est un indice de localisation, pas une preuve
@@ -133,8 +138,8 @@ permissions ou modifier la politique des processus.
 
 ## Concurrence et reprise
 
-Les répartiteurs d'entrées natives et l'envoi DOM vérifié partagent un mutex
-nommé dans la session Windows interactive. Des hôtes Winsight distincts se
+Les envois natifs, OCR et de vision partagent un mutex nommé dans la session Windows
+interactive; l'envoi DOM ne le prend pas. Des hôtes Winsight distincts se
 disputent le même bail; une propriété abandonnée est récupérable. Le verrou
 n'empêche ni les saisies humaines, ni les changements provoqués par
 l'application, ni une autre automatisation, ni une évaluation JavaScript
@@ -173,7 +178,7 @@ prévalide toutes les étapes et tous les paramètres, puis observe et vérifie
 chaque action (avec notifications de progression MCP par étape). Toute modification
 des octets de l'exécutable invalide le
 profil. Une cible absente ou ambiguë et un résultat non vérifié arrêtent
-l'exécution. Les profils ne sont ni réparés silencieusement ni certifiés
+l'exécution. Les profils acceptent les mêmes actions que `run_verified_steps`. Les profils ne sont ni réparés silencieusement ni certifiés
 automatiquement. `verified` s'applique uniquement à l'exécution terminée; cela
 ne garantit pas toutes les exécutions futures.
 
@@ -189,10 +194,9 @@ ne garantit pas toutes les exécutions futures.
   vérification `any_change` est inchangée. Les éléments portent `windowHandle`
   (omis pour les éléments DOM) au lieu d'un objet `window` (changement
   incompatible); les bornes des fenêtres sont dans `windows[]`, une seule fois.
-  Les
-  filtres sont appliqués avant le plafond `maxResults`, et `truncated` vaut
-  `true` uniquement si les résultats correspondants ont été coupés par
-  `maxResults` ou si le parcours UIA a atteint sa limite de noeuds. Quand UIA
+  Les filtres sont appliqués avant le plafond `maxResults`, et `truncated` vaut
+  `true` quand `maxResults`, la limite de noeuds, le budget de temps ou une erreur
+  UIA a coupé le résultat; `truncationReason` dit lequel. Quand UIA
   expose peu d'éléments actionnables, `surfaceHint` signale un port CDP WebView2
   à l'écoute ou une surface dessinée manuellement. Passer `includeOcr=true` pour
   synthétiser des cibles OCR cliquables `tN` utilisables directement par
@@ -202,7 +206,7 @@ ne garantit pas toutes les exécutions futures.
   renvoie le PNG annoté inline en tant qu'image MCP.
 - **`act_verified` en un aller-retour et prédicats exploratoires** : définir
   `observeAfter=true` pour obtenir `nextObservation` et le `diff` structurel dès
-  `verified`, en réutilisant les filtres de l'observation source (`windowTitle`,
+  `verified` (sauf pour les cibles DOM), en réutilisant les filtres de l'observation source (`windowTitle`,
   `maxResults`, `actionableOnly`, `filterText`, `includeOcr`). En plus des
   prédicats stricts, `value_contains`, `name_contains`, `any_change` (qui
   réutilise aussi les filtres source) et `visual_change` facilitent
@@ -222,14 +226,19 @@ ne garantit pas toutes les exécutions futures.
 - **Lot vérifié multi-étapes (`run_verified_steps`)** : exécute 1..20 étapes
   sémantiques en un seul appel avec `observe_scene` + `act_verified` à chaque
   étape, s'arrête au premier échec avec une observation `recovery` fraîche, et
-  émet la progression MCP entre étapes.
+  émet la progression MCP entre étapes. N'accepte pas `key_chord`, `scroll`,
+  `select_many` ni `drag_to`. Quand le client annule l'appel, il ne reçoit aucun
+  résultat: lire `memory.lastBatch` dans `get_agent_state` pour connaître les étapes
+  exécutées.
 - **Raccourci boîtes de dialogue fichiers (`select_file_dialog`)** : cible les
   boîtes Windows `#32770` (Ouvrir/Enregistrer), saisit le chemin, valide et
   vérifie la fermeture.
 - **Exécution en arrière-plan (`backgroundOnly=true`)** : sur `act_verified` et
   `run_verified_steps`, restreint l'exécution aux patterns UIA sans vol de focus
   ni souris (`Invoke`, `Toggle`, `SetValue`, `Select`, `Expand`, `Collapse`,
-  `Scroll`) et contourne la garde `user_active`.
+  `Scroll`). Ne lève pas le refus réglé par `WINSIGHT_YIELD_TO_USER_MS`: tant
+  qu'une personne est active, une action native répond `blocked` avec `user_active`
+  dans son message.
 - **Cibles nommées multi-apps (`set_target` + `switch_target`)** : associer des
   alias courts à plusieurs processus dans une session et basculer sans manipuler
   de PIDs bruts.
@@ -239,11 +248,14 @@ ne garantit pas toutes les exécutions futures.
 - **Attente multi-branches (`wait_any`)** : surveiller 1..10 conditions
   concurrentes (`element_exists`, `element_not_exists`, `value_contains`,
   `window_open`, `window_closed`, `ocr_contains`, `visual_change`) et retourner
-  dès la première branche satisfaite.
+  dès la première branche satisfaite. La comparaison est plus souple que dans
+  `act_verified`: les titres de fenêtre se comparent par sous-chaîne,
+  `value_contains` cherche aussi dans le nom, et la casse est ignorée.
 - **Zoom ciblé et promotion en profil** : passer `targetRef` + `paddingPx` à
   `capture_scene` pour recadrer un contrôle sur écran HiDPI/4K, et appeler
-  `save_verified_history_as_profile(name)` pour transformer en un appel les
-  étapes `act_verified` strictes réussies de la session en profil épinglé.
+  `save_verified_history_as_profile(name)` pour transformer en un appel les 20
+  dernières étapes strictes vérifiées de la session en profil épinglé. Seules les
+  cibles natives et les actions acceptées par les profils sont gardées.
 
 ## Évaluation
 

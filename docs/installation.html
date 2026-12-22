@@ -5,12 +5,17 @@
 <h1>Winsight est prêt à vous aider</h1>
 <p>Winsight permet à votre assistant d'inspecter et de piloter vos applications Windows.</p>
 <h2>Installation en trois étapes</h2>
-<ol><li>Lancez <strong>Winsight Setup</strong>, puis cochez les applications que vous utilisez (Codex, Claude Desktop, Claude Code, Gemini CLI). Lors d'une mise à jour, le setup ferme lui-même les serveurs Winsight en cours d'exécution.</li>
+<ol><li>Lancez <strong>Winsight Setup</strong>, puis cochez les applications que vous utilisez (Codex, Claude Desktop, Claude Code, Gemini CLI).</li>
 <li>Redémarrez les applications qui avaient lancé Winsight, ou ouvrez celles que vous venez de cocher.</li>
 <li>Acceptez la connexion à Winsight si elles vous le demandent.</li></ol>
 <p>Aucune commande, clé API ou installation de .NET n'est nécessaire pour les outils de base.
 Les applications clientes doivent déjà être installées. Le setup détecte leurs dossiers de
 configuration ; vous pouvez aussi cocher manuellement une application.</p>
+<h2>Mettre à jour</h2>
+<p>Fermez d'abord les applications qui utilisent Winsight, puis lancez le nouveau setup : il remplace
+la version installée. Le setup ferme lui-même les serveurs Winsight encore en marche. S'il signale
+qu'un fichier n'a pas pu être remplacé, une application a relancé Winsight : fermez-la, puis choisissez
+<strong>Recommencer</strong>. Rouvrez ensuite vos applications pour utiliser la nouvelle version.</p>
 <h2>Partager la souris et le clavier</h2>
 <p>La case <strong>Me laisser la souris et le clavier</strong> n'est pas cochée par défaut. Cochée,
 elle fait patienter Winsight : toute action qui modifie l'écran est refusée tant que vous avez
@@ -21,7 +26,8 @@ une application est conservé. Décocher la case plus tard ne retire pas le rég
 <p>Demandez : "Avec Winsight, liste les fenêtres ouvertes." Vous pourrez ensuite désigner
 l'application à inspecter. Les autorisations restent contrôlées par votre assistant.</p>
 <h2>Modifier ou désinstaller</h2>
-<p>Relancez le setup pour connecter une autre application. Pour retirer Winsight, utilisez
+<p>Relancez le setup pour connecter une autre application. Pour retirer Winsight, fermez d'abord les
+applications qui l'utilisent, sinon des fichiers restent sur le disque, puis utilisez
 <strong>Paramètres Windows → Applications → Winsight → Désinstaller</strong>.
 Seules les connexions qui pointent encore vers cette installation sont retirées.</p>
 <h2>Si la configuration échoue</h2>
@@ -33,11 +39,14 @@ fichiers de configuration ; les journaux sont dans <code>%LOCALAPPDATA%\Winsight
 supplémentaire, décrite dans <a href="tools-reference.md">la référence des outils</a>.</p>
 <hr><h2 lang="en">English quick start</h2>
 <p lang="en">Run Winsight Setup, select Codex, Claude Desktop, Claude Code
-and/or Gemini CLI, then restart them. When updating, setup closes any running Winsight
-servers itself, so restart the clients that started them. No terminal command or .NET installation is required.
-Ask your assistant to list open windows with Winsight. Rerun setup to add a client. Uninstall
-through Windows Settings. Existing conflicting Winsight registrations are preserved: remove
+and/or Gemini CLI, then restart them. No terminal command or .NET installation is required.
+Ask your assistant to list open windows with Winsight. Rerun setup to add a client. Existing conflicting Winsight registrations are preserved: remove
 them in the client's MCP settings before retrying. Backups remain beside client settings.</p>
+<p lang="en">To update, close the applications that use Winsight, then run the new setup: it replaces the
+installed version and closes the Winsight servers that are still running. If it reports that a file could
+not be replaced, an application started Winsight again: close it, then choose <strong>Try again</strong>.
+Reopen your applications afterwards to use the new version. To uninstall, close these
+applications first, otherwise some files stay on disk, then use Windows Settings.</p>
 <p lang="en">The optional, unchecked task <strong>Let me keep the mouse and keyboard</strong> makes Winsight
 refuse screen-changing actions while you have used the mouse or keyboard in the last 3 seconds.
 A longer delay already configured in a client is kept. Unchecking it later does not remove the

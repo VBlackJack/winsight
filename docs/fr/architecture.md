@@ -426,8 +426,8 @@ ratio de différence de pixels.
 ### Winsight.Core/Modules/UserActivity
 
 Distingue les saisies d'une personne de celles de Winsight sur un bureau
-partagé, sans hook bas niveau (que les produits de sécurité des postes
-signalent).
+partagé, par défaut sans hook bas niveau (que les produits de sécurité des postes
+signalent). `WINSIGHT_INPUT_HOOK=1` en ajoute un.
 
 - `InputLedger`: mémoire partagée nommée
   (`Local\Winsight.InputLedger.<session>`) qui contient la dernière fenêtre
@@ -528,16 +528,17 @@ La journalisation est forcée sur stderr: stdout est réservé au protocole MCP.
 ## Sécurité à la frontière des outils
 
 Chaque méthode d'outil de `Winsight.Mcp` est encapsulée par
-`ToolSafety.SafeInvoke` (`SafeInvokeAsync` pour l'outil de vision,
+`ToolSafety.SafeInvoke` (`SafeInvokeAsync` pour les outils asynchrones,
 `SafeInvokeContent` pour les outils de capture qui renvoient une image). La
 garde:
 
 - Intercepte toute exception non fatale levée dans le corps de l'outil et
   renvoie un JSON structuré `OperationResult { success: false, error }` que
-  l'agent peut lire pour se rétablir. `SafeInvokeContent` renvoie le même JSON
-  d'échec dans un bloc de texte d'un `CallToolResult` en erreur, si bien que la
-  forme de l'erreur est identique qu'un outil renvoie une chaîne ou un contenu
-  riche (texte plus image en ligne).
+  l'agent peut lire pour se rétablir. Les outils qui renvoient une chaîne ajoutent
+  `data.code` et `data.cause`. `SafeInvokeContent` ne renvoie que `success` et
+  `error`, dans un bloc de texte d'un `CallToolResult` en erreur.
+- Relance une annulation demandée par le client, pour que l'appel se termine comme
+  annulé au lieu de renvoyer un échec.
 - Reproduit l'exception d'origine (avec la pile complète) sur **stderr** pour
   qu'une personne qui s'attache au processus hôte puisse voir ce qui s'est
   passé. Stdout reste réservé au trafic du protocole MCP.
@@ -564,8 +565,9 @@ optionnelles avant l'exécution de tout outil à portée de processus:
 `WINSIGHT_ALLOWED_PROCESS_IDS`, `WINSIGHT_ALLOWED_PROCESS_NAMES`, et
 `WINSIGHT_ALLOWED_EXECUTABLES` pour `launch_app`.
 `ToolAccessPolicy.GuardMutation` contrôle chaque outil qui modifie l'écran:
-d'abord l'aperçu en simulation, puis le refus au titre de la priorité à
-l'utilisateur. Les outils CDP exigent aussi que le port demandé soit une socket
+d'abord l'aperçu en simulation, puis le refus d'une session verrouillée
+(`session_locked`), puis le refus au titre de la priorité à l'utilisateur
+(`user_active`). Les outils CDP exigent aussi que le port demandé soit une socket
 en écoute appartenant à un processus WebView2 découvert sous le processus hôte
 autorisé, si bien qu'un port de boucle locale brut ne suffit pas à contourner
 la politique de processus. `WINSIGHT_DRY_RUN` bloque les outils MCP qui
@@ -639,10 +641,10 @@ réparables de haut niveau partagent la même forme de données: `code`, `cause`
   un besoin concret apparaît plus tard.
 - L'instrumentation par injection dans le processus (injection de DLL,
   MinHook).
-- Les hooks de saisie bas niveau (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) dans le
-  serveur. L'activité de l'utilisateur est plutôt attribuée par le temps via le
-  registre des saisies; le hook clavier du laboratoire WPF est une cible de
-  test, pas une partie de Winsight.
+- Les hooks de saisie bas niveau (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) par défaut.
+  L'activité de l'utilisateur est attribuée par le temps via le registre des
+  saisies; le hook installé par `WINSIGHT_INPUT_HOOK` est facultatif. Le hook
+  clavier du laboratoire WPF est une cible de test, pas une partie de Winsight.
 - La projection de coordonnées compatible DPI pour les configurations
   multi-écrans.
 - Le hook D3D11 `Present` pour capturer les surfaces qu'UIA ne voit pas.
