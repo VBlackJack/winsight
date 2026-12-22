@@ -88,7 +88,8 @@ public sealed partial class ActionInvoker
         bool windowRelative = true,
         bool allowOutOfWindow = false,
         bool focusWindow = false,
-        int? settleMs = null)
+        int? settleMs = null,
+        WindowIdentity? expectedWindow = null)
     {
         if ((PointerDispatch.ValidateScroll(notches) ?? PointerDispatch.ValidateSettle(settleMs)) is { } invalid)
         {
@@ -102,7 +103,7 @@ public sealed partial class ActionInvoker
         lock (DesktopInputGate)
         {
             return PointActionCore(
-                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, null, focusWindow,
+                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, expectedWindow, focusWindow,
                 (point, revalidate) => PointerDispatch.Scroll(point, notches, horizontal, settleMs, revalidate, integrity: integrity));
         }
     }
@@ -121,7 +122,8 @@ public sealed partial class ActionInvoker
         bool windowRelative = true,
         bool allowOutOfWindow = false,
         bool focusWindow = false,
-        int? settleMs = null)
+        int? settleMs = null,
+        WindowIdentity? expectedWindow = null)
     {
         if ((PointerDispatch.ValidateHold(holdMs) ?? PointerDispatch.ValidateSettle(settleMs)) is { } invalid)
         {
@@ -135,7 +137,7 @@ public sealed partial class ActionInvoker
         lock (DesktopInputGate)
         {
             return PointActionCore(
-                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, null, focusWindow,
+                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, expectedWindow, focusWindow,
                 (point, revalidate) => PointerDispatch.Hover(point, holdMs, settleMs, revalidate, integrity: integrity));
         }
     }

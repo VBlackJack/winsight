@@ -758,6 +758,18 @@ masquée pour que le clic l'atteigne.
 | `allowOutOfWindow` | bool   | non    | Avec `coordinateSpace=screen`, autorise des points hors des limites de la fenêtre cible. Défaut false. |
 | `focusWindow`     | bool    | non    | Amène la fenêtre cible au premier plan et vérifie qu'elle détient le premier plan avant la validation du point. Défaut false. |
 | `settleMs`        | int?    | non    | Millisecondes pendant lesquelles le pointeur reste sur le point avant l'appui, de 0 à 2000. Défaut 150. |
+| `captureId`       | string? | non    | `captureId` d'une capture `capture_screenshot` réduite ou recadrée: `x,y` sont alors des pixels de cette image |
+
+**Pixels d'une capture allégée**: avec `captureId`, le serveur convertit `x,y`
+(le centre de ce pixel d'image) en coordonnées de fenêtre et envoie l'entrée à
+la fenêtre capturée, même si elle s'est déplacée. Refusé, sans rien envoyer:
+`coordinateSpace=screen` (`invalid_arguments`); un pixel hors de l'image
+(`point_out_of_bounds`, `data.width` / `data.height` de l'image);
+`capture_unknown` quand l'identifiant est inconnu ou expiré (les 64 dernières
+captures sont conservées, par serveur); `capture_stale` quand la capture ne
+décrit plus la cible, avec `data.reason` `window_closed`, `process_changed`,
+`window_resized` ou `window_title` (`windowTitle` fourni et ne correspondant pas
+à la fenêtre capturée). Les deux portent `data.code` et `data.captureId`.
 
 `coordinateSpace=window` interprète `x,y` dans l'espace de coordonnées de la
 fenêtre cible, avec la **même origine qu'une capture d'écran de la fenêtre
@@ -837,7 +849,7 @@ Tourne la molette de la souris, ou laisse le pointeur au repos, à une
 coordonnée, pour les listes, les canevas et les effets de survol que UI
 Automation ne peut pas atteindre. Les deux prennent les paramètres de
 `click_point` sauf `clickStyle` (`x`, `y`, `windowTitle`, `coordinateSpace`,
-`allowOutOfWindow`, `focusWindow`, `settleMs`, `processId`) et effectuent les
+`allowOutOfWindow`, `focusWindow`, `settleMs`, `captureId`, `processId`) et effectuent les
 mêmes vérifications: le point doit atteindre une fenêtre cible visible, et le
 pointeur s'y stabilise et sa position est relue avant toute autre opération.
 
@@ -1518,6 +1530,15 @@ noir.
 | `mainWindow`  | bool   | non         | Capture la fenêtre principale du processus même quand un dialogue ou une surcouche la recouvre; ignoré avec `windowTitle` |
 | `captureSource` | string | non       | `window` (défaut, `PrintWindow` sur un HWND) ou `screen` (rectangle du bureau composé par DWM correspondant aux bornes de la fenêtre cible, faisant apparaître les menus, listes déroulantes et info-bulles flottants tout en conservant des coordonnées relatives à la fenêtre pour `click_point`) |
 | `allowOccluded` | bool | non         | Avec `captureSource="screen"`, autorise la capture même si une fenêtre d'un autre processus recouvre la cible (`false` par défaut). Les fenêtres réduites, masquées ou cachées restent refusées. |
+| `scale`       | number | non         | Échelle de l'image, de 0.1 à 1 (défaut 1), réduction de haute qualité de l'image écrite et renvoyée |
+| `region`      | object | non         | `{ x, y, width, height }` en pixels de fenêtre, à l'intérieur de la fenêtre. Défaut: la fenêtre entière |
+
+**Captures allégées**: avec `scale` inférieur à 1 ou une `region`, `width` et
+`height` sont la taille en pixels de l'image, et le résultat ajoute `scale`,
+`region`, `captureId` et une phrase `hint`. Les pixels d'une telle image ne sont
+**pas** des coordonnées de fenêtre: passez `captureId` avec `x`,`y` à
+`click_point`, `hover_point` ou `scroll_point`. Une capture pleine taille n'a
+aucun de ces champs.
 
 **Chemin de sortie**: `outputPath` doit se terminer par `.png`
 (`output_path_not_png`), et un fichier existant non vide qui n'est pas une image
@@ -2231,6 +2252,7 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `foreground_rejects_synthetic_input` | Échecs d'entrée pointeur | Le déplacement n'a pas été appliqué et soit la sonde `SetCursorPos` a renvoyé `FALSE` avec `GetLastError() == 0`, soit le processus au premier plan figure dans `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` (par exemple VMware Workstation lorsqu'une VM allumée est affichée dans l'onglet actif; l'interface hôte VMware sans VM en cours dans l'onglet actif accepte les entrées synthétiques). |
 | `warning` (`foreground_may_reject_synthetic_input`) | `send_key_chord`, `type_keys`, repli clavier de `type_text` | Avertissement non bloquant joint aux résultats clavier réussis quand le processus au premier plan figure dans `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS`. |
 | `output_path_not_png` / `output_path_not_overwritten` | `capture_screenshot`, étape `screenshot` de `run_steps` | `outputPath` ne se termine pas par `.png`, ou désigne un fichier existant non vide qui n'est pas un PNG. Rien n'est capturé ni écrit. |
+| `capture_unknown` / `capture_stale` | `click_point`, `hover_point`, `scroll_point` avec `captureId` | L'identifiant de capture est inconnu ou expiré, ou la fenêtre, sa taille ou son processus ont changé. Recapturez. Rien n'est envoyé. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` capture le rectangle du bureau composé par DWM aux bornes de la fenêtre cible (incluant popups, menus et info-bulles flottants avec coordonnées relatives à la fenêtre); refusé si la fenêtre n'est pas visible ou est recouverte par un autre processus sauf avec `allowOccluded=true`. `ScreenshotResult.captureSource` indique le mode utilisé. Seul le cadre étendu DWM est copié (les bandes de bordure de redimensionnement restent transparentes; l'image garde la taille du rectangle de la fenêtre), avec repli sur le rectangle complet quand le cadre est indisponible. |
 | `warning` (`region_uniform`) | `capture_screenshot`, `capture_scene`, `read_text_visually` | Présent quand la zone capturée ou lue est d'une seule couleur (échantillonnage): vérifiez l'application (session périmée ou déconnectée) avant de conclure que rien n'est affiché. Une fenêtre légitimement vide le déclenche aussi. Joint par `" | "` quand un autre avertissement s'applique. |
 | `warning` (`ocr_language_fallback`), `requestedLanguage` | `read_text_visually` | La langue OCR demandée n'était pas installée et un reconnaisseur de la même écriture a été utilisé; `language` est celui qui a servi. |

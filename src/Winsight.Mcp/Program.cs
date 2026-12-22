@@ -99,6 +99,7 @@ public static class Program
         services.AddSingleton<UiEventWatcher>();
         services.AddSingleton<ManagedStateReader>();
         services.AddSingleton<WindowCapture>();
+        services.AddSingleton<CaptureStore>();
         services.AddSingleton<StepRunner>();
         services.AddSingleton<WebView2Detector>();
         services.AddSingleton<DiagnosticsObserver>();

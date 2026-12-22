@@ -713,6 +713,18 @@ on it.
 | `allowOutOfWindow` | bool   | no       | With `coordinateSpace=screen`, allow points outside the target window bounds. Default false. |
 | `focusWindow`     | bool    | no       | Raise the target window and verify it owns the foreground before the point is validated. Default false. |
 | `settleMs`        | int?    | no       | Milliseconds the pointer rests on the point before the press, 0 to 2000. Default 150. |
+| `captureId`       | string? | no       | `captureId` of a scaled or cropped `capture_screenshot`: `x,y` are then pixels of that image |
+
+**Pixels of a smaller capture** - with `captureId`, the server converts `x,y`
+(the center of that image pixel) into window coordinates and sends the input to
+the captured window, even if it has moved. Refused, with nothing sent:
+`coordinateSpace=screen` (`invalid_arguments`); a pixel outside the image
+(`point_out_of_bounds`, `data.width` / `data.height` of the image);
+`capture_unknown` when the id is unknown or expired (the last 64 captures are
+kept, per server); `capture_stale` when the capture no longer describes the
+target, with `data.reason` `window_closed`, `process_changed`,
+`window_resized` or `window_title` (`windowTitle` given and not matching the
+captured window). Both carry `data.code` and `data.captureId`.
 
 `coordinateSpace=window` interprets `x,y` in the target window's coordinate
 space, the **same origin as a full-window screenshot**, so the `x,y` returned
@@ -784,7 +796,7 @@ the window size, so the agent can correct the coordinate.
 Turn the mouse wheel, or rest the pointer, at a coordinate, for lists, canvases
 and hover effects that UI Automation cannot reach. Both take the `click_point`
 parameters except `clickStyle` (`x`, `y`, `windowTitle`, `coordinateSpace`,
-`allowOutOfWindow`, `focusWindow`, `settleMs`, `processId`) and run the same
+`allowOutOfWindow`, `focusWindow`, `settleMs`, `captureId`, `processId`) and run the same
 checks: the point must reach a visible target window, and the pointer settles
 on it and is read back before anything else happens.
 
@@ -1427,6 +1439,14 @@ result is often a black rectangle.
 | `mainWindow`  | bool   | no       | Capture the process main window even when a dialog or overlay is on top of it; ignored with `windowTitle` |
 | `captureSource` | string | no     | `window` (default, `PrintWindow` on one HWND) or `screen` (DWM-composited desktop rectangle of the target window bounds, so floating popups, menus, dropdowns, and tooltips appear while keeping window-relative coordinates for `click_point`) |
 | `allowOccluded` | bool | no       | When `captureSource="screen"`, allow capturing even when another process window occludes the target window (default `false`). Minimized, cloaked, or hidden targets are still refused. |
+| `scale`       | number | no       | Image scale, 0.1 to 1 (default 1), high-quality downscale of the image written and returned |
+| `region`      | object | no       | `{ x, y, width, height }` in window pixels, inside the window. Default: the whole window |
+
+**Smaller captures** - with `scale` below 1 or a `region`, `width` and `height`
+are the pixel size of the image, and the result adds `scale`, `region`,
+`captureId` and a one-sentence `hint`. Pixels of such an image are **not** window
+coordinates: pass `captureId` with `x`,`y` to `click_point`, `hover_point` or
+`scroll_point`. A full-size capture has none of these fields.
 
 **Output path** - `outputPath` must end in `.png` (`output_path_not_png`), and an
 existing non-empty file that is not a PNG image is never overwritten
@@ -2100,6 +2120,7 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `foreground_rejects_synthetic_input` | Pointer input failures | Move was not applied and either a `SetCursorPos` probe returned `FALSE` with `GetLastError() == 0` or the foreground process is listed in `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` (for example VMware Workstation while a powered-on VM is shown in the active tab; VMware host UI with no running VM in the active tab accepts synthetic input). |
 | `warning` (`foreground_may_reject_synthetic_input`) | `send_key_chord`, `type_keys`, `type_text` keyboard fallback | Non-blocking warning attached to successful keyboard results when the foreground process is listed in `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS`. |
 | `output_path_not_png` / `output_path_not_overwritten` | `capture_screenshot`, `run_steps` `screenshot` step | `outputPath` does not end in `.png`, or names an existing non-empty file that is not a PNG. Nothing is captured or written. |
+| `capture_unknown` / `capture_stale` | `click_point`, `hover_point`, `scroll_point` with `captureId` | The capture id is unknown or expired, or the window, its size or its process changed. Capture again. Nothing is sent. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` captures the DWM-composited desktop rectangle of the target window bounds (showing floating popups, menus, and tooltips while preserving window-relative coordinates); refused when not visible or occluded by another process unless `allowOccluded=true`. `ScreenshotResult.captureSource` reports the mode used. Only the DWM extended frame is copied (resize-border strips stay transparent; the image keeps the window-rectangle size), falling back to the full rectangle when the frame is unavailable. |
 | `warning` (`region_uniform`) | `capture_screenshot`, `capture_scene`, `read_text_visually` | Present when the captured or read area is a single color (sampled): check the application (stale or disconnected session) before concluding nothing is displayed. A legitimately blank window also triggers it. Joined with `" | "` when another warning applies. |
 | `warning` (`ocr_language_fallback`), `requestedLanguage` | `read_text_visually` | The requested OCR language was not installed and a recognizer of the same script was used; `language` is the one used. |

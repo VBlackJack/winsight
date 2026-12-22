@@ -45,7 +45,10 @@ public sealed class WindowCapture
     /// Capture a process window. Without <paramref name="windowTitle"/> this is
     /// the topmost window that is not a transient overlay (an open tooltip or
     /// menu is skipped), or the process main window when
-    /// <paramref name="mainWindow"/> is set.
+    /// <paramref name="mainWindow"/> is set. A <paramref name="region"/> (window
+    /// coordinates) or a <paramref name="scale"/> below 1 shrinks the image; the
+    /// result then names both, since its pixels are no longer window coordinates.
+    /// The output path must be a new, empty or PNG file named *.png.
     /// </summary>
     public ScreenshotResult Capture(
         int processId,
@@ -53,9 +56,15 @@ public sealed class WindowCapture
         string? windowTitle = null,
         bool mainWindow = false,
         CaptureSource captureSource = CaptureSource.Window,
-        bool allowOccluded = false)
+        bool allowOccluded = false,
+        WindowRegion? region = null,
+        double scale = CaptureImage.FullScale)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        if (CaptureImage.ValidateScale(scale) is { } scaleError)
+        {
+            throw new ArgumentException(scaleError, nameof(scale));
+        }
         PngOutput.Validate(outputPath);
 
         IntPtr hwnd = ResolveWindowHandle(
@@ -75,6 +84,11 @@ public sealed class WindowCapture
         {
             throw new InvalidOperationException(
                 $"Window has invalid dimensions: {width}x{height}.");
+        }
+
+        if (WindowRegion.Validate(region, width, height) is { } regionError)
+        {
+            throw new ArgumentException(regionError, nameof(region));
         }
 
         if (captureSource == CaptureSource.Screen)
@@ -102,18 +116,25 @@ public sealed class WindowCapture
             using var graphics = Graphics.FromImage(bitmap);
             CaptureWindowHwnd(graphics, hwnd);
         }
+        bool reduced = region is not null || scale < CaptureImage.FullScale;
+        WindowRegion used = region ?? new WindowRegion(0, 0, width, height);
+        evaluated.Intersect(new Rectangle(used.X, used.Y, used.Width, used.Height));
         string? warning = CaptureWarnings.EvaluateUniform(bitmap, evaluated);
 
-        PngOutput.Write(outputPath, stream => bitmap.Save(stream, ImageFormat.Png));
+        using Bitmap? shrunk = reduced ? CaptureImage.Render(bitmap, used, scale) : null;
+        Bitmap image = shrunk ?? bitmap;
+        PngOutput.Write(outputPath, stream => image.Save(stream, ImageFormat.Png));
 
         return new ScreenshotResult(
             Path: outputPath,
-            Width: width,
-            Height: height,
+            Width: image.Width,
+            Height: image.Height,
             CapturedAtUtc: DateTime.UtcNow,
             Window: new WindowIdentity(processId, hwnd.ToInt64(), windowBounds),
             CaptureSource: CaptureSourceParser.ToWireValue(captureSource),
-            Warning: warning);
+            Warning: warning,
+            Scale: reduced ? scale : null,
+            Region: reduced ? used : null);
     }
 
     private static WindowBounds? ReadDwmFrame(IntPtr hwnd)
