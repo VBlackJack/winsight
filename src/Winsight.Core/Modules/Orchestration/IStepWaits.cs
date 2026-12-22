@@ -44,5 +44,5 @@ internal interface IStepWaits
 
     Bitmap CaptureReference(int processId, BatchStep wait);
 
-    OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative);
+    OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow);
 }

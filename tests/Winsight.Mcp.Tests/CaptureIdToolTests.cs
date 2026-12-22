@@ -20,6 +20,7 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Orchestration;
 using Winsight.Mcp.Serialization;
 using Winsight.Mcp.Tools;
 using Xunit;
@@ -147,6 +148,24 @@ public sealed class CaptureIdToolTests
 
         services.Should().ContainSingle(service => service.ServiceType == typeof(CaptureStore))
             .Which.Lifetime.Should().Be(ServiceLifetime.Singleton);
+    }
+
+    [Fact]
+    public void The_hosted_step_runner_reads_the_hosted_capture_store()
+    {
+        ServiceCollection services = new();
+        services.AddLogging();
+        Program.RegisterServices(services);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        // No such window: a runner holding this store finds the id and calls it stale.
+        string id = provider.GetRequiredService<CaptureStore>().Add(Scaled());
+
+        BatchResult result = provider.GetRequiredService<StepRunner>().Run(
+            [new BatchStep("click_point", ProcessId: ProcessId, X: 1, Y: 1, CaptureId: id)],
+            defaultProcessId: null, stopOnError: true, dryRun: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Steps[0].Error.Should().StartWith("capture_stale:");
     }
 
     [Fact]

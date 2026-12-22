@@ -150,7 +150,7 @@ public sealed class CallCapTests
         public System.Drawing.Bitmap CaptureReference(int processId, BatchStep wait) =>
             throw new NotSupportedException();
 
-        public OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative) =>
+        public OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow) =>
             throw new NotSupportedException();
     }
 }

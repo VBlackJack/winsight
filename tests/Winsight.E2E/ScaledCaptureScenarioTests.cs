@@ -19,6 +19,7 @@ using ModelContextProtocol.Protocol;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.ManagedState;
+using Winsight.Core.Modules.Orchestration;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Mcp;
 using Winsight.Mcp.Tools;
@@ -79,11 +80,19 @@ public class ScaledCaptureScenarioTests
 
             using JsonDocument clicked = JsonDocument.Parse(click);
             clicked.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(click);
+            // The same pixel, sent through a batch.
+            StepRunner runner = new(
+                new ActionInvoker(), new ElementWaiter(), new ElementStateReader(), new WindowCapture(), captures);
+            BatchResult batch = runner.Run(
+                [new BatchStep("click_point", X: imageX, Y: imageY, FocusWindow: true, CaptureId: captureId)],
+                process.Id, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
+            batch.Success.Should().BeTrue(batch.Steps[0].Error);
+
             // Allow the UI thread to flush the binding update before reading state.
             Thread.Sleep(250);
             OperationResult state = new ManagedStateReader().Read(process.Id, CounterTypeName, CounterFieldName);
             state.Success.Should().BeTrue(state.Error);
-            state.Data.Should().Be(1);
+            state.Data.Should().Be(2);
         }
         finally
         {

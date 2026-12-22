@@ -1423,7 +1423,7 @@ facultatif, renvoyé tel quel dans le journal.
 | `action`      | Correspond à         | Champs propres à l'étape                                       |
 | ------------- | -------------------- | -------------------------------------------------------------- |
 | `click`       | `click_element`      | `clickStyle`                                                   |
-| `click_point` | `click_point`        | `x`, `y`, `clickStyle`, `coordinateSpace`, `allowOutOfWindow`, `focusWindow`, `settleMs` |
+| `click_point` | `click_point`        | `x`, `y`, `clickStyle`, `coordinateSpace`, `allowOutOfWindow`, `focusWindow`, `settleMs`, `captureId` |
 | `type`        | `type_text`          | `text`, `focusWindow`                                          |
 | `scroll_point` | `scroll_point`     | `x`, `y`, `delta`, `horizontal`, et les champs de `click_point` sauf `clickStyle` |
 | `hover_point` | `hover_point`        | `x`, `y`, `holdMs`, et les champs de `click_point` sauf `clickStyle` |
@@ -1436,7 +1436,16 @@ facultatif, renvoyé tel quel dans le journal.
 | `wait_visual_stable` | `wait_for_visual_stable` | `region`, `threshold`, `localThreshold`, `stableComparisons`, `timeoutMs`, `pollIntervalMs` |
 | `assert`      | `assert_element`     | `operator`, `expectedValue`: verdict immédiat; une assertion en échec fait échouer l'étape. L'opérateur `text_visible` lit `expectedValue` par OCR dans `region` |
 | `get_state`   | `get_element_state`  | (localisateur uniquement)                                      |
-| `screenshot`  | `capture_screenshot` | `outputPath` (un chemin horodaté par défaut est utilisé s'il est omis) |
+| `screenshot`  | `capture_screenshot` | `outputPath` (un chemin horodaté par défaut est utilisé s'il est omis), `scale`, `region` |
+
+**Captures allégées dans un lot**: les étapes `click_point`, `scroll_point` et
+`hover_point` acceptent `captureId`, avec la même conversion et les mêmes refus
+que [`click_point`](#click_point). Il est résolu au moment où l'étape
+s'exécute, donc une fenêtre déplacée par une étape précédente est suivie; une
+exécution à blanc le valide aussi. Une étape `screenshot` accepte `scale` et
+`region` et renvoie un `captureId` dans ses données. Cet identifiant sert à un
+appel ultérieur: une étape ne peut pas désigner une capture prise plus tôt dans
+le même lot.
 
 Une étape `wait_visual_change` qui suit une étape modifiant l'écran compare
 avec une capture que l'exécuteur prend juste avant cette étape: un

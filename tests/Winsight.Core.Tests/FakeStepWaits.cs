@@ -36,9 +36,13 @@ internal sealed class FakeStepWaits : IStepWaits
 
     public Func<Bitmap> Reference { get; set; } = () => new Bitmap(1, 1);
 
-    public static StepRunner Runner(IStepWaits waits) =>
+    public BatchStep? Hovered { get; private set; }
+
+    public WindowIdentity? HoveredWindow { get; private set; }
+
+    public static StepRunner Runner(IStepWaits waits, CaptureStore? captures = null) =>
         new(new ActionInvoker(), new ElementWaiter(), new ElementStateReader(), new WindowCapture(),
-            new NoForeground(), waits, () => null, () => null);
+            new NoForeground(), waits, () => null, () => null, captures);
 
     public OperationResult Element(
         int processId,
@@ -75,8 +79,11 @@ internal sealed class FakeStepWaits : IStepWaits
 
     public Bitmap CaptureReference(int processId, BatchStep wait) => Reference();
 
-    public OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative)
+    public OperationResult HoverPoint(
+        int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow)
     {
+        Hovered = step;
+        HoveredWindow = expectedWindow;
         HoldMs = step.HoldMs;
         return Run("hover_point");
     }

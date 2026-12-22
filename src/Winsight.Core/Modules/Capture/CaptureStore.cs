@@ -18,6 +18,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
 
 namespace Winsight.Core.Modules.Capture;
@@ -50,6 +51,9 @@ public sealed class CaptureStore
     public const string StaleCode = "capture_stale";
     public const string UnknownCode = "capture_unknown";
 
+    private const string Hint =
+        "Pixels of this image are not window coordinates: pass captureId with x and y to click_point, " +
+        "hover_point or scroll_point.";
     private const string ClosedReason = "window_closed";
     private const string ProcessReason = "process_changed";
     private const string SizeReason = "window_resized";
@@ -66,6 +70,52 @@ public sealed class CaptureStore
     }
 
     internal CaptureStore(ICaptureWindowProbe probe) => _probe = probe;
+
+    /// <summary>
+    /// Give a scaled or cropped capture an id and say why it is needed; a
+    /// full-size capture is returned as it is.
+    /// </summary>
+    public static ScreenshotResult Remember(ScreenshotResult capture, CaptureStore? captures)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+        return capture.Region is null || captures is null
+            ? capture
+            : capture with { CaptureId = captures.Add(capture), Hint = Hint };
+    }
+
+    /// <summary>
+    /// The captureId rule of every point input: with an id, x and y are pixels
+    /// of that capture, translated here, and the input is pinned to the captured
+    /// window. Without one, nothing changes. Returns the refusal, or null.
+    /// </summary>
+    public static OperationResult? Apply(
+        string? captureId, CaptureStore? captures, int processId, bool windowRelative, string? windowTitle,
+        ref int x, ref int y, out WindowIdentity? capturedWindow)
+    {
+        capturedWindow = null;
+        if (captureId is null)
+        {
+            return null;
+        }
+        if (!windowRelative)
+        {
+            return OperationResult.FailureWith(
+                "captureId gives image pixels: it cannot be combined with coordinateSpace=screen. Nothing was sent.",
+                new { code = FailureClassifier.InvalidArgumentsCode });
+        }
+        // A host always registers the store; without one no id can be known.
+        if (captures is null)
+        {
+            return Unknown(captureId);
+        }
+        if (!captures.TryResolvePoint(
+                captureId, processId, x, y, windowTitle, out CapturedPoint point, out OperationResult? refusal))
+        {
+            return refusal;
+        }
+        (x, y, capturedWindow) = (point.X, point.Y, point.Window);
+        return null;
+    }
 
     /// <summary>Remember a scaled or cropped capture and return its id; the oldest one is dropped when full.</summary>
     public string Add(ScreenshotResult capture)
@@ -114,9 +164,7 @@ public sealed class CaptureStore
         }
         if (entry is null)
         {
-            refusal = OperationResult.FailureWith(
-                $"{UnknownCode}: captureId is unknown or expired. Capture again. Nothing was sent.",
-                new { code = UnknownCode, captureId });
+            refusal = Unknown(captureId);
             return false;
         }
         if (!WindowPointMapper.Contains(entry.ImageWidth, entry.ImageHeight, x, y))
@@ -146,6 +194,11 @@ public sealed class CaptureStore
         refusal = null;
         return true;
     }
+
+    private static OperationResult Unknown(string captureId) =>
+        OperationResult.FailureWith(
+            $"{UnknownCode}: captureId is unknown or expired. Capture again. Nothing was sent.",
+            new { code = UnknownCode, captureId });
 
     private static string? StaleReason(Entry entry, CaptureWindowState? state, int processId, string? windowTitle)
     {

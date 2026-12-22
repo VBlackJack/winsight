@@ -74,4 +74,8 @@ public sealed record BatchStep(
     string? OutputPath = null,
     // wait with condition child_count.
     int? ExpectedCount = null,
-    string? ChildControlType = null);
+    string? ChildControlType = null,
+    // screenshot: image scale, 0.1 to 1 (region above crops it).
+    double? Scale = null,
+    // click_point / scroll_point / hover_point: x and y are pixels of that capture.
+    string? CaptureId = null);

@@ -17,7 +17,6 @@ using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
-using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Mcp.Serialization;
 
@@ -401,40 +400,11 @@ public static class InvokeActionTool
         return true;
     }
 
-    /// <summary>
-    /// With a captureId, x and y are pixels of that capture: translate them and
-    /// pin the input to the captured window. Without one, nothing changes.
-    /// </summary>
     internal static OperationResult? ApplyCapture(
         string? captureId, CaptureStore? captures, int processId, bool windowRelative, string? windowTitle,
-        ref int x, ref int y, out WindowIdentity? capturedWindow)
-    {
-        capturedWindow = null;
-        if (captureId is null)
-        {
-            return null;
-        }
-        if (!windowRelative)
-        {
-            return OperationResult.FailureWith(
-                "captureId gives image pixels: it cannot be combined with coordinateSpace=screen. Nothing was sent.",
-                new { code = FailureClassifier.InvalidArgumentsCode });
-        }
-        // A host always registers the store; without one no id can be known.
-        if (captures is null)
-        {
-            return OperationResult.FailureWith(
-                $"{CaptureStore.UnknownCode}: captureId is unknown or expired. Capture again. Nothing was sent.",
-                new { code = CaptureStore.UnknownCode, captureId });
-        }
-        if (!captures.TryResolvePoint(
-                captureId, processId, x, y, windowTitle, out CapturedPoint point, out OperationResult? refusal))
-        {
-            return refusal;
-        }
-        (x, y, capturedWindow) = (point.X, point.Y, point.Window);
-        return null;
-    }
+        ref int x, ref int y, out WindowIdentity? capturedWindow) =>
+        CaptureStore.Apply(
+            captureId, captures, processId, windowRelative, windowTitle, ref x, ref y, out capturedWindow);
 
     private static string Serialize(OperationResult result) => JsonSerializer.Serialize(result, JsonOptions.Default);
 

@@ -1335,7 +1335,7 @@ in the journal.
 | `action`      | Maps to              | Step-specific fields                                            |
 | ------------- | -------------------- | -------------------------------------------------------------- |
 | `click`       | `click_element`      | `clickStyle`                                                   |
-| `click_point` | `click_point`        | `x`, `y`, `clickStyle`, `coordinateSpace`, `allowOutOfWindow`, `focusWindow`, `settleMs` |
+| `click_point` | `click_point`        | `x`, `y`, `clickStyle`, `coordinateSpace`, `allowOutOfWindow`, `focusWindow`, `settleMs`, `captureId` |
 | `type`        | `type_text`          | `text`, `focusWindow`                                          |
 | `scroll_point` | `scroll_point`     | `x`, `y`, `delta`, `horizontal`, and the `click_point` fields except `clickStyle` |
 | `hover_point` | `hover_point`        | `x`, `y`, `holdMs`, and the `click_point` fields except `clickStyle` |
@@ -1348,7 +1348,15 @@ in the journal.
 | `wait_visual_stable` | `wait_for_visual_stable` | `region`, `threshold`, `localThreshold`, `stableComparisons`, `timeoutMs`, `pollIntervalMs` |
 | `assert`      | `assert_element`     | `operator`, `expectedValue`: immediate pass/fail; a failing assert fails the step. Operator `text_visible` reads `expectedValue` with OCR inside `region` |
 | `get_state`   | `get_element_state`  | (locator only)                                                |
-| `screenshot`  | `capture_screenshot` | `outputPath` (a timestamped default is used when omitted)      |
+| `screenshot`  | `capture_screenshot` | `outputPath` (a timestamped default is used when omitted), `scale`, `region` |
+
+**Smaller captures in a batch** - `click_point`, `scroll_point` and `hover_point`
+steps accept `captureId`, with the same conversion and refusals as
+[`click_point`](#click_point). It is resolved when the step runs, so a window
+moved by an earlier step is followed; a dry run validates it too. A `screenshot`
+step accepts `scale` and `region` and returns a `captureId` in its data. That id
+serves a later call: a step cannot refer to a capture taken earlier in the same
+batch.
 
 A `wait_visual_change` step that follows a screen-changing step compares
 against a capture the runner takes just before that step, so a change faster

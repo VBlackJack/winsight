@@ -37,7 +37,8 @@ public static class RunStepsTool
                  "'click' (clickStyle), " +
                  "'click_point' (x, y, clickStyle, coordinateSpace, allowOutOfWindow, focusWindow, settleMs), " +
                  "'scroll_point' (x, y, delta in wheel notches, horizontal, plus the click_point fields), " +
-                 "'hover_point' (x, y, holdMs, plus the click_point fields), " +
+                 "'hover_point' (x, y, holdMs, plus the click_point fields); those three point steps take " +
+                 "captureId (x, y are then pixels of that scaled or cropped capture), " +
                  "'type' (text, focusWindow), " +
                  "'type_keys' (text, mode keys|paste, restoreDelayMs, windowTitle) for windows without a UIA " +
                  "element to type into, " +
@@ -54,7 +55,8 @@ public static class RunStepsTool
                  "enabled; see assert_element; operator text_visible reads expectedValue with OCR, in " +
                  "region when given), " +
                  "'get_state' (reads an element's state as an oracle), " +
-                 "'screenshot' (outputPath optional; a timestamped default is used when omitted). " +
+                 "'screenshot' (outputPath optional; a timestamped default is used when omitted; scale and " +
+                 "region shrink it and return a captureId for a later call, not for this batch). " +
                  "Set processId per step, or rely on the batch-level processId default. With " +
                  "stopOnError=true (default) the run stops at the first failing step. Returns a journal: " +
                  "{ success, completed, total, failedAtIndex, steps:[{ index, action, label, success, " +

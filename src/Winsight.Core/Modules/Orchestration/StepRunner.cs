@@ -46,13 +46,15 @@ public sealed class StepRunner
     private readonly Func<SessionLockRefusal?> _sessionLock;
     private readonly Func<YieldRefusal?> _yield;
     private readonly VisualTextReader _text;
+    private readonly CaptureStore? _captures;
 
     public StepRunner(
         ActionInvoker invoker,
         ElementWaiter waiter,
         ElementStateReader stateReader,
-        WindowCapture capture)
-        : this(invoker, waiter, stateReader, capture, NativeForegroundReader.Instance)
+        WindowCapture capture,
+        CaptureStore? captures = null)
+        : this(invoker, waiter, stateReader, capture, NativeForegroundReader.Instance, captures: captures)
     {
     }
 
@@ -64,13 +66,15 @@ public sealed class StepRunner
         IForegroundReader foreground,
         IStepWaits? waits = null,
         Func<SessionLockRefusal?>? sessionLock = null,
-        Func<YieldRefusal?>? yield = null)
+        Func<YieldRefusal?>? yield = null,
+        CaptureStore? captures = null)
     {
         _sessionLock = sessionLock ?? UserActivityPolicy.EvaluateSessionLock;
         _yield = yield ?? UserActivityPolicy.EvaluateYield;
         _invoker = invoker;
         _stateReader = stateReader;
         _capture = capture;
+        _captures = captures;
         _foreground = foreground;
         _waits = waits ?? new LiveStepWaits(invoker, waiter, capture, new VisualWaiter(capture, new VisualDiffer()));
         _text = new VisualTextReader(capture);
@@ -269,6 +273,23 @@ public sealed class StepRunner
             return validationError;
         }
 
+        // Resolved here, not when the batch starts: an earlier step may have moved
+        // the window. Ahead of the dry run, which validates it too.
+        WindowIdentity? captured = null;
+        if (step.CaptureId is not null && IsPointAction(action))
+        {
+            TryCoordinateSpace(step.CoordinateSpace, out bool windowRelative, out _);
+            int x = step.X!.Value;
+            int y = step.Y!.Value;
+            if (CaptureStore.Apply(
+                    step.CaptureId, _captures, pid, windowRelative, step.WindowTitle, ref x, ref y, out captured)
+                is { } refused)
+            {
+                return refused;
+            }
+            step = step with { X = x, Y = y };
+        }
+
         if (dryRun && IsMutatingAction(action))
         {
             return OperationResult.OkWith(new
@@ -293,6 +314,9 @@ public sealed class StepRunner
                 step.HoldMs,
                 step.WindowTitle,
                 step.OutputPath,
+                step.Region,
+                step.Scale,
+                step.CaptureId,
             });
         }
 
@@ -309,9 +333,9 @@ public sealed class StepRunner
         return action switch
         {
             "click" => Click(step, pid),
-            "click_point" => ClickPoint(step, pid),
-            "scroll_point" => ScrollPoint(step, pid),
-            "hover_point" => HoverPoint(step, pid, context),
+            "click_point" => ClickPoint(step, pid, captured),
+            "scroll_point" => ScrollPoint(step, pid, captured),
+            "hover_point" => HoverPoint(step, pid, context, captured),
             "type" => Type(step, pid),
             "type_keys" => TypeKeys(step, pid),
             "key_chord" => KeyChord(step, pid),
@@ -360,13 +384,22 @@ public sealed class StepRunner
                 : OperationResult.Failure(
                     $"assert step has unknown operator \"{step.Operator}\". " +
                     $"Accepted: {AssertionEvaluator.AcceptedOperators}, {VisualTextMatcher.TextVisibleOperator}."),
-            "screenshot" => string.IsNullOrEmpty(step.OutputPath)
-                ? OperationResult.Failure(ScreenshotMissingPath)
-                : null,
+            "screenshot" => ValidateScreenshot(step),
             "hover" or "get_state" => null,
             _ => OperationResult.Failure(
                 $"Unknown action \"{step.Action}\". Accepted: {AcceptedActions}."),
         };
+    }
+
+    private static OperationResult? ValidateScreenshot(BatchStep step)
+    {
+        if (string.IsNullOrEmpty(step.OutputPath))
+        {
+            return OperationResult.Failure(ScreenshotMissingPath);
+        }
+        return CaptureImage.ValidateScale(step.Scale ?? CaptureImage.FullScale) is { } error
+            ? OperationResult.Failure($"screenshot step: {error}")
+            : null;
     }
 
     private static OperationResult? ValidateWait(BatchStep step)
@@ -432,12 +465,12 @@ public sealed class StepRunner
         return PointerDispatch.ValidateScroll(delta) is { } deltaError ? OperationResult.Failure(deltaError) : null;
     }
 
-    private OperationResult ScrollPoint(BatchStep step, int processId)
+    private OperationResult ScrollPoint(BatchStep step, int processId, WindowIdentity? captured)
     {
         TryCoordinateSpace(step.CoordinateSpace, out bool windowRelative, out _);
         return _invoker.ScrollPoint(
             processId, step.X!.Value, step.Y!.Value, step.Delta!.Value, step.Horizontal ?? false, step.WindowTitle,
-            windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs);
+            windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs, captured);
     }
 
     private static VisualWaitOptions FitToBudget(VisualWaitOptions options, StepContext context) =>
@@ -445,14 +478,15 @@ public sealed class StepRunner
             ? options with { TimeoutMs = granted }
             : options;
 
-    private OperationResult HoverPoint(BatchStep step, int processId, StepContext context)
+    private OperationResult HoverPoint(
+        BatchStep step, int processId, StepContext context, WindowIdentity? captured)
     {
         if (step.HoldMs is int hold && context.Fit(hold, hold: true) is int granted)
         {
             step = step with { HoldMs = granted };
         }
         TryCoordinateSpace(step.CoordinateSpace, out bool windowRelative, out _);
-        return _waits.HoverPoint(processId, step, windowRelative);
+        return _waits.HoverPoint(processId, step, windowRelative, captured);
     }
 
     private static OperationResult? ValidateTypeKeys(BatchStep step)
@@ -496,7 +530,7 @@ public sealed class StepRunner
         return _invoker.Click(processId, Locator(step), style, step.WindowTitle);
     }
 
-    private OperationResult ClickPoint(BatchStep step, int processId)
+    private OperationResult ClickPoint(BatchStep step, int processId, WindowIdentity? captured)
     {
         if (step.X is not int x || step.Y is not int y)
         {
@@ -518,6 +552,7 @@ public sealed class StepRunner
             step.WindowTitle,
             windowRelative,
             step.AllowOutOfWindow ?? false,
+            expectedWindow: captured,
             focusWindow: step.FocusWindow ?? false,
             settleMs: step.SettleMs);
     }
@@ -628,8 +663,10 @@ public sealed class StepRunner
         {
             return OperationResult.Failure(ScreenshotMissingPath);
         }
-        ScreenshotResult result = _capture.Capture(processId, step.OutputPath, step.WindowTitle);
-        return OperationResult.OkWith(result);
+        ScreenshotResult result = _capture.Capture(
+            processId, step.OutputPath, step.WindowTitle,
+            region: step.Region, scale: step.Scale ?? CaptureImage.FullScale);
+        return OperationResult.OkWith(CaptureStore.Remember(result, _captures));
     }
 
     private static ElementLocator Locator(BatchStep step) => new(
@@ -677,6 +714,8 @@ public sealed class StepRunner
             $"Unknown coordinateSpace \"{raw}\". Accepted values: window, screen.");
         return false;
     }
+
+    private static bool IsPointAction(string action) => action is "click_point" or "scroll_point" or "hover_point";
 
     private static bool IsMutatingAction(string action) =>
         IsScreenAction(action) || action is "screenshot";
@@ -767,9 +806,11 @@ public sealed class StepRunner
         public Bitmap CaptureReference(int processId, BatchStep wait) =>
             capture.CaptureFrame(processId, wait.WindowTitle, wait.Region).Detach();
 
-        public OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative) =>
+        public OperationResult HoverPoint(
+            int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow) =>
             invoker.HoverPoint(
                 processId, step.X!.Value, step.Y!.Value, step.HoldMs, step.WindowTitle,
-                windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs);
+                windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs,
+                expectedWindow);
     }
 }

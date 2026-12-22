@@ -27,9 +27,6 @@ public static class CaptureScreenshotTool
 {
     private const string ScreenshotPrefix = "screenshot-";
     private const string MediaTypePng = "image/png";
-    private const string CaptureIdHint =
-        "Pixels of this image are not window coordinates: pass captureId with x and y to click_point, " +
-        "hover_point or scroll_point.";
 
     [McpServerTool(Name = "capture_screenshot", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Capture a PNG screenshot of the target process's topmost visible window that is not a " +
@@ -157,10 +154,6 @@ public static class CaptureScreenshotTool
         });
     }
 
-    /// <summary>Give a scaled or cropped capture an id, and say why it is needed.</summary>
     internal static ScreenshotResult Remember(ScreenshotResult screenshot, CaptureStore? captures) =>
-        screenshot.Region is null || captures is null
-            ? screenshot
-            : screenshot with { CaptureId = captures.Add(screenshot), Hint = CaptureIdHint };
-
+        CaptureStore.Remember(screenshot, captures);
 }
