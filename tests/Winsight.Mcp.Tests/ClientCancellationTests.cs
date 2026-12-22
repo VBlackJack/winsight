@@ -40,6 +40,7 @@ public sealed class ClientCancellationTests
     [InlineData("wait_for_visual_change")]
     [InlineData("wait_for_visual_stable")]
     [InlineData("click_and_wait")]
+    [InlineData("type_into_webview")]
     public async Task The_cancellation_token_stays_out_of_the_schema(string tool)
     {
         await using InMemoryServer server = await InMemoryServer.StartAsync();

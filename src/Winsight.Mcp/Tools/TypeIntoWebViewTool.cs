@@ -29,6 +29,7 @@ public static class TypeIntoWebViewTool
     [Description("Type text into an authorized WebView2 page as real key events over the Chrome " +
                  "DevTools Protocol (Input.dispatchKeyEvent). Unlike UIA type_text, this reaches " +
                  "keydown-driven surfaces such as xterm.js terminals embedded in HwndHost. " +
+                 "Emoji are inserted without a key press. " +
                  "Newlines ('\\n') are sent as Enter presses, '\\t' as Tab. The port must come from " +
                  "detect_webview2_endpoints for the session target or explicit hostProcessId; get the " +
                  "targetId from list_cdp_targets.")]
@@ -48,7 +49,8 @@ public static class TypeIntoWebViewTool
                      "WINSIGHT_CDP_TIMEOUT_MS or 10000.")]
         int? timeoutMs = null,
         [Description("Host process id that owns the WebView2 endpoint. Optional; falls back to the session default set by set_target.")]
-        int? hostProcessId = null)
+        int? hostProcessId = null,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvokeAsync(async () =>
         {
@@ -77,14 +79,14 @@ public static class TypeIntoWebViewTool
             }
 
             await using CdpClient client = await CdpClient
-                .ConnectAsync(port, targetId, timeoutMs)
+                .ConnectAsync(port, targetId, timeoutMs, cancellationToken)
                 .ConfigureAwait(false);
             int dispatchedEvents = await client
-                .TypeTextAsync(text, focusSelector)
+                .TypeTextAsync(text, focusSelector, cancellationToken)
                 .ConfigureAwait(false);
             return JsonSerializer.Serialize(
                 OperationResult.OkWith(new { dispatchedEvents }),
                 JsonOptions.Default);
-        });
+        }, cancellationToken: cancellationToken);
     }
 }
