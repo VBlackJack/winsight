@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Reflection;
 using FluentAssertions;
 using Winsight.Core.Modules.Cdp;
 using Xunit;
@@ -100,5 +101,13 @@ public sealed class CdpKeyEventFactoryTests
 
             act.Should().Throw<ArgumentException>().WithMessage($"*position {position}*");
         }
+    }
+
+    // By reflection: this assembly sees internals, a caller of the public factory does not.
+    [Fact]
+    public void The_insert_text_event_type_is_public()
+    {
+        typeof(CdpKeyEventFactory).GetField("InsertText", BindingFlags.Public | BindingFlags.Static)
+            .Should().NotBeNull();
     }
 }

@@ -26,8 +26,11 @@ public static class CdpKeyEventFactory
     private const string KeyDown = "keyDown";
     internal const string KeyUp = "keyUp";
 
-    // Not an Input.dispatchKeyEvent type: the client sends Input.insertText for it.
-    internal const string InsertText = "insertText";
+    /// <summary>
+    /// Event type of a <see cref="CdpKeyEvent"/> that is not a key event: send its
+    /// text with <c>Input.insertText</c>, never with <c>Input.dispatchKeyEvent</c>.
+    /// </summary>
+    public const string InsertText = "insertText";
 
     private const string EnterKey = "Enter";
     private const string EnterCode = "Enter";
