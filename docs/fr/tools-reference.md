@@ -1111,6 +1111,45 @@ nouveau contrôle de celle-ci ; sinon rien n'est enfoncé (`cursor_moved`,
 { "success": true, "data": { "fromX": 2162, "fromY": 410, "toX": 1926, "toY": 410, "moves": 15 } }
 ```
 
+## `select_file_dialog`
+
+Saisit un chemin dans une boîte Windows Ouvrir, Enregistrer ou de choix de
+dossier ouverte par le processus cible, puis la valide.
+
+| Argument | Type | Requis | Description |
+| --- | --- | --- | --- |
+| `filePath` | string | oui | Chemin complet ou nom de fichier, sans caractère de contrôle. |
+| `dialogTitle` | string | non | Partie du titre. Une fenêtre `#32770` l'emporte sur les autres. |
+| `timeoutMs` | int | non | Attente de la fermeture après chaque validation, 1..30000 (5000 par défaut). |
+| `processId` | int | non | À défaut, la cible de `set_target`. |
+
+La boîte est choisie parmi les fenêtres du processus (classe `#32770` en
+priorité), puis désignée par son handle de fenêtre. Deux voies sont essayées :
+
+1. `background` : le champ du nom de fichier est rempli par le pattern Value de
+   UI Automation, relu, puis le bouton de validation est invoqué. Ni focus, ni
+   saisie.
+2. `focused` : seulement si la boîte ne s'est pas fermée. Elle est mise au
+   premier plan ; si la valeur ne peut toujours pas être écrite, le chemin est
+   tapé, et la frappe s'arrête dès que la boîte n'est plus au premier plan. Cette
+   voie est ignorée quand la validation a ouvert une nouvelle boîte (demande de
+   remplacement, erreur).
+
+Un succès porte `method` (`background` ou `focused`), `windowHandle`,
+`dialogTitle`, `filePath`, `closed` et `elapsedMs`. Un échec porte
+`data.code` :
+
+| Code | Signification |
+| --- | --- |
+| `dialog_not_found` | Aucune boîte de fichiers n'est ouverte dans le processus cible. |
+| `filename_not_accepted` | Pas de champ du nom de fichier, focus refusé, ou autre valeur dans le champ. |
+| `foreground_changed` | La boîte n'a pas pu rester au premier plan. |
+| `dialog_still_open` | La boîte ne s'est pas fermée, ou son bouton n'a pas pu être actionné. |
+
+Sauf pour `dialog_not_found`, les données listent aussi `windows` (les fenêtres
+ouvertes par le processus cible) et `currentValue` (le contenu du champ du nom de
+fichier, quand il est lisible).
+
 ## `manage_window`
 
 Déplace, redimensionne, agrandit, réduit ou restaure une fenêtre de premier

@@ -1044,6 +1044,43 @@ was checked again; otherwise nothing is pressed (`cursor_moved`,
 { "success": true, "data": { "fromX": 2162, "fromY": 410, "toX": 1926, "toY": 410, "moves": 15 } }
 ```
 
+## `select_file_dialog`
+
+Enters a path in an open Windows Open, Save or folder dialog of the target
+process and confirms it.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `filePath` | string | yes | Full path or file name, without control characters. |
+| `dialogTitle` | string | no | Title substring. A `#32770` window wins over other matches. |
+| `timeoutMs` | int | no | Wait for the dialog to close after each confirm, 1..30000 (default 5000). |
+| `processId` | int | no | Falls back to `set_target`. |
+
+The dialog is chosen among the process windows (class `#32770` first) and then
+addressed by its window handle. Two routes are tried:
+
+1. `background`: the file name input is set through the UI Automation Value
+   pattern, read back, and the confirm button is invoked. No focus, no input.
+2. `focused`: only if that did not close the dialog. The dialog is brought to the
+   foreground; if the value still cannot be set, the path is typed, and typing
+   stops as soon as the dialog is no longer the foreground window. This route is
+   skipped when the confirm raised a new dialog (overwrite question, error).
+
+A success carries `method` (`background` or `focused`), `windowHandle`,
+`dialogTitle`, `filePath`, `closed` and `elapsedMs`. A failure carries
+`data.code`:
+
+| Code | Meaning |
+| --- | --- |
+| `dialog_not_found` | No file dialog is open in the target process. |
+| `filename_not_accepted` | No file name input, it did not take focus, or it holds another value. |
+| `foreground_changed` | The dialog could not be kept in the foreground. |
+| `dialog_still_open` | The dialog did not close, or its button could not be pressed. |
+
+Except for `dialog_not_found`, the data also lists `windows` (the windows now
+open for the target process) and `currentValue` (the content of the file name
+input, when readable).
+
 ## `manage_window`
 
 Move, resize, maximize, minimize or restore a top-level window of the target
