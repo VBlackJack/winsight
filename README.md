@@ -73,7 +73,7 @@ capabilities under a single tool surface that an LLM can compose:
 | Oracle      | Read private fields and managed state without `InternalsVisibleTo`            | Microsoft.Diagnostics.Runtime (CLRMD)           |
 | Diagnostics | Subscribe to EventCounters, capture EventPipe events (exceptions, telemetry), capture exceptions causally during a batch | Microsoft.Diagnostics.NETCore.Client + TraceEvent |
 | Capture     | Window screenshot via `PrintWindow` + `PW_RENDERFULLCONTENT`, returned inline as an MCP image | Win32 `PrintWindow`                             |
-| WebView2    | Locate embedded WebView2 instances, surface their CDP debugging endpoint      | WMI process tree + TCP listener cross-reference |
+| WebView2    | Locate embedded WebView2 instances, surface their CDP debugging endpoint      | Process tree + TCP listener cross-reference     |
 | Perception  | Visual grounding from a natural-language description (cloud or fully local)   | Anthropic Messages API / local Qwen2.5-VL ONNX  |
 
 ## Status
@@ -358,7 +358,7 @@ For measured model trials and application-specific suites, see
 | `click_and_wait`              | Click and synchronize in one call, returning action/wait/diff feedback |
 | `type_and_assert`             | Type and immediately assert observable state |
 | `get_agent_state`             | Compact target, guardrail, memory, last-failure, and embedded recipe context |
-| `get_session_memory` / `clear_session_memory` | Inspect or reset observed locators and recent repairable failures |
+| `get_session_memory` / `clear_session_memory` | Inspect or reset observed locators, recent repairable failures, and the journal of the last batch |
 | `get_winsight_guide`          | Embedded agent playbook for the preferred loop and repair policy, plus the running build and its registered tools |
 | `observe_scene`               | Expiring observation with `eN` target references, windows, focus, states and supported actions |
 | `act_verified`                | Act once on an `observe_scene` reference and verify an explicit postcondition |

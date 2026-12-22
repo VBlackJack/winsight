@@ -34,7 +34,7 @@ public static partial class AgentExperienceTool
         "4. If timed_out repeats while nobody is touching the machine, inspect get_user_activity diagnostics (cursorMoved, recentInputs, inputKind). Only the human can enable WINSIGHT_INPUT_HOOK=1 (separates hardware from foreign injected input) or WINSIGHT_YIELD_OVERRIDE=1 (logged host-only per-session override) in server environment configuration.",
     ];
     [McpServerTool(Name = "get_session_memory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Return Winsight's session memory: recent observed locators and recent repairable failures.")]
+    [Description("Return Winsight's session memory: recent observed locators, recent repairable failures and lastBatch, the steps of the last batch.")]
     public static string GetSessionMemory(SessionTarget target, SessionMemory memory)
     {
         return ToolSafety.SafeInvoke(() =>
@@ -127,6 +127,7 @@ public static partial class AgentExperienceTool
                         user_active = "call wait_for_user_idle with a real timeout (e.g. idleMs=3000, timeoutMs=30000), then observe_scene, then act; check get_user_activity diagnostics if phantom input persists",
                         session_locked = "the Windows desktop session is locked: unlock the session before dispatching UI input (read-only tools keep working)",
                         foreground_changed = "the batch stopped untouched: wait_for_user_idle, observe_scene, rerun the rest",
+                        batch_cancelled = "cancelled or lost batch: get_agent_state gives memory.lastBatch, the steps that ran; do not rerun them blindly",
                         cursor_moved = "something moved the pointer during the settle: get_user_activity, then retry",
                         move_not_applied = "the pointer never left its start position (not human input): inspect attemptTraces, integrity and inputContext, or call diagnose_pointer",
                         foreground_rejects_synthetic_input = "the foreground host rejects synthetic input (e.g. VMware with a powered-on VM in the active tab): switch tab or foreground window, use UIA patterns, or vmsight for guest input",

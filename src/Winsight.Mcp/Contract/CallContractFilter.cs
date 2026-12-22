@@ -14,6 +14,7 @@
 
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
@@ -34,10 +35,32 @@ internal static class CallContractFilter
     private const string UnknownArgumentCode = "unknown_argument";
     private const string IgnoredArgumentCode = "unknown_argument_ignored";
     private const string JoinedArgumentsCode = "arguments_joined";
+    private const string ArgumentsMember = "arguments";
+    private const string BrokenTextItem = "winsight.brokenText";
 
     public static McpRequestHandler<CallToolRequestParams, CallToolResult> Apply(
         McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
         (context, cancellationToken) => InvokeAsync(next, context, cancellationToken);
+
+    /// <summary>
+    /// Incoming message filter. The SDK fails on half a surrogate pair while it
+    /// reads the call, before any call filter, and answers with a bare protocol
+    /// error. The arguments are set aside here and the call is refused by name.
+    /// </summary>
+    public static McpMessageHandler Screen(McpMessageHandler next) =>
+        (context, cancellationToken) =>
+        {
+            if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.ToolsCall, Params: JsonObject call } &&
+                call[ArgumentsMember] is { } arguments &&
+                ArgumentContract.FindHalfSurrogate(arguments, path: string.Empty) is { } path)
+            {
+                context.Items[BrokenTextItem] = new ContractIssue(
+                    ContractIssueKind.BrokenText, path.Length == 0 ? ArgumentsMember : path, []);
+                call[ArgumentsMember] = new JsonObject();
+            }
+
+            return next(context, cancellationToken);
+        };
 
     private static async ValueTask<CallToolResult> InvokeAsync(
         McpRequestHandler<CallToolRequestParams, CallToolResult> next,
@@ -51,12 +74,18 @@ internal static class CallContractFilter
 
         Stopwatch stopwatch = Stopwatch.StartNew();
         Tool declared = tool.ProtocolTool;
+        if (context.Items.TryGetValue(BrokenTextItem, out object? screened) && screened is ContractIssue broken)
+        {
+            return Refuse(declared.Name, stopwatch.Elapsed, Explain(broken), Details(broken));
+        }
+
         ContractResult check = ArgumentContract.Check(declared.Name, declared.InputSchema, parameters.Arguments);
         bool readOnly = declared.Annotations?.ReadOnlyHint == true;
         ContractIssue? unknown = check.Issues.FirstOrDefault(issue => issue.Kind == ContractIssueKind.UnknownArgument);
-        ContractIssue? refused = readOnly
-            ? check.Issues.FirstOrDefault(issue => issue.Kind == ContractIssueKind.InvalidArgument)
-            : unknown ?? (check.Issues.Count > 0 ? check.Issues[0] : null);
+        ContractIssue? refused = check.Issues.FirstOrDefault(issue => issue.Kind == ContractIssueKind.BrokenText) ??
+            (readOnly
+                ? check.Issues.FirstOrDefault(issue => issue.Kind == ContractIssueKind.InvalidArgument)
+                : unknown ?? (check.Issues.Count > 0 ? check.Issues[0] : null));
         if (refused is not null)
         {
             return Refuse(declared.Name, stopwatch.Elapsed, Explain(refused), Details(refused));
@@ -116,6 +145,11 @@ internal static class CallContractFilter
             return $"Unknown argument '{issue.Path}'.{Hint(issue)} Nothing was executed.";
         }
 
+        if (issue.Kind == ContractIssueKind.BrokenText)
+        {
+            return $"Argument '{issue.Path}' holds half of a surrogate pair. Send whole characters. Nothing was executed.";
+        }
+
         return issue.Received is null
             ? $"Missing required argument '{issue.Path}' ({issue.Expected}). Nothing was executed."
             : $"Argument '{issue.Path}' must be {issue.Expected}, received {issue.Received}. Nothing was executed.";
@@ -133,7 +167,8 @@ internal static class CallContractFilter
         expected = issue.Expected,
         received = issue.Received,
         suggestion = issue.Suggestion,
-        accepted = issue.Accepted,
+        // Broken text has no list of accepted names, and an empty one would say that none is.
+        accepted = issue.Kind == ContractIssueKind.BrokenText ? null : issue.Accepted,
     };
 
     private static string[] Accepted(JsonElement schema) =>

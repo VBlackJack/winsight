@@ -35,7 +35,8 @@ public sealed record StepResult(
 /// <see cref="Exceptions"/> is null unless causal exception capture was requested;
 /// when requested it lists the exceptions the target process threw during the
 /// batch (an empty list means none were observed). <see cref="TimedOut"/> is true
-/// when a batch duration budget was hit before all steps ran.
+/// when a batch duration budget was hit before all steps ran. <see cref="Cancelled"/>
+/// is set only on the partial journal of a batch the caller gave up on.
 /// </summary>
 public sealed record BatchResult(
     bool Success,
@@ -47,7 +48,8 @@ public sealed record BatchResult(
     bool TimedOut = false,
     string? TracePath = null,
     bool DryRun = false,
-    bool ForegroundChanged = false);
+    bool ForegroundChanged = false,
+    bool? Cancelled = null);
 
 public sealed record BatchReplay(
     DateTime CapturedAtUtc,

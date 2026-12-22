@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-using System.Management;
+using System.ComponentModel;
 using System.Runtime.Versioning;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Processes;
 
 namespace Winsight.Core.Modules.WebView2;
 
@@ -23,27 +24,48 @@ public sealed class WebView2Detector
 {
     private const string WebView2ProcessName = "msedgewebview2.exe";
 
+    private readonly ProcessSnapshotSource _snapshot;
+    private readonly Func<int, string?> _readCommandLine;
+    private readonly Func<Dictionary<int, HashSet<int>>> _readListeners;
+
+    public WebView2Detector()
+        : this(ProcessTable.TrySnapshot, ProcessTable.TryReadCommandLine, TcpListenerProcessTable.GetListenerOwnersByPort)
+    {
+    }
+
+    internal WebView2Detector(
+        ProcessSnapshotSource snapshot,
+        Func<int, string?> readCommandLine,
+        Func<Dictionary<int, HashSet<int>>> readListeners)
+    {
+        _snapshot = snapshot;
+        _readCommandLine = readCommandLine;
+        _readListeners = readListeners;
+    }
+
     public IReadOnlyList<WebView2Endpoint> Detect(int hostProcessId)
     {
-        Dictionary<int, List<ProcessSnapshot>> processTree = BuildProcessTree();
-        Dictionary<int, HashSet<int>> listeningPortOwners = TcpListenerProcessTable.GetListenerOwnersByPort();
-        IEnumerable<ProcessSnapshot> descendants = EnumerateDescendants(hostProcessId, processTree);
+        Dictionary<int, List<ProcessTableEntry>> processTree = BuildProcessTree();
+        Dictionary<int, HashSet<int>> listeningPortOwners = _readListeners();
+        IEnumerable<ProcessTableEntry> descendants = EnumerateDescendants(hostProcessId, processTree);
 
         var endpoints = new List<WebView2Endpoint>();
-        foreach (ProcessSnapshot process in descendants)
+        foreach (ProcessTableEntry process in descendants)
         {
             if (!string.Equals(process.Name, WebView2ProcessName, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var port = WebView2CommandLineParser.TryGetDebuggingPort(process.CommandLine);
+            // Read only here: opening every process of the machine would cost for nothing.
+            string? commandLine = _readCommandLine(process.ProcessId);
+            int? port = WebView2CommandLineParser.TryGetDebuggingPort(commandLine);
             endpoints.Add(new WebView2Endpoint(
                 HostProcessId: hostProcessId,
                 WebView2ProcessId: process.ProcessId,
                 RemoteDebuggingPort: port,
                 IsPortListening: IsPortOwnedByProcess(listeningPortOwners, port, process.ProcessId),
-                CommandLine: process.CommandLine ?? string.Empty));
+                CommandLine: commandLine ?? string.Empty));
         }
         return endpoints;
     }
@@ -56,42 +78,29 @@ public sealed class WebView2Detector
         listeningPortOwners.TryGetValue(value, out HashSet<int>? owners) &&
         owners.Contains(processId);
 
-    private static Dictionary<int, List<ProcessSnapshot>> BuildProcessTree()
+    private Dictionary<int, List<ProcessTableEntry>> BuildProcessTree()
     {
-        const string Query = "SELECT ProcessId, ParentProcessId, Name, CommandLine FROM Win32_Process";
-        using var searcher = new ManagementObjectSearcher(Query);
-        var byParent = new Dictionary<int, List<ProcessSnapshot>>();
-        foreach (ManagementBaseObject? item in searcher.Get())
+        if (!_snapshot(out IReadOnlyList<ProcessTableEntry> entries, out int error))
         {
-            using ManagementBaseObject managementObject = item;
-            var snapshot = new ProcessSnapshot(
-                ProcessId: ToInt(managementObject["ProcessId"]),
-                ParentProcessId: ToInt(managementObject["ParentProcessId"]),
-                Name: managementObject["Name"]?.ToString() ?? string.Empty,
-                CommandLine: managementObject["CommandLine"]?.ToString());
+            throw new Win32Exception(error);
+        }
 
-            if (!byParent.TryGetValue(snapshot.ParentProcessId, out List<ProcessSnapshot>? list))
+        Dictionary<int, List<ProcessTableEntry>> byParent = [];
+        foreach (ProcessTableEntry entry in entries)
+        {
+            if (!byParent.TryGetValue(entry.ParentProcessId, out List<ProcessTableEntry>? list))
             {
-                list = new List<ProcessSnapshot>();
-                byParent[snapshot.ParentProcessId] = list;
+                list = [];
+                byParent[entry.ParentProcessId] = list;
             }
-            list.Add(snapshot);
+            list.Add(entry);
         }
         return byParent;
     }
 
-    private static int ToInt(object? value)
-    {
-        if (value is null)
-        {
-            return 0;
-        }
-        return Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    private static IEnumerable<ProcessSnapshot> EnumerateDescendants(
+    private static IEnumerable<ProcessTableEntry> EnumerateDescendants(
         int rootProcessId,
-        IReadOnlyDictionary<int, List<ProcessSnapshot>> processTree)
+        Dictionary<int, List<ProcessTableEntry>> processTree)
     {
         var visited = new HashSet<int> { rootProcessId };
         var queue = new Queue<int>();
@@ -100,11 +109,11 @@ public sealed class WebView2Detector
         while (queue.Count > 0)
         {
             var parentId = queue.Dequeue();
-            if (!processTree.TryGetValue(parentId, out List<ProcessSnapshot>? children))
+            if (!processTree.TryGetValue(parentId, out List<ProcessTableEntry>? children))
             {
                 continue;
             }
-            foreach (ProcessSnapshot child in children)
+            foreach (ProcessTableEntry child in children)
             {
                 if (!visited.Add(child.ProcessId))
                 {
@@ -115,10 +124,4 @@ public sealed class WebView2Detector
             }
         }
     }
-
-    private sealed record ProcessSnapshot(
-        int ProcessId,
-        int ParentProcessId,
-        string Name,
-        string? CommandLine);
 }

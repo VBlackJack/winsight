@@ -64,7 +64,8 @@ public sealed class CdpToolPolicyTests
             port: 9222,
             targetId: "page",
             text: "hello",
-            hostProcessId: 4);
+            hostProcessId: 4,
+            cancellationToken: TestContext.Current.CancellationToken);
 
         using JsonDocument document = JsonDocument.Parse(json);
         document.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();

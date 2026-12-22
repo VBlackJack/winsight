@@ -31,7 +31,8 @@ exécution.
   rien n'est exécuté. Un outil en lecture seule s'exécute et ajoute un second
   bloc texte `{ "warning": { "code": "unknown_argument_ignored", ... } }`.
 - Un argument obligatoire absent ou un type incorrect est refusé avec
-  `invalid_arguments`.
+  `invalid_arguments`. De même pour un texte qui contient une moitié de paire de
+  substitution, par exemple un emoji coupé en deux (`"\ud83d"`).
 - Un refus a la forme `{ success: false, error, data: { code, path, expected,
   received, suggestion, accepted } }` avec `isError: true`. `received` donne le
   type JSON, jamais la valeur.
@@ -54,8 +55,14 @@ Les outils qui renvoient une image (`capture_screenshot`, `capture_scene`,
 ## Annulation et plafond d'appel
 
 Quand le client annule une requête, les outils d'attente arrêtent de sonder et
-`run_steps` / `replay_steps` ne lancent plus aucune étape. Les entrées déjà
-envoyées ne sont pas annulées.
+`run_steps`, `replay_steps`, `run_verified_steps` et `run_app_profile` ne lancent
+plus aucune étape. Les entrées déjà envoyées ne sont pas annulées. Quand le
+traçage est actif, un appel qui s'est arrêté parce que le client l'a annulé
+laisse une ligne avec `cancelled: true` dans le fichier du jour.
+
+Après un lot annulé, ou dont la réponse n'est jamais arrivée, lisez
+`memory.lastBatch` dans `get_agent_state` avant de relancer quoi que ce soit
+(voir [État de l'agent](#état-de-lagent-et-recettes-intégrées)).
 
 Certains clients abandonnent une requête au bout de 60 s. Définissez
 `WINSIGHT_MAX_CALL_MS` (1000 ou plus ; absente, `0` ou invalide : aucun plafond)
@@ -120,7 +127,7 @@ réponses sont orientées vers une action réparable.
 | `click_and_wait` | Clique sur un localisateur et attend une condition après le clic, en un seul appel |
 | `type_and_assert` | Saisit du texte et vérifie immédiatement un état observable |
 | `get_agent_state` | Renvoie un contexte compact: cible, garde-fous, mémoire, dernier échec et recettes |
-| `get_session_memory` / `clear_session_memory` | Inspecte ou réinitialise les localisateurs observés et les échecs réparables récents |
+| `get_session_memory` / `clear_session_memory` | Inspecte ou réinitialise les localisateurs observés, les échecs réparables récents et le journal du dernier lot |
 | `get_winsight_guide` | Renvoie le guide pratique intégré destiné aux agents |
 
 ### Contrat de perception d'`observe_scene`
@@ -191,13 +198,53 @@ perdu le contexte. Il renvoie:
 - `target`: l'id du processus de la session et l'existence ou non d'une cible.
 - `guardrails`: l'état de la simulation, de la liste d'autorisation et de
   la trace.
-- `memory`: les localisateurs récemment observés et les échecs réparables
-  récents.
+- `memory`: les localisateurs récemment observés, les échecs réparables
+  récents, et `lastBatch` dès qu'un lot a été exécuté.
 - `lastFailure`: l'échec le plus récent, s'il existe.
 - `recommendedNextStep`: la prochaine étape de reprise ou d'action, sous forme
   de chaîne courte.
 - `recipes`: des flux intégrés tels que `form_fill`, `dialog_flow`,
   `visual_click`, `webview_cdp` et `locator_repair`.
+
+`memory.lastBatch` est le journal du dernier `run_steps`, `replay_steps`,
+`run_verified_steps` ou `run_app_profile`. Il est enregistré même quand le client
+a annulé l'appel ou cessé d'attendre la réponse :
+
+```json
+{
+  "toolName": "run_steps",
+  "outcome": "cancelled",
+  "startedAtUtc": "2026-12-22T07:40:12.31Z",
+  "finishedAtUtc": "2026-12-22T07:40:19.02Z",
+  "processId": 14820,
+  "completed": 2,
+  "total": 5,
+  "interruptedAtIndex": 2,
+  "steps": [
+    { "index": 0, "action": "click", "label": "open", "success": true },
+    { "index": 1, "action": "type", "success": true }
+  ],
+  "omittedSteps": 0
+}
+```
+
+- `outcome` : `running` (le lot travaille encore : attendez, ne le relancez
+  pas), `completed`, `failed`, `timed_out`, `foreground_changed` ou `cancelled`.
+  Pendant l'exécution, `steps` s'allonge après chaque étape et `currentIndex` est
+  l'étape en cours.
+- `failedAtIndex` : l'étape qui a échoué. `interruptedAtIndex` : l'étape en cours
+  au moment de l'annulation ; son entrée a pu être envoyée, observez donc avant
+  de la répéter. Absent quand l'annulation est arrivée entre deux étapes, ou
+  quand l'étape en cours s'est quand même terminée. Un lot dont la dernière étape
+  a réussi est `completed`, même si le client avait annulé entre-temps.
+- `steps` : les 50 dernières étapes, avec le `code` d'échec quand il y en a un ;
+  `omittedSteps` dit combien manquent. Les messages, les valeurs et le texte
+  saisi ne sont jamais conservés.
+- `tracePath` : le fichier de rejeu, quand il a été écrit.
+
+Seul le lot démarré en dernier est conservé. Les simulations ne sont pas
+enregistrées, et `clear_session_memory` l'oublie. `get_session_memory` et
+`winsight://state` montrent le même journal.
 
 ### Outils macro
 
@@ -414,6 +461,13 @@ nouvelles fenêtres sont apparues mais qu'aucune ne convient, l'appel échoue av
 L'application a été démarrée : rappeler `launch_app` en démarrerait une
 deuxième. Choisissez le bon processus avec `set_target`. Les candidats ne
 portent aucun titre de fenêtre.
+
+Quand le serveur dialogue avec son client par des tubes, l'application lancée ne
+les reçoit pas : elle ne peut ni écrire dans le canal du protocole, ni le garder
+ouvert après la fin du serveur. Un programme console lancé ainsi n'a pas de
+fenêtre de console à lui, et ce qu'il affiche n'apparaît nulle part. Cela vaut
+aussi pour `cmd.exe` et `powershell.exe` lancés directement : passez par une
+application de terminal qui a sa propre fenêtre pour les voir.
 
 ## `close_app`
 
@@ -1972,9 +2026,11 @@ message exploitable:
 
 **Remarques**
 
-- La détection utilise une seule requête WMI (`Win32_Process`) et un
-  instantané `IPGlobalProperties.GetActiveTcpListeners()`: c'est rapide
-  (~50 ms) et sûr (aucun trafic de sondage sur les ports cibles).
+- La détection lit directement la table des processus et celle des écoutes TCP
+  du système : bien moins d'une seconde avec un millier de processus, et aucun
+  trafic de sondage sur les ports cibles. Quand la table des processus ne peut
+  pas être lue, l'appel échoue au lieu d'annoncer l'absence de point de
+  terminaison.
 - La détection de l'écoute porte sur toute interface locale, pas seulement
   la boucle locale: cela correspond au comportement de liaison de WebView2.
 
@@ -2065,7 +2121,7 @@ documenté de la saisie UIA sur du contenu WebView2 intégré.
 | --------------- | ------- | ------- | ----------------------------------------------------------------- |
 | `port`          | int     | -       | Port de débogage CDP.                                              |
 | `targetId`      | string  | -       | Identifiant de la cible de page, obtenu avec `list_cdp_targets`.   |
-| `text`          | string  | -       | Texte à saisir. `\n` / `\r\n` deviennent Entrée, `\t` devient Tab. |
+| `text`          | string  | -       | Texte à saisir. `\n` / `\r\n` deviennent Entrée, `\t` devient Tab, seuls ou dans un texte. |
 | `focusSelector` | string? | null    | Sélecteur CSS qui reçoit le focus avant la saisie (par exemple `.xterm-helper-textarea`). Échoue explicitement quand rien ne correspond. |
 | `timeoutMs`     | int?    | null    | Délai par commande; par défaut `WINSIGHT_CDP_TIMEOUT_MS` ou 10000. |
 | `hostProcessId` | int?    | null    | Processus hôte propriétaire du point de terminaison WebView2. Repli sur `set_target`. |
@@ -2086,6 +2142,14 @@ sont refusés.
   qu'attendent les émulateurs de terminal d'un appui sur une touche physique.
 - Un délai de 10 ms sépare les événements clavier successifs pour que la page
   ne fusionne pas une saisie rapide.
+- Les caractères hors du plan multilingue de base (la plupart des emoji) sont
+  insérés avec `Input.insertText`, sans appui de touche : une page qui ne réagit
+  qu'à `keydown` ne les voit pas. `dispatchedEvents` compte les commandes
+  envoyées : un tel caractère compte pour 1, un caractère ordinaire pour 2.
+- Un texte qui contient une moitié de paire de substitution est refusé avec
+  `invalid_arguments` avant tout déplacement du focus.
+- Quand le client annule, la saisie s'arrête. Les caractères déjà envoyés
+  restent.
 
 ## `observe_counters`
 

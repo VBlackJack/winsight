@@ -77,7 +77,7 @@ qu'un LLM peut composer:
 | Oracle      | Lire des champs privés et l'état managé sans `InternalsVisibleTo`             | Microsoft.Diagnostics.Runtime (CLRMD)           |
 | Diagnostics | S'abonner aux EventCounters, capturer des événements EventPipe (exceptions, télémétrie), capturer les exceptions de façon causale pendant un lot | Microsoft.Diagnostics.NETCore.Client + TraceEvent |
 | Capture     | Capture d'écran de fenêtre via `PrintWindow` + `PW_RENDERFULLCONTENT`, renvoyée en ligne comme image MCP | Win32 `PrintWindow`        |
-| WebView2    | Localiser les instances WebView2 intégrées, exposer leur point de terminaison de débogage CDP | Arbre de processus WMI + recoupement des écoutes TCP |
+| WebView2    | Localiser les instances WebView2 intégrées, exposer leur point de terminaison de débogage CDP | Arbre de processus + recoupement des écoutes TCP |
 | Perception  | Ancrage visuel à partir d'une description en langage naturel (cloud ou entièrement local) | Anthropic Messages API / Qwen2.5-VL ONNX local |
 
 ## État
@@ -375,7 +375,7 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 | `click_and_wait`              | Cliquer et synchroniser en un appel, avec le retour de l'action, de l'attente et de la différence |
 | `type_and_assert`             | Saisir puis vérifier immédiatement un état observable |
 | `get_agent_state`             | Contexte compact: cible, garde-fous, mémoire, dernier échec et recettes intégrées |
-| `get_session_memory` / `clear_session_memory` | Inspecter ou réinitialiser les localisateurs observés et les échecs récents réparables |
+| `get_session_memory` / `clear_session_memory` | Inspecter ou réinitialiser les localisateurs observés, les échecs récents réparables et le journal du dernier lot |
 | `get_winsight_guide`          | Mode opératoire intégré pour la boucle recommandée et la politique de réparation, plus la version compilée en cours et ses outils déclarés |
 | `observe_scene`               | Observation à durée de vie limitée avec des références de cible `eN`, fenêtres, focus, états et actions prises en charge |
 | `act_verified`                | Agir une fois sur une référence `observe_scene` et vérifier une postcondition explicite |

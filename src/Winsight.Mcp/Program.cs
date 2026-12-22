@@ -69,7 +69,8 @@ public static class Program
             .WithToolsFromAssembly(assembly)
             .WithResourcesFromAssembly(assembly)
             .WithPromptsFromAssembly(assembly)
-            .WithRequestFilters(filters => filters.AddCallToolFilter(CallContractFilter.Apply));
+            .WithRequestFilters(filters => filters.AddCallToolFilter(CallContractFilter.Apply))
+            .WithMessageFilters(filters => filters.AddIncomingFilter(CallContractFilter.Screen));
         services.AddSingleton<IConfigureOptions<McpServerOptions>, ToolListAnnouncer>();
         services.AddSingleton<IConfigureOptions<McpServerOptions>, McpServerConfiguration>();
         return server;

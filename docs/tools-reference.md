@@ -28,7 +28,8 @@ Arguments are checked against the tool input schema before the tool runs.
   A read-only tool runs and appends a second text block
   `{ "warning": { "code": "unknown_argument_ignored", ... } }`.
 - A missing required argument or a wrong type is refused with
-  `invalid_arguments`.
+  `invalid_arguments`. So is a text holding half of a surrogate pair, such as an
+  emoji cut in two (`"\ud83d"`).
 - A refusal is `{ success: false, error, data: { code, path, expected,
   received, suggestion, accepted } }` with `isError: true`. `received` is the
   JSON type, never the value.
@@ -49,8 +50,14 @@ Tools that return image content (`capture_screenshot`, `capture_scene`,
 
 ## Cancellation and call cap
 
-When the client cancels a request, waiting tools stop polling and `run_steps` /
-`replay_steps` start no further step. Input already sent is not undone.
+When the client cancels a request, waiting tools stop polling and `run_steps`,
+`replay_steps`, `run_verified_steps` and `run_app_profile` start no further step.
+Input already sent is not undone. With tracing on, a call that stopped because
+the client cancelled it leaves one line with `cancelled: true` in the daily file.
+
+After a cancelled batch, or one whose answer never arrived, read
+`memory.lastBatch` in `get_agent_state` before running anything again (see
+[Agent State](#agent-state-and-embedded-recipes)).
 
 Some clients give up on a request after 60 s. Set `WINSIGHT_MAX_CALL_MS` (1000
 or more; unset, `0` or invalid means no cap) to answer before that:
@@ -112,7 +119,7 @@ repairable action.
 | `click_and_wait` | Click a locator and wait for a post-click condition in one call |
 | `type_and_assert` | Type text and immediately assert observable state |
 | `get_agent_state` | Return compact target, guardrail, memory, last-failure, and recipe context |
-| `get_session_memory` / `clear_session_memory` | Inspect or reset observed locators and recent repairable failures |
+| `get_session_memory` / `clear_session_memory` | Inspect or reset observed locators, recent repairable failures, and the journal of the last batch |
 | `get_winsight_guide` | Return the embedded playbook for agents |
 
 ### `observe_scene` perception contract
@@ -180,11 +187,52 @@ context. It returns:
 
 - `target`: current session process id and whether a target exists.
 - `guardrails`: dry-run, allowlist, and trace status.
-- `memory`: recently observed locators and recent repairable failures.
+- `memory`: recently observed locators, recent repairable failures, and
+  `lastBatch` once a batch has run.
 - `lastFailure`: most recent failure, if any.
 - `recommendedNextStep`: the next recovery/action step as a short string.
 - `recipes`: built-in workflows such as `form_fill`, `dialog_flow`,
   `visual_click`, `webview_cdp`, and `locator_repair`.
+
+`memory.lastBatch` is the journal of the last `run_steps`, `replay_steps`,
+`run_verified_steps` or `run_app_profile`. It is recorded even when the client
+cancelled the call or stopped waiting for the answer:
+
+```json
+{
+  "toolName": "run_steps",
+  "outcome": "cancelled",
+  "startedAtUtc": "2026-12-22T07:40:12.31Z",
+  "finishedAtUtc": "2026-12-22T07:40:19.02Z",
+  "processId": 14820,
+  "completed": 2,
+  "total": 5,
+  "interruptedAtIndex": 2,
+  "steps": [
+    { "index": 0, "action": "click", "label": "open", "success": true },
+    { "index": 1, "action": "type", "success": true }
+  ],
+  "omittedSteps": 0
+}
+```
+
+- `outcome`: `running` (the batch is still working: wait, do not start it
+  again), `completed`, `failed`, `timed_out`, `foreground_changed` or `cancelled`.
+  While it runs, `steps` grows after each step and `currentIndex` is the step in
+  progress.
+- `failedAtIndex`: the step that failed. `interruptedAtIndex`: the step in
+  progress when the cancellation came; its input may have been sent, so observe
+  before repeating it. Absent when the cancellation came between two steps, or
+  when the step in progress still finished. A batch whose last step succeeded is
+  `completed`, even if the client had cancelled meanwhile.
+- `steps`: the last 50 steps, with the failure `code` when there is one;
+  `omittedSteps` says how many are missing. Messages, values and typed text are
+  never kept.
+- `tracePath`: the replay file, when one was written.
+
+Only the batch started last is kept. Dry runs are not recorded, and
+`clear_session_memory` forgets it. `get_session_memory` and `winsight://state`
+show the same journal.
 
 ### Macro Tools
 
@@ -385,6 +433,13 @@ executable name. When new windows appeared but none qualifies, the call fails wi
 
 The application was started, so calling `launch_app` again would start a second
 one: pick the right process with `set_target`. Candidates carry no window title.
+
+When the server talks to its client over pipes, the launched application does
+not receive them: it can neither write into the protocol channel nor keep it
+open after the server has gone. A console program started this way has no
+console window of its own, and what it prints is not shown anywhere. This
+includes `cmd.exe` and `powershell.exe` launched directly: use a terminal
+application with its own window to see them.
 
 ## `close_app`
 
@@ -1840,9 +1895,10 @@ When no usable endpoint is found, `hint` carries an actionable message:
 
 **Notes**
 
-- Detection uses a single WMI query (`Win32_Process`) and an
-  `IPGlobalProperties.GetActiveTcpListeners()` snapshot: fast (~50 ms) and
-  safe (no probe traffic on the target ports).
+- Detection reads the system process table and the table of TCP listeners
+  directly: well under a second with a thousand processes, and no probe traffic
+  on the target ports. When the process table cannot be read, the call fails
+  instead of reporting that there is no endpoint.
 - Listening detection looks at any local interface, not only loopback,
   which matches WebView2's binding behavior.
 
@@ -1930,7 +1986,7 @@ typing against embedded WebView2 content.
 | --------------- | ------- | ------- | ----------------------------------------------------------------- |
 | `port`          | int     | -       | CDP debugging port.                                                |
 | `targetId`      | string  | -       | Page target id from `list_cdp_targets`.                            |
-| `text`          | string  | -       | Text to type. `\n` / `\r\n` become Enter, `\t` becomes Tab.        |
+| `text`          | string  | -       | Text to type. `\n` / `\r\n` become Enter, `\t` becomes Tab, alone or within a text. |
 | `focusSelector` | string? | null    | CSS selector focused before typing (e.g. `.xterm-helper-textarea`). Fails explicitly when nothing matches. |
 | `timeoutMs`     | int?    | null    | Per-command timeout; defaults to `WINSIGHT_CDP_TIMEOUT_MS` or 10000. |
 | `hostProcessId` | int?    | null    | Host process that owns the WebView2 endpoint. Falls back to `set_target`. |
@@ -1950,6 +2006,13 @@ process; raw loopback CDP ports are rejected.
   matching what terminal emulators expect from a physical key press.
 - A 10 ms delay separates successive key events so fast input is not
   coalesced by the page.
+- Characters outside the basic multilingual plane (most emoji) are inserted with
+  `Input.insertText`, without a key press: a page that reacts only to `keydown`
+  does not see them. `dispatchedEvents` counts the commands sent, so such a
+  character counts for 1 and an ordinary one for 2.
+- Text holding half of a surrogate pair is refused with `invalid_arguments`
+  before the focus moves.
+- When the client cancels, typing stops. Characters already sent stay.
 
 ## `observe_counters`
 

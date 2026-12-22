@@ -15,7 +15,8 @@
 namespace Winsight.Core.Modules.Cdp;
 
 /// <summary>
-/// Parameter set of one <c>Input.dispatchKeyEvent</c> CDP command.
+/// Parameter set of one <c>Input.dispatchKeyEvent</c> CDP command, or, with the
+/// event type <c>insertText</c>, the text of one <c>Input.insertText</c> command.
 /// <paramref name="EventType"/> is the CDP <c>type</c> field
 /// (<c>keyDown</c> / <c>keyUp</c>); the rest map one-to-one to the
 /// protocol fields of the same (camelCase) name.

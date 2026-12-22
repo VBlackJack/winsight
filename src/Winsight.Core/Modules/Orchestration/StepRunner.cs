@@ -93,7 +93,8 @@ public sealed class StepRunner
     /// <paramref name="stopOnError"/> says. A waiting step is shortened to what
     /// remains of <paramref name="maxDurationMs"/>. Once
     /// <paramref name="cancellationToken"/> fires, no further step starts and
-    /// <see cref="OperationCanceledException"/> is thrown; input already sent stays.
+    /// <see cref="BatchCanceledException"/> is thrown with the journal of what
+    /// ran; input already sent stays.
     /// </summary>
     public BatchResult Run(
         IReadOnlyList<BatchStep> steps,
@@ -102,7 +103,20 @@ public sealed class StepRunner
         int? maxDurationMs = null,
         bool dryRun = false,
         bool stopOnForegroundChange = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Run(steps, defaultProcessId, stopOnError, maxDurationMs, dryRun, stopOnForegroundChange,
+            observer: null, cancellationToken);
+
+    /// <summary>The same run, telling <paramref name="observer"/> about each step as it goes.</summary>
+    public BatchResult Run(
+        IReadOnlyList<BatchStep> steps,
+        int? defaultProcessId,
+        bool stopOnError,
+        int? maxDurationMs,
+        bool dryRun,
+        bool stopOnForegroundChange,
+        IStepObserver? observer,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(steps);
 
@@ -118,6 +132,7 @@ public sealed class StepRunner
         ForegroundSample baseline = guardForeground ? _foreground.Read() : default;
         Bitmap? reference = null;
         Stopwatch stopwatch = Stopwatch.StartNew();
+        int? inProgress = null;
         try
         {
 
@@ -161,7 +176,10 @@ public sealed class StepRunner
                         ? (int)Math.Max(1, limit - stopwatch.ElapsedMilliseconds)
                         : null,
                     cancellationToken);
+                inProgress = i;
+                Notify(observer, listener => listener.Starting(i));
                 OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference, context);
+                inProgress = null;
                 if (context.Cut is { } cut && ReportCut(cut, outcome) is { } reported)
                 {
                     outcome = reported;
@@ -172,8 +190,10 @@ public sealed class StepRunner
                     reference?.Dispose();
                     reference = null;
                 }
-                results.Add(new StepResult(
-                    i, step.Action ?? string.Empty, step.Label, outcome.Success, outcome.Error, outcome.Data));
+                StepResult finished = new(
+                    i, step.Action ?? string.Empty, step.Label, outcome.Success, outcome.Error, outcome.Data);
+                results.Add(finished);
+                Notify(observer, listener => listener.Finished(finished));
                 if (guardForeground && screenStep)
                 {
                     baseline = _foreground.Read();
@@ -190,16 +210,38 @@ public sealed class StepRunner
             }
 
         }
+        catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new BatchCanceledException(
+                Journal() with { Success = false, Cancelled = true }, inProgress, ex, cancellationToken);
+        }
         finally
         {
             reference?.Dispose();
         }
 
-        int completed = results.Count(r => r.Success);
-        bool success = failedAtIndex is null && !timedOut;
-        return new BatchResult(
-            success, completed, steps.Count, failedAtIndex, results, Exceptions: null, TimedOut: timedOut,
-            ForegroundChanged: foregroundChanged);
+        return Journal();
+
+        BatchResult Journal() => new(
+            failedAtIndex is null && !timedOut, results.Count(r => r.Success), steps.Count, failedAtIndex, results,
+            Exceptions: null, TimedOut: timedOut, ForegroundChanged: foregroundChanged);
+    }
+
+    // A listener only watches: its failure must not cost the batch or the input already sent.
+    private static void Notify(IStepObserver? observer, Action<IStepObserver> notification)
+    {
+        if (observer is null)
+        {
+            return;
+        }
+        try
+        {
+            notification(observer);
+        }
+        catch (Exception ex) when (!IsFatal(ex))
+        {
+            Debug.WriteLine($"[winsight] Step observer failed: {ex.Message}");
+        }
     }
 
     private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId, CancellationToken cancellationToken)

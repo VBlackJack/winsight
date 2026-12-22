@@ -31,7 +31,7 @@ la valeur réside dans le moteur.
 │   • Orchestration - lots run_steps et gardes            │
 │   • ManagedState  - lecture du tas CLRMD sans suspendre │
 │   • Capture       - PrintWindow PW_RENDERFULLCONTENT    │
-│   • WebView2      - arbre de processus WMI + CDP        │
+│   • WebView2      - arbre de processus + CDP            │
 │   • Diagnostics   - compteurs + événements EventPipe    │
 │   • Vision        - IElementGrounder + backends visuels │
 │   • VisualRegression - comparaisons, attentes visuelles │
@@ -260,12 +260,13 @@ Découvre les instances WebView2 intégrées et leurs points de terminaison
 Chrome DevTools Protocol, pour que les agents IA puissent attacher
 Playwright/Puppeteer via CDP.
 
-- `WebView2Detector`: parcours WMI de `Win32_Process` en une seule requête,
+- `WebView2Detector`: prend un seul instantané de la table des processus,
   traverse l'arbre des descendants à partir d'un pid hôte, et signale chaque
   enfant `msedgewebview2.exe` avec l'éventuel `--remote-debugging-port=N` avec
-  lequel il a été lancé. Recoupe avec
-  `IPGlobalProperties.GetActiveTcpListeners()` pour confirmer que le port
-  écoute réellement.
+  lequel il a été lancé. Recoupe avec les propriétaires des ports TCP en écoute
+  pour confirmer que le port écoute réellement et appartient à ce processus.
+- `ProcessTable` (`Modules/Processes`): l'instantané natif et la lecture des
+  lignes de commande utilisés par ce module et par les diagnostics de saisie.
 - `WebView2CommandLineParser`: fonction pure utilitaire qui extrait le port de
   débogage d'une ligne de commande de processus. Facile à tester unitairement.
 
