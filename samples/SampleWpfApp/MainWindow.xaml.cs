@@ -14,8 +14,11 @@
 
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using Microsoft.Win32;
 using Winsight.Samples.SimpleCounter.ViewModels;
 
 namespace Winsight.Samples.SimpleCounter;
@@ -23,6 +26,9 @@ namespace Winsight.Samples.SimpleCounter;
 public partial class MainWindow : Window
 {
     private const string RefuseCloseArgument = "--refuse-close";
+    private const string FileDialogArgumentPrefix = "--file-dialog=";
+    private const string ChosenPathLabelId = "ChosenPathLabel";
+    private const string NoPathText = "No path chosen";
     private const int WM_KEYDOWN = 0x0100;
     private const int WM_HOTKEY = 0x0312;
     private const int ShortcutHotKeyId = 1;
@@ -42,6 +48,38 @@ public partial class MainWindow : Window
             // A deterministic unsaved-work fixture for the lifecycle safety tests.
             Closing += (_, args) => args.Cancel = true;
         }
+        if (Environment.GetCommandLineArgs().FirstOrDefault(
+                a => a.StartsWith(FileDialogArgumentPrefix, StringComparison.Ordinal)) is { } argument)
+        {
+            string kind = argument[FileDialogArgumentPrefix.Length..];
+            ContentRendered += (_, _) => ShowFileDialog(kind);
+        }
+    }
+
+    // A real standard dialog for the file dialog scenarios. The label exists only
+    // with the switch, so the layout other scenarios rely on does not change.
+    private void ShowFileDialog(string kind)
+    {
+        TextBlock chosen = new() { Text = NoPathText, HorizontalAlignment = HorizontalAlignment.Center };
+        AutomationProperties.SetAutomationId(chosen, ChosenPathLabelId);
+        ((Panel)((Panel)Content).Children[0]).Children.Add(chosen);
+
+        string? path = kind switch
+        {
+            "open" => Pick(new OpenFileDialog()),
+            "save" => Pick(new SaveFileDialog()),
+            "folder" => PickFolder(),
+            _ => throw new ArgumentException($"Unknown file dialog kind: {kind}"),
+        };
+        if (path is not null) chosen.Text = path;
+    }
+
+    private string? Pick(FileDialog dialog) => dialog.ShowDialog(this) == true ? dialog.FileName : null;
+
+    private string? PickFolder()
+    {
+        OpenFolderDialog dialog = new();
+        return dialog.ShowDialog(this) == true ? dialog.FolderName : null;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
