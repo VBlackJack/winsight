@@ -7,6 +7,19 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-22
+
+Documentation only: no tool, argument or behaviour changed.
+
+### Fixed
+
+- README and runbook: the recommended loop is `observe_scene` then `act_verified`, as `get_winsight_guide` returns, not `observe` then `plan_steps`. Both say to read `memory.lastBatch` after a cancelled or lost batch.
+- README: ten tools were missing from the table, the repository layout left out the installer and two scripts, and the sample client configuration showed a path of the author's machine. A test checks that the README and the tools reference, English and French, name every registered tool.
+- Installation guide and runbook: close the client applications before an update or an uninstall, and what to do when setup reports a file that could not be replaced.
+- Verified control guide: `stale` also covers an offscreen or covered target and an invalid DOM selector, and a DOM node that changed reports `dispatched_unconfirmed`; the time budget and UI Automation errors also set `truncated`; batches and profiles refuse `key_chord`, `scroll`, `select_many` and `drag_to`; a cancelled batch returns nothing; `wait_any` compares text more loosely than `act_verified`; DOM dispatch does not take the desktop mutex; `backgroundOnly=true` does not lift the refusal set by `WINSIGHT_YIELD_TO_USER_MS`.
+- Architecture, runbook, local vision and evaluation guides: error shape and cancellation at the tool boundary, optional input hook, `session_locked` before `user_active`, captures of hidden windows always refused, `describe_ui` and `diff_ui` in the time budget, confidence of the local vision model always 1.0, required fields of a reference step.
+- French runbook: packaging needs Inno Setup 6.3 or later.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added
