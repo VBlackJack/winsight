@@ -81,10 +81,12 @@ public static class VisualObservationTool
                 return Serialize(OperationResult.Failure(targetError));
             }
             VisualWaitOptions options = new(timeoutMs, pollMs, SsimThreshold: threshold, LocalSsimThreshold: localThreshold);
+            (VisualWaitOptions capped, int? capMs) = Cap(options);
             if (string.IsNullOrWhiteSpace(baselinePath))
             {
-                return Serialize(waiter.WaitForChange(
-                    pid, windowTitle, region, options, cancellationToken: cancellationToken));
+                return Serialize(CallCapPolicy.Report(
+                    waiter.WaitForChange(pid, windowTitle, region, capped, cancellationToken: cancellationToken),
+                    capMs, timeoutMs));
             }
             string fullPath = Path.GetFullPath(baselinePath);
             if (!File.Exists(fullPath))
@@ -92,7 +94,9 @@ public static class VisualObservationTool
                 return Serialize(OperationResult.Failure($"Baseline image not found: {fullPath}"));
             }
             using Bitmap reference = new(fullPath);
-            return Serialize(waiter.WaitForChange(pid, windowTitle, region, options, reference, cancellationToken));
+            return Serialize(CallCapPolicy.Report(
+                waiter.WaitForChange(pid, windowTitle, region, capped, reference, cancellationToken),
+                capMs, timeoutMs));
         }, cancellationToken: cancellationToken);
     }
 
@@ -131,7 +135,9 @@ public static class VisualObservationTool
                 return Serialize(OperationResult.Failure(targetError));
             }
             VisualWaitOptions options = new(timeoutMs, pollMs, stableComparisons, threshold, localThreshold);
-            return Serialize(waiter.WaitForStable(pid, windowTitle, region, options, cancellationToken));
+            (VisualWaitOptions capped, int? capMs) = Cap(options);
+            return Serialize(CallCapPolicy.Report(
+                waiter.WaitForStable(pid, windowTitle, region, capped, cancellationToken), capMs, timeoutMs));
         }, cancellationToken: cancellationToken);
     }
 
@@ -172,6 +178,12 @@ public static class VisualObservationTool
             return Serialize(reader.Read(pid, windowTitle, region, language, scale));
         });
     }
+
+    // Invalid options are left alone so that they are still refused.
+    private static (VisualWaitOptions Options, int? CapMs) Cap(VisualWaitOptions options) =>
+        options.Validate() is null && CallCapPolicy.CapFor(options.TimeoutMs) is int cap
+            ? (options with { TimeoutMs = cap }, cap)
+            : (options, null);
 
     private static string Serialize(OperationResult result) => JsonSerializer.Serialize(result, JsonOptions.Default);
 }

@@ -95,13 +95,16 @@ public static class UserActivityTool
                     },
                 });
 
+            int? capMs = timeoutMs <= UserActivityMonitor.MaxWaitTimeoutMs ? CallCapPolicy.CapFor(timeoutMs) : null;
             OperationResult result = await monitor.WaitForIdleAsync(
                 idleMs,
-                timeoutMs,
+                capMs ?? timeoutMs,
                 revealTitleFor: RevealTitleFor(processId, target),
                 onProgress: onProgress,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
-            return JsonSerializer.Serialize(ShapeWaitResult(result, includeDiagnostics), JsonOptions.Default);
+            return JsonSerializer.Serialize(
+                CallCapPolicy.Report(ShapeWaitResult(result, includeDiagnostics), capMs, timeoutMs),
+                JsonOptions.Default);
         }, cancellationToken: cancellationToken);
     }
 
@@ -125,6 +128,6 @@ public static class UserActivityTool
         };
     }
 
-    private static int[] RevealTitleFor(int? processId, SessionTarget target) =>
-        (processId ?? target.ProcessId) is int pid ? [pid] : [];
+    internal static int[] RevealTitleFor(int? processId, SessionTarget target) =>
+        (processId ?? target.ProcessId) is int pid && ToolAccessPolicy.TryAuthorizeProcess(pid, out _) ? [pid] : [];
 }

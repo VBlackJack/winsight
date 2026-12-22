@@ -156,6 +156,8 @@ public static class ElementStateTool
 
             ElementLocator locator = LocatorFactory.From(
                 automationId, name, className, controlType, nameContains, index, descendantText);
+            int requestedMs = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
+            int? capMs = CallCapPolicy.CapFor(requestedMs);
             OperationResult result = waiter.Wait(
                 pid,
                 locator,
@@ -167,8 +169,9 @@ public static class ElementStateTool
                 stableForMs,
                 expectedCount,
                 childControlType,
-                cancellationToken: cancellationToken);
-            return JsonSerializer.Serialize(result, JsonOptions.Default);
+                capMs,
+                cancellationToken);
+            return JsonSerializer.Serialize(CallCapPolicy.Report(result, capMs, requestedMs), JsonOptions.Default);
         }, cancellationToken: cancellationToken);
     }
 }

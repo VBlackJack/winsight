@@ -62,6 +62,10 @@ public static partial class AgentExperienceTool
         string? windowTitle = null,
         [Description("Target process id. Optional; falls back to set_target.")]
         int? processId = null,
+        [Description("Number of direct children required by child_count.")]
+        int? expectedCount = null,
+        [Description("For child_count, count only children of this UIA control type.")]
+        string? childControlType = null,
         CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
@@ -95,6 +99,22 @@ public static partial class AgentExperienceTool
                         candidates: WaitConditionParser.AcceptedValues),
                     JsonOptions.Default);
             }
+            int? effectiveStableForMs = parsed == WaitCondition.StableFor
+                ? ResolveStableForMs(stableForMs, timeoutMs)
+                : stableForMs;
+            if (ElementWaiter.Validate(
+                    waitLocator, parsed, timeoutMs, null, expectedValue, effectiveStableForMs, expectedCount)
+                is { } invalidWait)
+            {
+                return JsonSerializer.Serialize(
+                    AgentFailure.Repairable(
+                        "invalid_wait_condition",
+                        invalidWait,
+                        cause: "argument_validation",
+                        suggestedTool: "click_and_wait",
+                        suggestedArgs: new { condition = "exists" }),
+                    JsonOptions.Default);
+            }
             if (ToolAccessPolicy.GuardMutation(
                     "click_and_wait",
                     new { processId = pid, clickLocator, waitLocator, condition, stableForMs })
@@ -106,16 +126,24 @@ public static partial class AgentExperienceTool
             UiSnapshot before = snapshotter.Capture(pid, windowTitle);
             cancellationToken.ThrowIfCancellationRequested();
             OperationResult click = invoker.Click(pid, clickLocator, ClickStyle.Primary, windowTitle);
-            int? effectiveStableForMs = parsed == WaitCondition.StableFor
-                ? ResolveStableForMs(stableForMs, timeoutMs)
-                : stableForMs;
+            int requestedMs = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
+            int? capMs = CallCapPolicy.CapFor(requestedMs);
             OperationResult wait = click.Success
                 ? waiter.Wait(
                     pid, waitLocator, parsed, timeoutMs, null, windowTitle, expectedValue, effectiveStableForMs,
-                    cancellationToken: cancellationToken)
+                    expectedCount, childControlType, capMs, cancellationToken)
                 : OperationResult.FailureWith("Wait skipped because click failed.", new { skipped = true, reason = "click_failed" });
             UiSnapshot after = snapshotter.Capture(pid, windowTitle);
             var data = new { click, wait, change = UiDiffer.Diff(before, after) };
+            if (capMs is int cap && wait is { Success: false, Data: WaitOutcome outcome })
+            {
+                // Calling click_and_wait again would click again.
+                return JsonSerializer.Serialize(
+                    CallCapPolicy.Capped(
+                        cap, requestedMs, outcome.ElapsedMs, data,
+                        "The click was already sent: use wait_for_element to keep waiting.", "wait_for_element"),
+                    JsonOptions.Default);
+            }
             return JsonSerializer.Serialize(AgentMacroResult.FromParts("click_and_wait", data, click, wait), JsonOptions.Default);
         }, cancellationToken: cancellationToken);
     }

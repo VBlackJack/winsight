@@ -47,6 +47,20 @@ HRESULT. A failed `run_steps` step that threw carries the same two fields.
 Tools that return image content (`capture_screenshot`, `capture_scene`,
 `compare_visual_baseline`) report the message only.
 
+## Cancellation and call cap
+
+When the client cancels a request, waiting tools stop polling and `run_steps` /
+`replay_steps` start no further step. Input already sent is not undone.
+
+Some clients give up on a request after 60 s. Set `WINSIGHT_MAX_CALL_MS` (1000
+or more; unset, `0` or invalid means no cap) to answer before that:
+`wait_for_user_idle`, `wait_for_element`, `wait_any`, `wait_for_visual_change`,
+`wait_for_visual_stable` and `click_and_wait` stop at the cap when asked for
+longer and fail with `call_capped:` and `data: { code: "call_capped", waitedMs,
+requestedMs, retryable: true, retryWith?, last? }`. This is not `timed_out`: the
+requested time has not elapsed. `run_steps` and `replay_steps` use the cap as
+their budget when `maxDurationMs` is omitted, so they report `timedOut`.
+
 ## Session target (`set_target` / `get_target` / `clear_target`)
 
 Every process-scoped tool takes `processId`, but you do not have to repeat it on
@@ -204,10 +218,15 @@ click, type, select, or hover.
 | `condition` | string | `stable_for` | Wait condition after the click |
 | `expectedValue` | string? | null | Required for `value_equals` / `value_contains` |
 | `waitAutomationId` / `waitName` / `waitControlType` | locator fields | click locator | Optional distinct wait target |
+| `expectedCount` / `childControlType` | int? / string? | null | As for `wait_for_element` with `child_count` |
 | `timeoutMs` | int? | default wait timeout | Wait budget |
 | `stableForMs` | int? | `350` for `stable_for`, capped by `timeoutMs` | Required unchanged-state duration |
 | `windowTitle` | string? | null | Scope to a window title substring |
 | `processId` | int? | session target | Target process |
+
+The wait arguments are validated before the click: a bad condition sends no
+input. Under a call cap, the failure says the click was already sent and names
+`wait_for_element` in `retryWith`; do not call `click_and_wait` again.
 
 #### `type_and_assert`
 
@@ -264,6 +283,9 @@ silently. On hosts with a hardware USB mouse jiggler, set
 movements are classified as `periodic_micro_move` and do not reset
 `humanIdleMs`; keyboard input, clicks, and larger moves always count as `human`.
 
+With `WINSIGHT_ALLOWED_PROCESS_*` set, a title is never returned for a process
+outside the allow-list, even when its id is passed as `processId`.
+
 ## `wait_for_user_idle`
 
 Wait until nobody has used the mouse or keyboard for `idleMs`, Winsight's own
@@ -281,6 +303,8 @@ input excluded, or until the full `timeoutMs` elapses. Read-only.
 duration. On timeout the call fails with `timed_out` and the same data. After a
 `user_active` refusal, call `wait_for_user_idle` with a real timeout (for
 example `idleMs=3000, timeoutMs=30000`), then `observe_scene`, then act.
+
+Cancellation and [the call cap](#cancellation-and-call-cap) apply.
 
 ## `launch_app`
 
@@ -461,6 +485,9 @@ action that may open a dialog or menu; pick the entry whose `kind` is `dialog`
 `capture_screenshot`, etc. to it with `windowTitle`. The topmost overlay is the
 first matching entry, since the list is ordered front-to-back.
 
+With `WINSIGHT_ALLOWED_PROCESS_*` set, the titles of processes outside the
+allow-list are withheld even with `includeTitles=true`.
+
 ## Locator semantics (shared by the UIA tools)
 
 `click_element`, `type_text`, `select_item`, `get_element_state`,
@@ -594,6 +621,10 @@ ready to feed `click_element` / `type_text` / `select_item`:
 The walk is breadth-first over the process windows, so a `controlType=...
 index=N` recommendation uses the same index the locator tools do.
 
+Beside `data`, `truncated` says the list is partial and `truncationReason`
+why: `max_results`, `time_budget` or `com_error` (part of the tree could not be
+read).
+
 ## `snapshot_ui` / `diff_ui`
 
 The feedback sense: see what an action changed without re-inspecting everything.
@@ -638,10 +669,13 @@ captures a baseline and returns `verdict: "baseline_captured"`.
 }
 ```
 
-`verdict` is `no_change` when nothing differs. Windows are matched by handle;
+`verdict` is `no_change` when nothing differs and both captures were complete. Windows are matched by handle;
 elements by a stable key (window + unique AutomationId, else control type + name,
 with duplicate occurrences matched in order); persisting elements are compared on
 name, value, toggle, selection, enabled, and visible.
+
+`data.truncated` and `data.truncationReason` report a partial capture on either
+side; the verdict is then `inconclusive` instead of `no_change`.
 
 ## `click_element`
 
@@ -894,6 +928,9 @@ receives Ctrl+PageUp instead of Ctrl+Shift+PageUp. The WPF lab sample
   }
 }
 ```
+
+If the focused element cannot be read, nothing is sent and the call fails with
+`focus_unknown:`, since the WebView2 check cannot be applied.
 
 ## `get_focused_element`
 
@@ -1227,6 +1264,12 @@ timeout failures):
 }
 ```
 
+`not_exists` succeeds only when the UI Automation walk was complete and matched
+nothing. An incomplete walk is retried, and the timeout error says when it never
+completed. An element whose password flag cannot be read is treated as a
+password field: no value is returned. See
+[Cancellation and call cap](#cancellation-and-call-cap).
+
 ## `assert_element`
 
 Assert a condition on a located element and get a clear pass/fail: an immediate
@@ -1384,6 +1427,13 @@ managed process) and adds a short settle/drain overhead.
 }
 ```
 
+**Waits and refusals** - a `wait` with condition `child_count` takes
+`expectedCount` and optionally `childControlType`; a wait with missing arguments
+is refused before it runs. A waiting step is shortened to what remains of
+`maxDurationMs`, and its error says that the batch budget cut it. A step refused
+with `user_active` carries `data: { code, humanIdleMs, retryAfterMs,
+suggestedTool, suggestedArgs }`; `session_locked` carries `data: { code, source }`.
+
 ## `replay_steps`
 
 Replay a `run_steps` artifact. It is a dry run by default so an agent can
@@ -1397,6 +1447,11 @@ inspect the recorded actions without repeating clicks or keystrokes.
 
 The return shape is the same `BatchResult` as `run_steps` and writes a new replay
 artifact for the replay attempt.
+
+An explicit `processId` replaces only the steps recorded for the trace's default
+process; steps aimed at other processes keep theirs. When the trace has no
+default and targets several processes, the call fails with
+`replay_target_ambiguous` and `data: { code, processIds }`.
 
 ## `read_managed_state`
 
@@ -1564,6 +1619,9 @@ successful whatever `restored` says: do not paste again because of it.
 
 **Returns** - `{ mode, length, windowHandle, windowTitle, focusedElement, restored, skippedFormats }`.
 
+If the focused element cannot be read, nothing is sent and the call fails with
+`focus_unknown:`, since the WebView2 check cannot be applied.
+
 ## `set_clipboard_text` / `read_clipboard_text`
 
 Write or read the clipboard text: prepare a paste, or check what a Copy button
@@ -1603,6 +1661,9 @@ that differ: `changedRegion` on a successful `wait_for_visual_change` (against
 the reference), and `changingRegion` on a `wait_for_visual_stable` timeout
 (between the last two captures; absent when they are identical). Pass a `region`
 that excludes `changingRegion` (a clock, a spinner) to wait for the rest.
+
+Both stop when the client cancels and honour
+[the call cap](#cancellation-and-call-cap).
 
 ## `read_text_visually`
 

@@ -85,6 +85,9 @@ public static class WaitAnyTool
                 }
             }
 
+            int requestedMs = timeoutMs;
+            int? capMs = CallCapPolicy.CapFor(requestedMs);
+            timeoutMs = capMs ?? requestedMs;
             Dictionary<int, CapturedFrame> visualBaselines = new();
             try
             {
@@ -147,6 +150,12 @@ public static class WaitAnyTool
                         .ConfigureAwait(false);
                 } while (stopwatch.ElapsedMilliseconds < timeoutMs);
 
+                if (capMs is int cap)
+                {
+                    return Serialize(CallCapPolicy.Capped(
+                        cap, requestedMs, stopwatch.ElapsedMilliseconds,
+                        new { matched = false, branchCount = conditions.Length }));
+                }
                 return Serialize(OperationResult.FailureWith(
                     $"timed_out: none of the {conditions.Length} conditions held within {timeoutMs} ms." +
                     (unwalked.Count == 0

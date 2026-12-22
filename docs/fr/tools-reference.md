@@ -51,6 +51,22 @@ porte les deux mêmes champs.
 Les outils qui renvoient une image (`capture_screenshot`, `capture_scene`,
 `compare_visual_baseline`) ne donnent que le message.
 
+## Annulation et plafond d'appel
+
+Quand le client annule une requête, les outils d'attente arrêtent de sonder et
+`run_steps` / `replay_steps` ne lancent plus aucune étape. Les entrées déjà
+envoyées ne sont pas annulées.
+
+Certains clients abandonnent une requête au bout de 60 s. Définissez
+`WINSIGHT_MAX_CALL_MS` (1000 ou plus ; absente, `0` ou invalide : aucun plafond)
+pour répondre avant : `wait_for_user_idle`, `wait_for_element`, `wait_any`,
+`wait_for_visual_change`, `wait_for_visual_stable` et `click_and_wait`
+s'arrêtent au plafond quand une durée plus longue est demandée, et échouent avec
+`call_capped:` et `data: { code: "call_capped", waitedMs, requestedMs,
+retryable: true, retryWith?, last? }`. Ce n'est pas `timed_out` : la durée
+demandée n'est pas écoulée. `run_steps` et `replay_steps` prennent ce plafond
+comme budget quand `maxDurationMs` est omis, et signalent alors `timedOut`.
+
 ## Cible de session (`set_target` / `get_target` / `clear_target`)
 
 Chaque outil limité à un processus prend `processId`, mais vous n'avez pas à le
@@ -217,10 +233,16 @@ ne clique pas, ne saisit pas, ne sélectionne pas et ne survole pas.
 | `condition` | string | `stable_for` | Condition d'attente après le clic |
 | `expectedValue` | string? | null | Requis pour `value_equals` / `value_contains` |
 | `waitAutomationId` / `waitName` / `waitControlType` | champs de localisateur | localisateur du clic | Cible d'attente distincte, facultative |
+| `expectedCount` / `childControlType` | int? / string? | null | Comme pour `wait_for_element` avec `child_count` |
 | `timeoutMs` | int? | délai d'attente par défaut | Budget d'attente |
 | `stableForMs` | int? | `350` pour `stable_for`, plafonné par `timeoutMs` | Durée requise d'état inchangé |
 | `windowTitle` | string? | null | Limite à une sous-chaîne du titre de fenêtre |
 | `processId` | int? | cible de session | Processus cible |
+
+Les arguments d'attente sont validés avant le clic : une condition incorrecte
+n'envoie aucune entrée. Sous un plafond d'appel, l'échec indique que le clic a
+déjà été envoyé et nomme `wait_for_element` dans `retryWith` ; ne rappelez pas
+`click_and_wait`.
 
 #### `type_and_assert`
 
@@ -283,6 +305,9 @@ petits déplacements souris périodiques en `periodic_micro_move` sans
 réinitialiser `humanIdleMs`; toute frappe clavier, tout clic et tout déplacement
 plus grand comptent toujours comme `human`.
 
+Quand `WINSIGHT_ALLOWED_PROCESS_*` est défini, aucun titre n'est renvoyé pour un
+processus hors de la liste autorisée, même passé en `processId`.
+
 ## `wait_for_user_idle`
 
 Attend que personne n'ait utilisé la souris ou le clavier pendant `idleMs`, en
@@ -301,6 +326,9 @@ instantané de `get_user_activity` et `waitedMs` la durée totale d'attente. En
 cas d'expiration, l'appel échoue avec `timed_out` et les mêmes données. Après
 un refus `user_active`, appelez `wait_for_user_idle` avec un vrai délai (par
 exemple `idleMs=3000, timeoutMs=30000`), puis `observe_scene`, puis agissez.
+
+L'annulation et [le plafond d'appel](#annulation-et-plafond-dappel)
+s'appliquent.
 
 ## `launch_app`
 
@@ -492,6 +520,9 @@ l'entrée dont le `kind` est `dialog` (ou `popup`/`menu`), puis limitez-y
 avec `windowTitle`. La surcouche la plus en avant est la première entrée
 correspondante, puisque la liste est ordonnée de l'avant vers l'arrière.
 
+Quand `WINSIGHT_ALLOWED_PROCESS_*` est défini, les titres des processus hors de
+la liste autorisée sont masqués même avec `includeTitles=true`.
+
 ## Sémantique des localisateurs (partagée par les outils UIA)
 
 `click_element`, `type_text`, `select_item`, `get_element_state`,
@@ -635,6 +666,10 @@ Le parcours se fait en largeur sur les fenêtres du processus: une
 recommandation `controlType=...
 index=N` utilise donc le même index que les outils de localisation.
 
+À côté de `data`, `truncated` indique que la liste est partielle et
+`truncationReason` pourquoi : `max_results`, `time_budget` ou `com_error` (une
+partie de l'arbre n'a pas pu être lue).
+
 ## `snapshot_ui` / `diff_ui`
 
 Le sens du retour: voir ce qu'une action a changé sans tout réinspecter.
@@ -680,11 +715,15 @@ Flux type: `snapshot_ui` → action → `diff_ui`. Sans instantané préalable,
 }
 ```
 
-`verdict` vaut `no_change` quand rien ne diffère. Les fenêtres sont appariées
+`verdict` vaut `no_change` quand rien ne diffère et que les deux captures sont complètes. Les fenêtres sont appariées
 par handle; les éléments par une clé stable (fenêtre + AutomationId unique,
 sinon type de contrôle + nom, les occurrences en double étant appariées dans
 l'ordre); les éléments persistants sont comparés sur le nom, la valeur,
 l'état de bascule, la sélection, l'état activé et la visibilité.
+
+`data.truncated` et `data.truncationReason` signalent une capture partielle d'un
+côté ou de l'autre ; le verdict vaut alors `inconclusive` au lieu de
+`no_change`.
 
 ## `click_element`
 
@@ -952,6 +991,10 @@ laboratoire WPF (`samples/WpfLabApp`) journalise la vue du hook, celle de
   }
 }
 ```
+
+Si l'élément qui a le focus ne peut pas être lu, rien n'est envoyé et l'appel
+échoue avec `focus_unknown:`, car la vérification WebView2 ne peut pas être
+appliquée.
 
 ## `get_focused_element`
 
@@ -1303,6 +1346,13 @@ joint aux échecs par expiration du délai):
 }
 ```
 
+`not_exists` ne réussit que si le parcours UI Automation est complet et ne
+trouve rien. Un parcours incomplet est recommencé, et l'erreur d'expiration
+indique quand il n'a jamais abouti. Un élément dont l'indicateur de mot de passe
+ne peut pas être lu est traité comme un champ de mot de passe : aucune valeur
+n'est renvoyée. Voir
+[Annulation et plafond d'appel](#annulation-et-plafond-dappel).
+
 ## `assert_element`
 
 Vérifie une condition sur un élément localisé et obtient un verdict clair,
@@ -1473,6 +1523,14 @@ stabilisation et de vidage.
 }
 ```
 
+**Attentes et refus** - un `wait` avec la condition `child_count` prend
+`expectedCount` et éventuellement `childControlType` ; une attente aux arguments
+manquants est refusée avant de s'exécuter. Une étape d'attente est raccourcie au
+temps restant de `maxDurationMs`, et son erreur indique que le budget du lot l'a
+coupée. Une étape refusée avec `user_active` porte `data: { code, humanIdleMs,
+retryAfterMs, suggestedTool, suggestedArgs }` ; `session_locked` porte
+`data: { code, source }`.
+
 ## `replay_steps`
 
 Rejoue un artefact de `run_steps`. C'est une simulation par défaut:
@@ -1487,6 +1545,12 @@ ni les frappes.
 
 Le retour a la même forme `BatchResult` que `run_steps`, et un nouvel artefact
 de rejeu est écrit pour la tentative de rejeu.
+
+Un `processId` explicite ne remplace que les étapes enregistrées pour le
+processus par défaut de la trace ; les étapes visant d'autres processus gardent
+le leur. Quand la trace n'a pas de valeur par défaut et vise plusieurs
+processus, l'appel échoue avec `replay_target_ambiguous` et
+`data: { code, processIds }`.
 
 ## `read_managed_state`
 
@@ -1671,6 +1735,10 @@ cette raison.
 
 **Retour**: `{ mode, length, windowHandle, windowTitle, focusedElement, restored, skippedFormats }`.
 
+Si l'élément qui a le focus ne peut pas être lu, rien n'est envoyé et l'appel
+échoue avec `focus_unknown:`, car la vérification WebView2 ne peut pas être
+appliquée.
+
 ## `set_clipboard_text` / `read_clipboard_text`
 
 Écrit ou lit le texte du presse-papiers: préparer un collage, ou vérifier ce
@@ -1714,6 +1782,9 @@ quand `wait_for_visual_change` réussit (par rapport à la référence), et
 `changingRegion` quand `wait_for_visual_stable` expire (entre les deux dernières
 captures; absent quand elles sont identiques). Passez une `region` qui exclut
 `changingRegion` (une horloge, un indicateur animé) pour attendre le reste.
+
+Les deux s'arrêtent quand le client annule et respectent
+[le plafond d'appel](#annulation-et-plafond-dappel).
 
 ## `read_text_visually`
 

@@ -27,6 +27,7 @@ public static class RunStepsTool
 {
     private const string ScreenshotAction = "screenshot";
     private const string ScreenshotPrefix = "screenshot-";
+    private const string ReplayAmbiguousCode = "replay_target_ambiguous";
 
     [McpServerTool(Name = "run_steps", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Run a sequence of UI steps in a single call, instead of one round trip per action. " +
@@ -43,7 +44,7 @@ public static class RunStepsTool
                  "'key_chord' (chord), " +
                  "'select' (itemName), " +
                  "'hover' (expectedTooltipText, timeoutMs), " +
-                 "'wait' (condition, expectedValue, timeoutMs, pollIntervalMs, stableForMs), the sync " +
+                 "'wait' (condition, expectedValue, timeoutMs, pollIntervalMs, stableForMs, expectedCount, childControlType), the sync " +
                  "primitive, " +
                  "'wait_visual_change' (region, threshold, localThreshold, timeoutMs, pollIntervalMs) and " +
                  "'wait_visual_stable' (also stableComparisons) for windows without UIA; a wait_visual_change " +
@@ -115,6 +116,7 @@ public static class RunStepsTool
             }
 
             bool effectiveDryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled;
+            int? budgetMs = maxDurationMs ?? CallCapPolicy.CapMs;
 
             // Fill a default capture path for screenshot steps that omit one, so
             // the engine layer stays free of the output-directory convention.
@@ -143,7 +145,7 @@ public static class RunStepsTool
                         prepared,
                         effectiveProcessId,
                         stopOnError,
-                        maxDurationMs,
+                        budgetMs,
                         effectiveDryRun,
                         stopOnForegroundChange,
                         cancellationToken));
@@ -155,7 +157,7 @@ public static class RunStepsTool
                     prepared,
                     effectiveProcessId,
                     stopOnError,
-                    maxDurationMs,
+                    budgetMs,
                     effectiveDryRun,
                     stopOnForegroundChange,
                     cancellationToken);
@@ -226,12 +228,18 @@ public static class RunStepsTool
                     JsonOptions.Default);
             }
 
+            IReadOnlyList<BatchStep> steps = replay.Steps;
+            if (processId is int replacement &&
+                !TryRemapSteps(replay, replacement, out steps, out OperationResult refusal))
+            {
+                return JsonSerializer.Serialize(refusal, JsonOptions.Default);
+            }
             int? effectiveProcessId = processId ?? replay.DefaultProcessId ?? target.ProcessId;
             return RunSteps(
                 runner,
                 diagnostics,
                 target,
-                replay.Steps,
+                steps,
                 effectiveProcessId,
                 replay.StopOnError,
                 captureExceptions: false,
@@ -240,6 +248,36 @@ public static class RunStepsTool
                 traceRun: true,
                 cancellationToken: cancellationToken);
         }, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// Point the steps that targeted the recorded process at <paramref name="processId"/>.
+    /// Steps recorded for other processes keep theirs; without a recorded default,
+    /// several recorded processes cannot be told apart and the replay is refused.
+    /// </summary>
+    internal static bool TryRemapSteps(
+        BatchReplay replay, int processId, out IReadOnlyList<BatchStep> steps, out OperationResult refusal)
+    {
+        steps = replay.Steps;
+        refusal = null!;
+        int? recorded = replay.DefaultProcessId;
+        if (recorded is null)
+        {
+            int[] distinct = replay.Steps.Select(step => step.ProcessId).OfType<int>().Distinct().ToArray();
+            if (distinct.Length > 1)
+            {
+                refusal = OperationResult.FailureWith(
+                    $"{ReplayAmbiguousCode}: the trace targets processes {string.Join(", ", distinct)} with no " +
+                    "default, so processId cannot say which one to replace. Omit processId.",
+                    new { code = ReplayAmbiguousCode, processIds = distinct });
+                return false;
+            }
+            recorded = distinct.Length == 1 ? distinct[0] : null;
+        }
+        steps = replay.Steps
+            .Select(step => recorded is int old && step.ProcessId == old ? step with { ProcessId = processId } : step)
+            .ToList();
+        return true;
     }
 
     private static bool ValidateBatchPolicy(
