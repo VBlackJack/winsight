@@ -16,6 +16,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Processes;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -54,7 +55,6 @@ public static class InputContext
     private const uint TokenQuery = 0x0008;
     private const int TokenHasRestrictionsClass = 21;
     private const int TokenIsAppContainerClass = 29;
-    private const uint SnapProcessFlag = 0x00000002;
     private const int MaxParentChainDepth = 8;
 
     private static readonly (uint Flag, string Name)[] KnownJobUiLimits =
@@ -359,28 +359,16 @@ public static class InputContext
 
     private static IReadOnlyList<ProcessChainEntry> QueryParentChain(int startPid)
     {
-        IntPtr snapshot = NativeMethods.CreateToolhelp32Snapshot(SnapProcessFlag, 0);
-        if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1))
+        // An empty chain, never a throw: the Lazy in front would keep the exception for good.
+        if (!ProcessTable.TrySnapshot(out IReadOnlyList<ProcessTableEntry> entries, out _))
         {
             return Array.Empty<ProcessChainEntry>();
         }
 
         Dictionary<int, (int ParentPid, string Name)> map = new();
-        try
+        foreach (ProcessTableEntry entry in entries)
         {
-            ProcessEntry32W entry = new() { Size = (uint)Marshal.SizeOf<ProcessEntry32W>() };
-            if (NativeMethods.Process32FirstW(snapshot, ref entry))
-            {
-                do
-                {
-                    map[(int)entry.ProcessId] = ((int)entry.ParentProcessId, entry.ExeFile ?? string.Empty);
-                }
-                while (NativeMethods.Process32NextW(snapshot, ref entry));
-            }
-        }
-        finally
-        {
-            NativeMethods.CloseHandle(snapshot);
+            map[entry.ProcessId] = (entry.ParentProcessId, entry.Name);
         }
 
         List<ProcessChainEntry> chain = new();
@@ -423,22 +411,6 @@ public static class InputContext
     private struct JobObjectBasicUiRestrictions
     {
         public uint UiRestrictionsClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct ProcessEntry32W
-    {
-        public uint Size;
-        public uint Usage;
-        public uint ProcessId;
-        public IntPtr DefaultHeapId;
-        public uint ModuleId;
-        public uint Threads;
-        public uint ParentProcessId;
-        public int PriorityClassBase;
-        public uint Flags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        public string ExeFile;
     }
 
     private static class NativeMethods
@@ -507,17 +479,6 @@ public static class InputContext
         [DllImport("advapi32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool IsTokenRestricted(IntPtr tokenHandle);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry32W entry);
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry32W entry);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
