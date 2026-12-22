@@ -1136,7 +1136,10 @@ dossier ouverte par le processus cible, puis la valide.
 | `processId` | int | non | À défaut, la cible de `set_target`. |
 
 La boîte est choisie parmi les fenêtres du processus (classe `#32770` en
-priorité), puis désignée par son handle de fenêtre. Deux voies sont essayées :
+priorité, et parmi elles la première qui porte un champ du nom de fichier, pour
+qu'une boîte de message ne soit pas prise pour elle), puis désignée par son
+handle de fenêtre. Rien n'est écrit dans une boîte désactivée par une question ou
+un message placé devant elle. Deux voies sont essayées :
 
 1. `background` : le champ du nom de fichier est rempli par le pattern Value de
    UI Automation, relu, puis le bouton de validation est invoqué. Ni focus, ni
@@ -1154,13 +1157,15 @@ Un succès porte `method` (`background` ou `focused`), `windowHandle`,
 | Code | Signification |
 | --- | --- |
 | `dialog_not_found` | Aucune boîte de fichiers n'est ouverte dans le processus cible. |
+| `dialog_blocked` | Une boîte placée devant le dialogue attend d'abord une réponse. |
 | `filename_not_accepted` | Pas de champ du nom de fichier, focus refusé, ou autre valeur dans le champ. |
 | `foreground_changed` | La boîte n'a pas pu rester au premier plan. |
 | `dialog_still_open` | La boîte ne s'est pas fermée, ou son bouton n'a pas pu être actionné. |
 
 Sauf pour `dialog_not_found`, les données listent aussi `windows` (les fenêtres
-ouvertes par le processus cible) et `currentValue` (le contenu du champ du nom de
-fichier, quand il est lisible).
+ouvertes par le processus cible), `windowHandle` (la boîte de fichiers, pour la
+distinguer d'une autre boîte dans `windows`) et `currentValue` (le contenu du
+champ du nom de fichier, quand il est lisible).
 
 ## `manage_window`
 

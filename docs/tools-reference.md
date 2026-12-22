@@ -1068,8 +1068,10 @@ process and confirms it.
 | `timeoutMs` | int | no | Wait for the dialog to close after each confirm, 1..30000 (default 5000). |
 | `processId` | int | no | Falls back to `set_target`. |
 
-The dialog is chosen among the process windows (class `#32770` first) and then
-addressed by its window handle. Two routes are tried:
+The dialog is chosen among the process windows (class `#32770` first, and among
+them the first that holds a file name input, so a message box is not taken for
+the file dialog) and then addressed by its window handle. A dialog disabled by a
+question or message box in front of it is not written to. Two routes are tried:
 
 1. `background`: the file name input is set through the UI Automation Value
    pattern, read back, and the confirm button is invoked. No focus, no input.
@@ -1085,13 +1087,15 @@ A success carries `method` (`background` or `focused`), `windowHandle`,
 | Code | Meaning |
 | --- | --- |
 | `dialog_not_found` | No file dialog is open in the target process. |
+| `dialog_blocked` | A box in front of the dialog must be answered first. |
 | `filename_not_accepted` | No file name input, it did not take focus, or it holds another value. |
 | `foreground_changed` | The dialog could not be kept in the foreground. |
 | `dialog_still_open` | The dialog did not close, or its button could not be pressed. |
 
 Except for `dialog_not_found`, the data also lists `windows` (the windows now
-open for the target process) and `currentValue` (the content of the file name
-input, when readable).
+open for the target process), `windowHandle` (the file dialog, to tell it from a
+box in `windows`) and `currentValue` (the content of the file name input, when
+readable).
 
 ## `manage_window`
 
