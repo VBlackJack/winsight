@@ -7,6 +7,46 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `user_active` and `session_locked` refusals carry structured `data`: `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }` and `{ code, source }`. The error text is unchanged.
+- `wait_for_user_idle` parameter `includeDiagnostics` (default `false`).
+- Failures raised by an exception carry `data.code` and `data.cause` (exception type and HRESULT) in text tools and in `run_steps` steps. Codes include `element_gone`, `element_disabled`, `no_clickable_point`, `timeout`, `access_denied`, `invalid_arguments`, and `unexpected_error`. An empty message is replaced by a sentence naming the code and the cause.
+- `launch_app.arguments` accepts a list of strings; the command line built from it is reported in the response.
+- `launch_app` reports `targetSet` and `targetError`, and every launch failure has a code: `executable_not_found`, `start_failed`, `exited_during_startup`, `window_timeout` (with the process id left running), `handoff_unconfirmed` (with candidate processes).
+- `close_app` parameter `timeoutMs` (default 5000, 1 to 30000). A close that does not finish fails with `still_running` and lists `blockingWindows`, modal ones first; an unreachable process fails with `access_denied`.
+- Physical input refusals name their reason: `point_occluded` (with the handle and process of the covering window), `point_out_of_bounds`, `point_off_desktop`, `element_has_no_bounds`, `target_not_responding`, `window_not_restored`.
+- `select_file_dialog` returns `method` (`background` or `focused`). Its failures carry a code (`dialog_not_found`, `filename_not_accepted`, `dialog_still_open`, `foreground_changed`), the windows open in the process, and the value left in the file name field.
+- The installer offers an unchecked task that makes Winsight wait while the person uses the mouse and keyboard (`--yield-ms 3000`).
+- Both READMEs list every `WINSIGHT_` variable, checked by a test.
+
+### Changed
+
+- **Breaking:** tools that are not read-only refuse an argument they do not know (`unknown_argument`, with its path and the closest accepted name) instead of dropping it and running. A `dryRun` placed inside a `run_steps` step, for example, used to be ignored and the step executed. Read-only tools still run and append a warning.
+- Call arguments that differ from the schema without losing anything are converted: parameter names that differ only by case, a number where text is expected, `"true"` or `"false"` for a boolean, and a JSON string for an array or object.
+- **Breaking:** `launch_app` no longer binds an unidentified new window when a stub launcher hands off. It accepts the requested title, the process name, the package of the execution alias, or a title with a word starting with the executable name; otherwise it fails with `handoff_unconfirmed` and does not set a target.
+- `launch_app` clears the previous session target when the new one is refused, and checks authorization before a dry run.
+- `wait_for_user_idle` omits `activity.diagnostics` on success and shortens it on timeout unless `includeDiagnostics` is `true`.
+- `select_file_dialog` works through UI Automation without focus first, then with the dialog in front, and addresses the dialog by handle. `filePath` rejects control characters.
+- Raising a window restores it only when it is minimized; a maximized window stays maximized.
+- The keyboard fallback of `type_text` needs the element's window in front (`foreground_changed` otherwise) and checks it before every character.
+- CI runs with a read-only token, checks formatting, and fails when a package has a known vulnerability.
+
+### Fixed
+
+- Winsight no longer takes its own input for a person's when a new action starts, which refused the next action with `user_active`. Each send is bracketed in the ledger shared by Winsight processes, and only an input beside a send is confirmed as Winsight's. Processes of an older version sharing the session keep the old behaviour, so restart every client after updating.
+- An input tick slightly ahead of the clock no longer reads as 49 days old, and an action that types for more than a minute is no longer treated as abandoned.
+- A missing or mistyped argument is reported as `invalid_arguments` with its path, instead of `An error occurred invoking`.
+- `click_element` double, right and fallback clicks, scene actions and drags no longer land on a window that covers the target, including a modal dialog of the same application. The check runs before the pointer moves and again before the press.
+- A drag presses the button only once the pointer has arrived.
+- A window that does not answer messages no longer blocks a call that raises it.
+- Extreme coordinates and wheel values are refused instead of raising an arithmetic error after the pointer moved.
+- Pasting with `type_keys` no longer loses the clipboard or reports a failure after the paste was sent when a clipboard call fails, leaves alone what a person copied meanwhile (`restored: "skipped"`), and cancels a clipboard write that timed out before starting.
+- `select_file_dialog` never types a path into another window.
+- The visual click recipe no longer asks `click_point` for a dry run it does not have.
+- `winsight-configure` applies `--compact` and `--yield-ms` to an existing Winsight registration, where they were silently ignored. It never lowers a longer yield delay.
+- Installing or removing Winsight keeps the comments and layout of a Codex `config.toml`.
+
 ## [0.6.0] - 2026-11-23
 
 ### Added
