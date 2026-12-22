@@ -1,5 +1,9 @@
 ; Copyright 2026 Julien Bombled
 ; Licensed under the Apache License, Version 2.0.
+; Earlier compilers read this file as ANSI and break the accents without an error.
+#if Ver < EncodeVer(6, 3, 0)
+  #error Inno Setup 6.3 or later is required
+#endif
 #ifndef PayloadDir
   #error PayloadDir must point to the self-contained release directory
 #endif
@@ -30,6 +34,8 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\winsight-mcp.exe
 LicenseFile=..\LICENSE
+; Inno Setup skips this page by default, and it is where the person reads that setup closes running servers.
+DisableWelcomePage=no
 CloseApplications=force
 RestartApplications=no
 SetupLogging=yes
@@ -38,21 +44,26 @@ SetupLogging=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 
+[Messages]
+; A client may start its server again right after setup closed it; the default text does not say what to do then.
+english.ErrorReplacingExistingFile=A file could not be replaced, usually because an application started Winsight again. Close the applications that use Winsight, then choose Try again.
+french.ErrorReplacingExistingFile=Un fichier n'a pas pu être remplacé, en général parce qu'une application a relancé Winsight. Fermez les applications qui utilisent Winsight, puis choisissez Recommencer.
+
 [CustomMessages]
 english.Clients=Connect Winsight to these applications:
-french.Clients=Connecter Winsight a ces applications :
+french.Clients=Connecter Winsight à ces applications :
 english.Intro=Install Winsight, select your applications, then restart them. No terminal commands are required. Your applications must already be installed; existing settings are backed up. When updating, setup closes any running Winsight servers, so the applications that started them must be restarted afterwards. An existing Winsight entry pointing elsewhere must first be removed in that application.
-french.Intro=Installez Winsight, choisissez vos applications, puis redemarrez-les. Aucune commande a saisir. Les applications doivent deja etre installees ; les reglages existants seront sauvegardes. Lors d'une mise a jour, l'installation ferme les serveurs Winsight en cours d'execution : les applications qui les ont lances devront ensuite etre redemarrees. Une entree Winsight pointant ailleurs doit d'abord etre retiree dans l'application.
+french.Intro=Installez Winsight, choisissez vos applications, puis redémarrez-les. Aucune commande à saisir. Les applications doivent déjà être installées ; les réglages existants seront sauvegardés. Lors d'une mise à jour, l'installation ferme les serveurs Winsight en cours d'exécution : les applications qui les ont lancés devront ensuite être redémarrées. Une entrée Winsight pointant ailleurs doit d'abord être retirée dans l'application.
 english.SharedDesktop=While you use this computer:
 french.SharedDesktop=Pendant que vous utilisez cet ordinateur :
 english.YieldTask=Let me keep the mouse and keyboard: Winsight waits while I am using them
 french.YieldTask=Me laisser la souris et le clavier : Winsight attend pendant que je les utilise
 english.Finished=Winsight is installed. Restart the selected applications to use its tools. The applications may ask you to approve the connection. To add another application later, run this installer again.
-french.Finished=Winsight est installe. Redemarrez les applications selectionnees pour utiliser ses outils. Elles peuvent demander votre accord pour la connexion. Pour ajouter une application plus tard, relancez cet installateur.
+french.Finished=Winsight est installé. Redémarrez les applications sélectionnées pour utiliser ses outils. Elles peuvent demander votre accord pour la connexion. Pour ajouter une application plus tard, relancez cet installateur.
 english.ConfigurationFailed=Winsight files are installed, but client configuration failed. Close the clients and check for an existing Winsight entry. See %%LOCALAPPDATA%%\Winsight\logs. Rerun setup to retry.
-french.ConfigurationFailed=Les fichiers Winsight sont installes, mais la configuration des clients a echoue. Fermez les clients et verifiez les entrees Winsight existantes. Consultez %%LOCALAPPDATA%%\Winsight\logs. Relancez le setup pour reessayer.
+french.ConfigurationFailed=Les fichiers Winsight sont installés, mais la configuration des clients a échoué. Fermez les clients et vérifiez les entrées Winsight existantes. Consultez %%LOCALAPPDATA%%\Winsight\logs. Relancez le setup pour réessayer.
 english.UninstallFailed=Client configuration could not be updated. Close the clients and retry uninstalling. Winsight files have been preserved.
-french.UninstallFailed=Les reglages des clients n'ont pas pu etre mis a jour. Fermez-les puis relancez la desinstallation. Les fichiers Winsight ont ete conserves.
+french.UninstallFailed=Les réglages des clients n'ont pas pu être mis à jour. Fermez-les puis relancez la désinstallation. Les fichiers Winsight ont été conservés.
 
 [Tasks]
 Name: "codex"; Description: "Codex (desktop / CLI)"; GroupDescription: "{cm:Clients}"; Flags: unchecked
@@ -79,7 +90,8 @@ procedure InitializeWizard;
 var
   Selected, CodexHome, ClaudeHome, GeminiHome: String;
 begin
-  WizardForm.WelcomeLabel2.Caption := ExpandConstant('{cm:Intro}');
+  { The window title has no version while the welcome page is enabled. }
+  WizardForm.WelcomeLabel2.Caption := 'Winsight {#AppVersion}' + #13#10#13#10 + ExpandConstant('{cm:Intro}');
   Selected := '';
   CodexHome := GetEnv('CODEX_HOME');
   if CodexHome = '' then CodexHome := AddBackslash(GetEnv('USERPROFILE')) + '.codex';

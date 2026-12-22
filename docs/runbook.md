@@ -169,7 +169,7 @@ normal narrowing criterion:
 
 For end-user installation, use `Winsight-Setup-<version>-win-x64.exe` and the
 English/French guide in `docs/installation.html`. The setup runs per user.
-For packaging, install Inno Setup 6 and run `tools/build-setup.ps1` from Windows
+For packaging, install Inno Setup 6.3 or later and run `tools/build-setup.ps1` from Windows
 PowerShell 5.1 or later. Use a fresh `-OutputDirectory` for each build. Output
 includes the setup EXE, portable ZIP, `BUILD-COMMIT.txt` and `SHA256SUMS.txt`.
 

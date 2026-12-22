@@ -21,7 +21,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 try {
-    if (-not (Test-Path -LiteralPath $CompilerPath)) { Write-Error 'Install Inno Setup 6 or pass -CompilerPath.' -ErrorAction Continue; exit 2 }
+    if (-not (Test-Path -LiteralPath $CompilerPath)) { Write-Error 'Install Inno Setup 6.3 or later, or pass -CompilerPath.' -ErrorAction Continue; exit 2 }
     $repository = Split-Path -Parent $PSScriptRoot
     if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { $OutputDirectory = Join-Path $repository 'artifacts\setup' }
     [xml]$properties = Get-Content -LiteralPath (Join-Path $repository 'Directory.Build.props') -Raw
