@@ -32,13 +32,13 @@ public sealed class UserActivityAfterWaitTests
     {
         (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = Desktop(filter: false);
         clock.Sleep(10_000);
-        uint before = OpenWindow(clock);
+        using IDisposable wait = OpenWait(clock);
         clock.Sleep(900);
         clock.RecordExternalInput();
         uint input = clock.TickNow();
         clock.Sleep(100);
 
-        Refusal(monitor, before)!.HumanIdleMs.Should().Be(100);
+        Refusal(monitor)!.HumanIdleMs.Should().Be(100);
         clock.Ledger.HumanTick.Should().Be(input);
     }
 
@@ -48,11 +48,11 @@ public sealed class UserActivityAfterWaitTests
         (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = Desktop(filter: false);
         clock.RecordHuman(clock.TickNow());
         clock.Sleep(10);
-        uint before = OpenWindow(clock);
+        using IDisposable wait = OpenWait(clock);
 
-        Refusal(monitor, before)!.HumanIdleMs.Should().Be(10);
+        Refusal(monitor)!.HumanIdleMs.Should().Be(10);
         clock.Sleep(YieldMs);
-        Refusal(monitor, before).Should().BeNull();
+        Refusal(monitor).Should().BeNull();
     }
 
     [Fact]
@@ -71,17 +71,18 @@ public sealed class UserActivityAfterWaitTests
     {
         (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = LearnedJiggler(filter: true);
         uint? recorded = clock.Ledger.HumanTick;
-        uint before = OpenWindow(clock);
+        using IDisposable wait = OpenWait(clock);
         Jiggle(clock, LearningMoves + 1);
         if (samplerTicked)
         {
             monitor.SampleTick();
         }
 
-        Refusal(monitor, before).Should().BeNull();
-        Refusal(monitor, before).Should().BeNull("the same tick must be judged the same way twice");
+        Refusal(monitor).Should().BeNull();
+        Refusal(monitor).Should().BeNull("the same tick must be judged the same way twice");
         clock.Ledger.HumanTick.Should().Be(recorded);
 
+        wait.Dispose();
         clock.MarkInjectionEnd();
         Jiggle(clock, LearningMoves + 2);
         monitor.Read().LastInputSource.Should().Be(UserActivityMonitor.SourcePeriodicMicroMove);
@@ -93,14 +94,14 @@ public sealed class UserActivityAfterWaitTests
     public void The_same_move_with_the_filter_off_is_a_person(bool samplerTicked)
     {
         (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = LearnedJiggler(filter: false);
-        uint before = OpenWindow(clock);
+        using IDisposable wait = OpenWait(clock);
         Jiggle(clock, LearningMoves + 1);
         if (samplerTicked)
         {
             monitor.SampleTick();
         }
 
-        Refusal(monitor, before).Should().NotBeNull();
+        Refusal(monitor).Should().NotBeNull();
         clock.Ledger.HumanTick.Should().Be(clock.TickNow());
     }
 
@@ -110,7 +111,7 @@ public sealed class UserActivityAfterWaitTests
     public void A_large_move_during_the_wait_is_a_person(bool samplerTicked)
     {
         (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = LearnedJiggler(filter: true);
-        uint before = OpenWindow(clock);
+        using IDisposable wait = OpenWait(clock);
         clock.Sleep(JigglerPeriodMs);
         clock.Cursor = new CursorPoint(800, 500);
         clock.RecordExternalInput();
@@ -119,7 +120,7 @@ public sealed class UserActivityAfterWaitTests
             monitor.SampleTick();
         }
 
-        Refusal(monitor, before).Should().NotBeNull();
+        Refusal(monitor).Should().NotBeNull();
         clock.Ledger.HumanTick.Should().Be(clock.TickNow());
     }
 
@@ -127,13 +128,13 @@ public sealed class UserActivityAfterWaitTests
     public void A_key_during_the_wait_is_a_person()
     {
         (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = LearnedJiggler(filter: true);
-        uint before = OpenWindow(clock);
+        using IDisposable wait = OpenWait(clock);
         clock.Sleep(JigglerPeriodMs);
         clock.RecordExternalInput();
         clock.HookState = Hooked(clock.TickNow(), UserActivityMonitor.KindKeyboard, injected: false);
         monitor.SampleTick();
 
-        Refusal(monitor, before).Should().NotBeNull();
+        Refusal(monitor).Should().NotBeNull();
     }
 
     [Fact]
@@ -141,12 +142,63 @@ public sealed class UserActivityAfterWaitTests
     {
         (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = Desktop(filter: false);
         clock.Sleep(10_000);
-        uint before = OpenWindow(clock);
+        using IDisposable wait = OpenWait(clock);
         clock.Sleep(900);
         clock.RecordExternalInput();
         clock.HookState = Hooked(clock.TickNow(), UserActivityMonitor.KindKeyboard, injected: true);
 
-        Refusal(monitor, before).Should().BeNull();
+        Refusal(monitor).Should().BeNull();
+        clock.Ledger.HasHuman.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_person_is_not_hidden_by_a_later_jiggler_move()
+    {
+        (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = LearnedJiggler(filter: true);
+        using IDisposable wait = OpenWait(clock);
+        clock.Sleep(1000);
+        clock.RecordExternalInput();
+        uint person = clock.TickNow();
+        monitor.SampleTick();
+        Jiggle(clock, LearningMoves + 1, 1400);
+        monitor.SampleTick();
+
+        Refusal(monitor).Should().NotBeNull();
+        clock.Ledger.HumanTick.Should().Be(person);
+    }
+
+    [Fact]
+    public void A_fast_jiggler_through_a_long_wait_is_not_a_person()
+    {
+        const int FastPeriodMs = 1000;
+        (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) =
+            LearnedJiggler(filter: true, FastPeriodMs);
+        uint? recorded = clock.Ledger.HumanTick;
+        using IDisposable wait = OpenWait(clock);
+        for (int move = LearningMoves + 1; move <= LearningMoves + 6; move++)
+        {
+            Jiggle(clock, move, FastPeriodMs);
+            monitor.SampleTick();
+        }
+        clock.Sleep(600);
+
+        Refusal(monitor).Should().BeNull();
+        clock.Ledger.HumanTick.Should().Be(recorded);
+    }
+
+    [Fact]
+    public void A_send_whose_tick_is_published_late_is_not_a_person()
+    {
+        (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = Desktop(filter: false);
+        clock.Sleep(10_000);
+        clock.MarkInjectionStart(clock.TickNow(), null);
+        uint before = clock.LastInputTick(clock.TickNow());
+        using IDisposable wait = clock.Wait.Begin(before);
+        clock.Sleep(10);
+        clock.RecordDispatch(clock.TickNow(), clock.TickNow());
+        clock.RecordExternalInput();
+
+        Refusal(monitor).Should().BeNull();
         clock.Ledger.HasHuman.Should().BeFalse();
     }
 
@@ -163,34 +215,35 @@ public sealed class UserActivityAfterWaitTests
         return (clock, new UserActivityMonitor(clock, () => new PeriodicMicroMoveConfig(Enabled: filter)));
     }
 
-    private static (UserActivityTests.FakeUserActivityBackend, UserActivityMonitor) LearnedJiggler(bool filter)
+    private static (UserActivityTests.FakeUserActivityBackend, UserActivityMonitor) LearnedJiggler(
+        bool filter, int periodMs = JigglerPeriodMs)
     {
         (UserActivityTests.FakeUserActivityBackend clock, UserActivityMonitor monitor) = Desktop(filter);
         monitor.Read();
         for (int move = 1; move <= LearningMoves; move++)
         {
-            Jiggle(clock, move);
+            Jiggle(clock, move, periodMs);
             monitor.Read();
         }
         return (clock, monitor);
     }
 
     // A two-pixel move to and fro, once a period.
-    private static void Jiggle(UserActivityTests.FakeUserActivityBackend clock, int move)
+    private static void Jiggle(
+        UserActivityTests.FakeUserActivityBackend clock, int move, int periodMs = JigglerPeriodMs)
     {
-        clock.Sleep(JigglerPeriodMs);
+        clock.Sleep(periodMs);
         clock.Cursor = new CursorPoint(500 + (move % 2 == 0 ? 0 : 2), 500);
         clock.RecordExternalInput();
     }
 
-    private static uint OpenWindow(UserActivityTests.FakeUserActivityBackend clock)
+    // What the focus path does: an injection window already open, then a silent wait.
+    private static IDisposable OpenWait(UserActivityTests.FakeUserActivityBackend clock)
     {
-        uint before = clock.LastInputTick(clock.TickNow());
         clock.MarkInjectionStart(clock.TickNow(), null);
-        return before;
+        return clock.Wait.Begin(clock.LastInputTick(clock.TickNow()));
     }
 
-    private static YieldRefusal? Refusal(UserActivityMonitor monitor, uint inputTickBeforeWait) =>
-        UserActivityPolicy.EvaluateYield(
-            YieldMs, () => monitor.HumanIdleMsAfterWait(inputTickBeforeWait), yieldOverridden: false);
+    private static YieldRefusal? Refusal(UserActivityMonitor monitor) =>
+        UserActivityPolicy.EvaluateYield(YieldMs, () => monitor.Read().HumanIdleMs, yieldOverridden: false);
 }

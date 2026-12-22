@@ -47,14 +47,14 @@ internal interface IWindowFocusBackend
     /// <summary>Monotonic milliseconds, to tell whether the target made us wait.</summary>
     long Milliseconds { get; }
 
-    /// <summary>The tick of the last input Windows saw.</summary>
-    uint LastInputTick { get; }
-
     /// <summary>
-    /// The <c>session_locked</c> or <c>user_active</c> refusal that now applies, or
-    /// null. <paramref name="inputTickBeforeWait"/> was read before the wait.
+    /// Mark a wait that sends nothing, so that input arriving meanwhile is not
+    /// taken for Winsight's. Disposing ends it.
     /// </summary>
-    OperationResult? RefusalAfterWait(uint inputTickBeforeWait);
+    IDisposable BeginSilentWait();
+
+    /// <summary>The <c>session_locked</c> or <c>user_active</c> refusal that now applies, or null.</summary>
+    OperationResult? RefusalAfterWait();
 }
 
 internal sealed class NativeWindowFocusBackend : IWindowFocusBackend
@@ -101,10 +101,9 @@ internal sealed class NativeWindowFocusBackend : IWindowFocusBackend
 
     public long Milliseconds => Environment.TickCount64;
 
-    public uint LastInputTick =>
-        UserActivityMonitor.ReadLastInputTick();
+    public IDisposable BeginSilentWait() => SilentWait.Shared.Begin(UserActivityMonitor.ReadLastInputTick());
 
-    public OperationResult? RefusalAfterWait(uint inputTickBeforeWait)
+    public OperationResult? RefusalAfterWait()
     {
         if (UserActivityPolicy.EvaluateSessionLock() is { } locked)
         {
@@ -112,7 +111,7 @@ internal sealed class NativeWindowFocusBackend : IWindowFocusBackend
         }
         YieldRefusal? active = UserActivityPolicy.EvaluateYield(
             UserActivityPolicy.YieldToUserMs,
-            () => UserActivityMonitor.ReadHumanIdleMsAfterWait(inputTickBeforeWait),
+            UserActivityMonitor.ReadHumanIdleMs,
             UserActivityPolicy.IsYieldOverridden,
             Console.Error.WriteLine);
         return active is null ? null : UserActivityRefusals.ToResult(active);

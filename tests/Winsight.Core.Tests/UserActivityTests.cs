@@ -597,6 +597,10 @@ public sealed class UserActivityTests
 
         public HookInputState ReadHookState() => HookState;
 
+        public SilentWait Wait { get; } = new();
+
+        public uint? SilentWaitSince => Wait.Since;
+
         public void Sleep(int milliseconds)
         {
             SleepCalls++;

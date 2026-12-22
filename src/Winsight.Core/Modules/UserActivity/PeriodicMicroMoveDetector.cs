@@ -51,8 +51,6 @@ internal sealed class PeriodicMicroMoveDetector
     private readonly Func<PeriodicMicroMoveConfig> _configProvider;
     private readonly List<uint> _candidateTicks = new(8);
     private CursorPoint? _lastCursor;
-    private uint? _nonHumanTick;
-    private CursorPoint? _cursorBeforeNonHumanTick;
     private bool _hasLastEvaluatedTick;
     private uint _lastEvaluatedTick;
     private bool _lastEvaluatedResult;
@@ -71,11 +69,9 @@ internal sealed class PeriodicMicroMoveDetector
     /// Update the reference cursor position after a Winsight-injected or
     /// other-injected input without resetting the learned pattern or candidate
     /// history, so the next jiggler micro-move is measured from the new cursor
-    /// location rather than the pre-injection location. The location before
-    /// <paramref name="inputTick"/> is kept: an input first taken for Winsight's may
-    /// be evaluated afterwards, and its movement is measured from there.
+    /// location rather than the pre-injection location.
     /// </summary>
-    public void ObserveNonHumanCursor(uint inputTick, CursorPoint? cursor)
+    public void ObserveNonHumanCursor(CursorPoint? cursor)
     {
         if (cursor is null)
         {
@@ -83,11 +79,6 @@ internal sealed class PeriodicMicroMoveDetector
         }
         lock (_gate)
         {
-            if (inputTick != _nonHumanTick)
-            {
-                _nonHumanTick = inputTick;
-                _cursorBeforeNonHumanTick = _lastCursor;
-            }
             _lastCursor = cursor;
         }
     }
@@ -119,12 +110,11 @@ internal sealed class PeriodicMicroMoveDetector
                 return _lastEvaluatedResult;
             }
 
-            CursorPoint? from = inputTick == _nonHumanTick ? _cursorBeforeNonHumanTick : _lastCursor;
             long distSq = -1;
-            if (from is not null && cursor is not null)
+            if (_lastCursor is not null && cursor is not null)
             {
-                long dx = (long)cursor.X - from.X;
-                long dy = (long)cursor.Y - from.Y;
+                long dx = (long)cursor.X - _lastCursor.X;
+                long dy = (long)cursor.Y - _lastCursor.Y;
                 distSq = dx * dx + dy * dy;
             }
 

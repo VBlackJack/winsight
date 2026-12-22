@@ -82,9 +82,7 @@ internal static class InputAttributor
         {
             return lastInputTick;
         }
-        if (!lastInputIsWinsight || !ledger.HasDispatch ||
-            SignedMs(ledger.DispatchStartTick, lastInputTick) < -(int)InjectionMarginMs ||
-            SignedMs(lastInputTick, ledger.DispatchEndTick) < -(int)InjectionMarginMs)
+        if (!lastInputIsWinsight || !BesideDispatch(lastInputTick, ledger))
         {
             return null;
         }
@@ -93,10 +91,20 @@ internal static class InputAttributor
         return hardware ? null : lastInputTick;
     }
 
-    public static InputAttribution Attribute(uint now, uint lastInputTick, LedgerState ledger)
+    /// <summary>
+    /// Whose the last input was. During a silent wait (see <see cref="SilentWait"/>)
+    /// an input newer than <paramref name="silentSince"/> is Winsight's only beside a
+    /// recorded send, whose tick may be published late: the open window is no proof.
+    /// </summary>
+    public static InputAttribution Attribute(
+        uint now, uint lastInputTick, LedgerState ledger, uint? silentSince = null)
     {
         bool winsight = ledger.HasSettled && lastInputTick == ledger.SettledTick;
-        if (!winsight && ledger.HasInjection)
+        if (!winsight && silentSince is uint before && SignedMs(before, lastInputTick) > 0)
+        {
+            winsight = BesideDispatch(lastInputTick, ledger);
+        }
+        else if (!winsight && ledger.HasInjection)
         {
             long inputAge = AgeMs(now, lastInputTick);
             long startAge = AgeMs(now, ledger.InjectionStartTick);
@@ -119,6 +127,11 @@ internal static class InputAttributor
         }
         return new InputAttribution(true, ledger.HasHuman ? ledger.HumanTick : null);
     }
+
+    private static bool BesideDispatch(uint tick, LedgerState ledger) =>
+        ledger.HasDispatch &&
+        SignedMs(ledger.DispatchStartTick, tick) >= -(int)InjectionMarginMs &&
+        SignedMs(tick, ledger.DispatchEndTick) >= -(int)InjectionMarginMs;
 
     // How long the open window has shown no sign of life: since its start, or
     // since its latest send when that send belongs to it, so that a long lease is

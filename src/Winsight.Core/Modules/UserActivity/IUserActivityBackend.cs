@@ -47,6 +47,9 @@ internal interface IUserActivityBackend
 
     HookInputState ReadHookState();
 
+    /// <summary>See <see cref="SilentWait.Since"/>.</summary>
+    uint? SilentWaitSince { get; }
+
     void Sleep(int milliseconds);
 
     Task DelayAsync(int milliseconds, CancellationToken cancellationToken);

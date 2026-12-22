@@ -15,6 +15,7 @@
 using FluentAssertions;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.UiAutomation;
+using Winsight.Core.Modules.UserActivity;
 using Xunit;
 
 namespace Winsight.Core.Tests;
@@ -107,6 +108,17 @@ public sealed class WindowFocusSequenceTests
     }
 
     [Fact]
+    public void A_probe_that_throws_still_ends_the_silent_wait()
+    {
+        FakeFocus backend = new() { ProbeThrows = true };
+
+        Action focus = () => WindowFocus.FocusWindow(Target, "lab", 42, backend);
+
+        focus.Should().Throw<InvalidOperationException>();
+        backend.WaitOpen.Should().BeFalse();
+    }
+
+    [Fact]
     public void A_hung_foreground_window_is_not_attached_to()
     {
         FakeFocus backend = new() { Hung = Other };
@@ -137,22 +149,33 @@ public sealed class WindowFocusSequenceTests
 
         public long Milliseconds { get; private set; }
 
-        public uint LastInputTick => 7;
+        private readonly SilentWait _silent = new();
+
+        public bool WaitOpen => _silent.Since is not null;
+
+        public bool ProbeThrows { get; init; }
+
+        public IDisposable BeginSilentWait() => _silent.Begin(7);
 
         /// <summary>The refusal that applies once the target has answered.</summary>
         public OperationResult? Refusal { get; init; }
 
         public List<uint> Rechecks { get; } = new();
 
-        public OperationResult? RefusalAfterWait(uint inputTickBeforeWait)
+        public OperationResult? RefusalAfterWait()
         {
-            Rechecks.Add(inputTickBeforeWait);
+            // Zero when the check runs outside the wait.
+            Rechecks.Add(_silent.Since ?? 0);
             return Refusal;
         }
 
         public bool IsResponding(IntPtr window, int timeoutMs)
         {
             Probes.Add((window, timeoutMs));
+            if (ProbeThrows)
+            {
+                throw new InvalidOperationException("probe failed");
+            }
             Milliseconds += window == Target ? BusyMs : 0;
             return window != Hung && timeoutMs >= (window == Target ? BusyMs : 0);
         }

@@ -101,22 +101,9 @@ internal static class WindowFocus
 
         // The calls below are synchronous and made while input queues are attached:
         // against a hung window they would block without limit, lease held.
-        uint inputBeforeProbe = backend.LastInputTick;
-        long probeStarted = backend.Milliseconds;
-        if (!backend.IsResponding(windowHandle, TargetProbeTimeoutMs))
+        if (ProbeTarget(windowHandle, windowTitle, processId, backend) is { } notProbed)
         {
-            return WindowFocusResult.Failure(
-                $"{TargetNotRespondingCode}: window 0x{windowHandle.ToInt64():x} (\"{windowTitle}\", process " +
-                $"{processId}) does not answer messages, so it was not brought to the foreground.",
-                windowHandle,
-                windowTitle);
-        }
-
-        // The activity was checked before this wait; restoring and raising take the foreground.
-        if (backend.Milliseconds - probeStarted >= ProbeWaitRecheckMs &&
-            backend.RefusalAfterWait(inputBeforeProbe) is { } refusal)
-        {
-            return WindowFocusResult.Failure(refusal.Error!, windowHandle, windowTitle) with { Refusal = refusal };
+            return notProbed;
         }
 
         // Only a minimized window: restoring a maximized one would change every coordinate the caller holds.
@@ -181,6 +168,32 @@ internal static class WindowFocus
             $"0x{currentForeground.ToInt64():x}.",
             windowHandle,
             windowTitle);
+    }
+
+    // Null when the target answers and the desktop may still be taken. The calls that
+    // follow take the foreground, so the activity checked before a long wait is checked again.
+    private static WindowFocusResult? ProbeTarget(
+        IntPtr windowHandle,
+        string windowTitle,
+        int processId,
+        IWindowFocusBackend backend)
+    {
+        using IDisposable silent = backend.BeginSilentWait();
+        long probeStarted = backend.Milliseconds;
+        if (!backend.IsResponding(windowHandle, TargetProbeTimeoutMs))
+        {
+            return WindowFocusResult.Failure(
+                $"{TargetNotRespondingCode}: window 0x{windowHandle.ToInt64():x} (\"{windowTitle}\", process " +
+                $"{processId}) does not answer messages, so it was not brought to the foreground.",
+                windowHandle,
+                windowTitle);
+        }
+        if (backend.Milliseconds - probeStarted >= ProbeWaitRecheckMs &&
+            backend.RefusalAfterWait() is { } refusal)
+        {
+            return WindowFocusResult.Failure(refusal.Error!, windowHandle, windowTitle) with { Refusal = refusal };
+        }
+        return null;
     }
 
     // Callers read the bounds right after: wait until the frame stops changing.
