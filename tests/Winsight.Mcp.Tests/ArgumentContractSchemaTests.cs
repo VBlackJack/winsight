@@ -66,6 +66,8 @@ public sealed class ArgumentContractSchemaTests
         "act_verified: request.expect.kind",
         "act_verified: request.observation",
         "act_verified: request.target",
+        "capture_screenshot: region.height",
+        "capture_screenshot: region.width",
         "read_text_visually: region.height",
         "read_text_visually: region.width",
         "run_steps: steps[].action",
