@@ -65,7 +65,8 @@ public static class RunStepsTool
                  "error, data }] }. Use 'label' on a step to tag it in the journal. Set " +
                  "captureExceptions=true to attach, in 'exceptions', the exceptions the target process " +
                  "threw during the batch (a causal oracle; requires the batch-level processId). Does not " +
-                 "launch or close apps; use launch_app/close_app around the batch. Set dryRun=true " +
+                 "launch or close apps; use launch_app/close_app around the batch. After a cancelled or lost call, " +
+                 "get_agent_state gives memory.lastBatch, the steps that ran. Set dryRun=true " +
                  "to validate and journal mutating steps without clicking/typing. On a shared desktop the batch " +
                  "stops with foreground_changed (and foregroundChanged=true) before a step that would touch the " +
                  "screen if the foreground moved to a window the batch did not open; steps fail with user_active " +
