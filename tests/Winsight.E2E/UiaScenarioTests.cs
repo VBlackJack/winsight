@@ -74,7 +74,7 @@ public class UiaScenarioTests
                 process.Id,
                 new ElementLocator(AutomationId: IncrementButtonId),
                 expectedTooltipText: IncrementTooltip,
-                timeoutMs: 3000);
+                timeoutMs: 3000, cancellationToken: TestContext.Current.CancellationToken);
             tooltip.Success.Should().BeTrue(tooltip.Error);
 
             // Strict mode: an ambiguous locator must fail and report candidates.

@@ -42,6 +42,13 @@ internal interface IStepWaits
         VisualWaitOptions options,
         CancellationToken cancellationToken);
 
+    OperationResult Hover(
+        int processId,
+        BatchStep step,
+        ElementLocator locator,
+        int? maxWaitMs,
+        CancellationToken cancellationToken);
+
     Bitmap CaptureReference(int processId, BatchStep wait);
 
     OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow);

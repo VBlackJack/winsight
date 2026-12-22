@@ -35,8 +35,8 @@ namespace Winsight.Core.Modules.UiAutomation;
 public sealed partial class ActionInvoker
 {
     private static readonly object DesktopInputGate = new();
-    private const int DefaultTooltipTimeoutMs = 1500;
-    private const int MaxTooltipTimeoutMs = 10_000;
+    internal const int DefaultTooltipTimeoutMs = 1500;
+    internal const int MaxTooltipTimeoutMs = 10_000;
     private const int TooltipPollIntervalMs = 50;
     private const int TooltipProximityPx = 400;
     private const int TooltipTextDepth = 3;

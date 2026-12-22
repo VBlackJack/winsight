@@ -47,7 +47,7 @@ public class WpfLabScenarioTests
         using WpfLabSession lab = WpfLabSession.Start();
 
         OperationResult hover = new ActionInvoker().Hover(
-            lab.ProcessId, new ElementLocator(AutomationId: HelpButtonId), timeoutMs: TooltipTimeoutMs);
+            lab.ProcessId, new ElementLocator(AutomationId: HelpButtonId), timeoutMs: TooltipTimeoutMs, cancellationToken: TestContext.Current.CancellationToken);
 
         hover.Success.Should().BeTrue(hover.Error);
         TooltipSnapshot tooltip = ((HoverResult)hover.Data!).Tooltip!;
@@ -62,7 +62,7 @@ public class WpfLabScenarioTests
         using WpfLabSession lab = WpfLabSession.Start();
 
         OperationResult hover = new ActionInvoker().Hover(
-            lab.ProcessId, new ElementLocator(AutomationId: HelpOnlyButtonId), timeoutMs: 800);
+            lab.ProcessId, new ElementLocator(AutomationId: HelpOnlyButtonId), timeoutMs: 800, cancellationToken: TestContext.Current.CancellationToken);
 
         hover.Success.Should().BeTrue(hover.Error);
         TooltipSnapshot tooltip = ((HoverResult)hover.Data!).Tooltip!;
@@ -78,7 +78,7 @@ public class WpfLabScenarioTests
             lab.ProcessId,
             new ElementLocator(AutomationId: HelpButtonId),
             expectedTooltipText: TooltipText,
-            timeoutMs: TooltipTimeoutMs);
+            timeoutMs: TooltipTimeoutMs, cancellationToken: TestContext.Current.CancellationToken);
         hover.Success.Should().BeTrue(hover.Error);
         new WindowDiscovery().List(lab.ProcessId)[0].Kind.Should().Be(
             WindowClassifier.KindPopup, "the tooltip popup must be the topmost window for this test to mean anything");

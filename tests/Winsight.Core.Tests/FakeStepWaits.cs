@@ -77,6 +77,16 @@ internal sealed class FakeStepWaits : IStepWaits
         return Run("wait_visual_stable");
     }
 
+    public CancellationToken HoverToken { get; private set; }
+
+    public OperationResult Hover(
+        int processId, BatchStep step, ElementLocator locator, int? maxWaitMs, CancellationToken cancellationToken)
+    {
+        MaxWaitMs = maxWaitMs;
+        HoverToken = cancellationToken;
+        return Run("hover");
+    }
+
     public Bitmap CaptureReference(int processId, BatchStep wait) => Reference();
 
     public OperationResult HoverPoint(

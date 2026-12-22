@@ -147,6 +147,10 @@ public sealed class CallCapTests
             int processId, BatchStep step, VisualWaitOptions options,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public OperationResult Hover(
+            int processId, BatchStep step, ElementLocator locator, int? maxWaitMs,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public System.Drawing.Bitmap CaptureReference(int processId, BatchStep wait) =>
             throw new NotSupportedException();
 

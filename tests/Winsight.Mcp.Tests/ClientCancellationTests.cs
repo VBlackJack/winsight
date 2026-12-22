@@ -122,6 +122,10 @@ public sealed class ClientCancellationTests
             int processId, BatchStep step, VisualWaitOptions options,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public OperationResult Hover(
+            int processId, BatchStep step, ElementLocator locator, int? maxWaitMs,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Bitmap CaptureReference(int processId, BatchStep wait) => throw new NotSupportedException();
 
         public OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow) =>

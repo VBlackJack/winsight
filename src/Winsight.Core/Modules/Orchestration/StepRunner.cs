@@ -223,10 +223,12 @@ public sealed class StepRunner
     /// <summary>The failure to report for a step the budget shortened, or null when that did not matter.</summary>
     private static OperationResult? ReportCut(BudgetCut cut, OperationResult outcome)
     {
-        bool ranOut = outcome.Data is WaitOutcome { ConditionMet: false } or VisualWaitResult { Met: false };
-        // A shortened hold succeeds without doing what was asked.
-        bool shortHold = cut.Hold && outcome.Success;
-        if (!shortHold && (outcome.Success || !ranOut))
+        bool ranOut = outcome.Data is WaitOutcome { ConditionMet: false } or VisualWaitResult { Met: false }
+            or HoverResult;
+        // A shortened hold, or a shortened hover that saw no tooltip, succeeds
+        // without doing what was asked.
+        bool fellShort = outcome.Success && (cut.Hold || outcome.Data is HoverResult { Tooltip: null });
+        if (!fellShort && (outcome.Success || !ranOut))
         {
             return null;
         }
@@ -340,7 +342,7 @@ public sealed class StepRunner
             "type_keys" => TypeKeys(step, pid),
             "key_chord" => KeyChord(step, pid),
             "select" => Select(step, pid),
-            "hover" => Hover(step, pid),
+            "hover" => Hover(step, pid, context),
             "wait" => Wait(step, pid, context),
             WaitVisualChangeAction => _waits.VisualChange(
                 pid, step, FitToBudget(VisualOptions(step), context), reference, context.Token),
@@ -584,10 +586,14 @@ public sealed class StepRunner
         return _invoker.SelectItem(processId, Locator(step), step.ItemName, step.WindowTitle);
     }
 
-    private OperationResult Hover(BatchStep step, int processId)
+    private OperationResult Hover(BatchStep step, int processId, StepContext context)
     {
-        return _invoker.Hover(
-            processId, Locator(step), step.ExpectedTooltipText, step.WindowTitle, step.TimeoutMs);
+        int requestedMs = step.TimeoutMs ?? ActionInvoker.DefaultTooltipTimeoutMs;
+        // An invalid timeout is left to the invoker, which refuses it.
+        int? granted = requestedMs is > 0 and <= ActionInvoker.MaxTooltipTimeoutMs
+            ? context.Fit(requestedMs, hold: false)
+            : null;
+        return _waits.Hover(processId, step, Locator(step), granted, context.Token);
     }
 
     private OperationResult Wait(BatchStep step, int processId, StepContext context)
@@ -767,6 +773,16 @@ public sealed class StepRunner
         WindowCapture capture,
         VisualWaiter visual) : IStepWaits
     {
+        public OperationResult Hover(
+            int processId,
+            BatchStep step,
+            ElementLocator locator,
+            int? maxWaitMs,
+            CancellationToken cancellationToken) =>
+            invoker.Hover(
+                processId, locator, step.ExpectedTooltipText, step.WindowTitle, maxWaitMs ?? step.TimeoutMs,
+                cancellationToken);
+
         public OperationResult Element(
             int processId,
             BatchStep step,
