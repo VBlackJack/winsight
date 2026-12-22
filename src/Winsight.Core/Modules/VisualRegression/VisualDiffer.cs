@@ -16,6 +16,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Winsight.Core.Modules.Capture;
 
 namespace Winsight.Core.Modules.VisualRegression;
 
@@ -665,7 +666,7 @@ public sealed class VisualDiffer
             diff.UnlockBits(data);
         }
 
-        diff.Save(diffMapPath, ImageFormat.Png);
+        PngEncoder.Save(diff, diffMapPath);
     }
 
     private static void WriteDimensionMismatchMapIfRequested(

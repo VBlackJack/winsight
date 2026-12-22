@@ -123,7 +123,7 @@ public sealed class WindowCapture
 
         using Bitmap? shrunk = reduced ? CaptureImage.Render(bitmap, used, scale) : null;
         Bitmap image = shrunk ?? bitmap;
-        PngOutput.Write(outputPath, stream => image.Save(stream, ImageFormat.Png));
+        PngOutput.Write(outputPath, stream => PngEncoder.Save(image, stream));
 
         return new ScreenshotResult(
             Path: outputPath,
@@ -500,7 +500,7 @@ public sealed class WindowCapture
         {
             Directory.CreateDirectory(directory);
         }
-        clientBitmap.Save(outputPath, ImageFormat.Png);
+        PngEncoder.Save(clientBitmap, outputPath);
 
         return new ScreenshotResult(
             Path: outputPath,
