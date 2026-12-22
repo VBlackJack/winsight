@@ -84,10 +84,10 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
 
     public IDisposable AcquireInput() => DesktopInputLease.Acquire();
 
-    public string? Focus(int processId, long windowHandle)
+    public OperationResult? Focus(int processId, long windowHandle)
     {
         WindowFocusResult focus = WindowFocus.FocusWindow(new IntPtr(windowHandle), "file dialog", processId);
-        return focus.Success ? null : focus.Error;
+        return focus.Success ? null : focus.ToOperationResult();
     }
 
     public bool IsForeground(long windowHandle) => GetForegroundWindow() == new IntPtr(windowHandle);

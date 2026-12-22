@@ -202,9 +202,12 @@ public sealed class FileDialogSelector : IDisposable
         }
 
         using IDisposable lease = _driver.AcquireInput();
-        if (_driver.Focus(attempt.ProcessId, handle) is { } focusError)
+        if (_driver.Focus(attempt.ProcessId, handle) is { } notFocused)
         {
-            return Fail(attempt, ForegroundChangedCode, focusError, "focus");
+            // A desktop refusal carries its own code and retry data.
+            return notFocused.Data is null
+                ? Fail(attempt, ForegroundChangedCode, notFocused.Error!, "focus")
+                : notFocused;
         }
         if (_driver.FindFileNameEdit(handle) is not { } edit)
         {

@@ -164,6 +164,18 @@ public class FileDialogSelectorTests
     }
 
     [Fact]
+    public void A_person_returning_while_the_dialog_is_focused_keeps_its_code_and_data()
+    {
+        OperationResult refusal = OperationResult.FailureWith("user_active: typing", new { code = "user_active" });
+        FakeDriver driver = new() { ValueSetFails = true, FocusRefusal = refusal };
+
+        OperationResult result = Select(driver);
+
+        result.Should().BeSameAs(refusal);
+        driver.Typed.Should().BeEmpty();
+    }
+
+    [Fact]
     public void Edit_that_does_not_take_keyboard_focus_receives_no_keystroke()
     {
         FakeDriver driver = new() { ValueSetFails = true, ControlFocusFails = true };
@@ -267,6 +279,7 @@ public class FileDialogSelectorTests
         public int MessageBoxListings { get; init; }
         public int DisabledChecks { get; init; }
         public string? FocusError { get; init; }
+        public OperationResult? FocusRefusal { get; init; }
         public bool ControlFocusFails { get; init; }
         public int ForegroundChecksBeforeLoss { get; init; } = int.MaxValue;
         public List<string> Calls { get; } = [];
@@ -326,10 +339,10 @@ public class FileDialogSelectorTests
 
         public IDisposable AcquireInput() => new MemoryStream();
 
-        public string? Focus(int processId, long windowHandle)
+        public OperationResult? Focus(int processId, long windowHandle)
         {
             Calls.Add("focus");
-            return FocusError;
+            return FocusRefusal ?? (FocusError is null ? null : OperationResult.Failure(FocusError));
         }
 
         public bool IsForeground(long windowHandle) => _foregroundChecks++ < ForegroundChecksBeforeLoss;

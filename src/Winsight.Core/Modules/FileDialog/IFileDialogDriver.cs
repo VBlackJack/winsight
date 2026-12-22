@@ -53,7 +53,7 @@ internal interface IFileDialogDriver
     IDisposable AcquireInput();
 
     /// <summary>Bring the window to the foreground; null on success, else why it failed.</summary>
-    string? Focus(int processId, long windowHandle);
+    OperationResult? Focus(int processId, long windowHandle);
 
     bool IsForeground(long windowHandle);
 
