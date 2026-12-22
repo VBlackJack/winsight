@@ -84,6 +84,8 @@ public sealed class AffordanceScanner
         TraversalBudget budget = timeBudget is TimeSpan explicitBudget
             ? new TraversalBudget(explicitBudget, UiaDefaults.MaxTraversalNodes, timeProvider)
             : TraversalBudget.FromEnvironment(UiaDefaults.MaxTraversalNodes, timeProvider);
+        bool capped = false;
+        bool dropped = false;
         foreach (WindowRoot window in windows)
         {
             if (budget.IsTimeExceeded())
@@ -110,6 +112,7 @@ public sealed class AffordanceScanner
                     TryReadSnapshot(current);
                 if (snapshot is null)
                 {
+                    dropped = true;
                     continue;
                 }
 
@@ -123,19 +126,30 @@ public sealed class AffordanceScanner
                     states.Add(ElementStateReader.BuildState(match));
                 }
 
-                foreach (AutomationElement child in SafeChildren(current))
+                try
                 {
-                    queue.Enqueue(child);
+                    foreach (AutomationElement child in current.FindAllChildren())
+                    {
+                        queue.Enqueue(child);
+                    }
+                }
+                catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
+                {
+                    dropped = true;
                 }
             }
+            capped |= states.Count >= cap && queue.Count > 0;
             if (budget.IsTruncated)
             {
                 break;
             }
         }
 
-        truncated = budget.IsTruncated;
-        truncationReason = budget.TruncationReason;
+        truncated = budget.IsTruncated || capped || dropped;
+        truncationReason = budget.TruncationReason ??
+            (capped ? TraversalTruncationReasons.MaxResults
+                : dropped ? TraversalTruncationReasons.ComError
+                : null);
 
         List<AffordanceRecommender.Candidate> candidates = states
             .Select(s => new AffordanceRecommender.Candidate(
@@ -206,6 +220,4 @@ public sealed class AffordanceScanner
         }
     }
 
-    private static AutomationElement[] SafeChildren(AutomationElement element) =>
-        SafeUiaProperties.GetChildren(element);
 }

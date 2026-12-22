@@ -29,6 +29,9 @@ public static class UiDiffer
     public const string VerdictChanged = "changed";
     public const string VerdictNoChange = "no_change";
 
+    /// <summary>Nothing differs in what was walked, but part of a side was not.</summary>
+    public const string VerdictInconclusive = "inconclusive";
+
     public static UiChange Diff(UiSnapshot before, UiSnapshot after)
     {
         ArgumentNullException.ThrowIfNull(before);
@@ -69,13 +72,16 @@ public static class UiDiffer
 
         bool anyChange = windowsOpened.Count > 0 || windowsClosed.Count > 0 ||
             added.Count > 0 || removed.Count > 0 || changed.Count > 0;
+        bool truncated = before.Truncated || after.Truncated;
         return new UiChange(
-            anyChange ? VerdictChanged : VerdictNoChange,
+            anyChange ? VerdictChanged : truncated ? VerdictInconclusive : VerdictNoChange,
             windowsOpened,
             windowsClosed,
             added,
             removed,
-            changed);
+            changed,
+            truncated,
+            after.TruncationReason ?? before.TruncationReason);
     }
 
     private static List<FieldChange> CompareFields(UiInteractable before, UiInteractable after)
