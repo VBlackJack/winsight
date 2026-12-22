@@ -116,6 +116,10 @@ public static class ClientConfiguration
             // An existing entry is edited as text: serializing the model would drop every comment.
             if (!remove) return environment is { Count: > 0 } ? MergeToml(input, root, (TomlTable)existing, environment, kept) : input;
             servers.Remove(ServerName);
+            root["mcp_servers"] = servers;
+            // Uninstall never fails on a layout: what cannot be cut out as text is serialized again.
+            string? trimmed = TomlEntryEditor.Remove(input, ServerName);
+            return trimmed is not null && ReadsBackAs(trimmed, root) ? trimmed : TomlSerializer.Serialize(root);
         }
         else if (remove) return input;
         else
@@ -131,9 +135,51 @@ public static class ClientConfiguration
                 entry["env"] = env;
             }
             servers[ServerName] = entry;
+            root["mcp_servers"] = servers;
+            return string.IsNullOrWhiteSpace(input)
+                ? TomlSerializer.Serialize(root)
+                : InstallToml(input, root, executable, environment);
         }
-        root["mcp_servers"] = servers;
-        return TomlSerializer.Serialize(root);
+    }
+
+    private static string InstallToml(
+        string input,
+        TomlTable root,
+        string executable,
+        IReadOnlyDictionary<string, string>? environment)
+    {
+        List<KeyValuePair<string, string>> variables =
+            environment?.OrderBy(p => p.Key, StringComparer.Ordinal).ToList() ?? [];
+        string appended = TomlEntryEditor.Append(input, ServerName, executable, variables);
+        if (ReadsBackAs(appended, root)) return appended;
+
+        if (!TomlEntryEditor.HasComments(input)) return TomlSerializer.Serialize(root);
+        throw new InvalidDataException(
+            "Winsight cannot be added to this file without dropping its comments. Add this entry by hand:\n" +
+            TomlEntryEditor.Append(string.Empty, ServerName, executable, variables).TrimStart());
+    }
+
+    // An empty server table and an absent one configure the same thing.
+    private static bool ReadsBackAs(string output, TomlTable expected)
+    {
+        try
+        {
+            return Canonical(output) == Canonical(TomlSerializer.Serialize(expected));
+        }
+        catch (TomlException)
+        {
+            return false;
+        }
+
+        static string Canonical(string toml)
+        {
+            TomlTable model = TomlSerializer.Deserialize<TomlTable>(toml) ?? new();
+            if (model.TryGetValue("mcp_servers", out object? value) && value is TomlTable { Count: 0 })
+            {
+                model.Remove("mcp_servers");
+            }
+            return TomlSerializer.Serialize(model);
+        }
     }
 
     private static bool MergeJson(
@@ -168,7 +214,7 @@ public static class ClientConfiguration
             kept);
         if (changes.Count == 0) return input;
 
-        string? output = TomlEnvironmentEditor.Apply(input, ServerName, env is not null, changes);
+        string? output = TomlEntryEditor.SetEnvironment(input, ServerName, env is not null, changes);
         TomlTable expected = env ?? new TomlTable();
         foreach ((string name, string value) in changes)
         {
@@ -177,8 +223,7 @@ public static class ClientConfiguration
         if (env is null) entry[EnvKey] = expected;
 
         // Never write a text edit that does not read back as exactly the intended settings.
-        if (output is null ||
-            TomlSerializer.Serialize(TomlSerializer.Deserialize<TomlTable>(output)!) != TomlSerializer.Serialize(root))
+        if (output is null || !ReadsBackAs(output, root))
         {
             throw new InvalidDataException(
                 "The Winsight entry is laid out in a way setup cannot edit safely. Set these variables in its env by hand: " +
@@ -228,9 +273,13 @@ public static class ClientConfiguration
         foreach (string path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             byte[]? original = File.Exists(path) ? File.ReadAllBytes(path) : null;
+            // A byte order mark the person's editor wrote goes back in front of the new text.
+            byte[] mark = original is not null && original.AsSpan().StartsWith(Encoding.UTF8.Preamble)
+                ? Encoding.UTF8.GetPreamble()
+                : [];
             string input = original is null ? string.Empty : new UTF8Encoding(false, true).GetString(original).TrimStart('\uFEFF');
             string output = Transform(input, executable, path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase), remove, environment, kept);
-            if (input != output) edits.Add(new Edit(path, original, Encoding.UTF8.GetBytes(output)));
+            if (input != output) edits.Add(new Edit(path, original, [.. mark, .. Encoding.UTF8.GetBytes(output)]));
         }
         if (manifestPath is not null && !remove)
         {

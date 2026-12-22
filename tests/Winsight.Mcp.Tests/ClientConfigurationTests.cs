@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Tomlyn;
@@ -330,5 +331,118 @@ public sealed class ClientConfigurationTests
             environment: Requested((YieldVariable, "3000")));
 
         JsonNode.Parse(output)!["mcpServers"]!["winsight"]!["env"]![YieldVariable]!.GetValue<string>().Should().Be("3000");
+    }
+
+    private static readonly string Commented = Lines(
+        "# top", "model = 'x' # trailing", "", "",
+        "[mcp_servers.other] # hdr", "command = 'o'  # why", "",
+        "# about projects", "[projects.'C:\\a']", "trust = true", "# end");
+
+    [Theory]
+    [InlineData("\n", false)]
+    [InlineData("\r\n", false)]
+    [InlineData("\n", true)]
+    public void Toml_install_appends_and_uninstall_gives_back_the_original_bytes(string newline, bool withOptions)
+    {
+        string original = Commented.Replace("\n", newline, StringComparison.Ordinal);
+        Dictionary<string, string>? options = withOptions ? Requested((YieldVariable, "3000"), (ProfileVariable, "compact")) : null;
+
+        string installed = ClientConfiguration.Transform(original, Executable, toml: true, environment: options);
+
+        installed.Should().StartWith(original + newline + "[mcp_servers.winsight]" + newline);
+        TomlTable model = TomlSerializer.Deserialize<TomlTable>(installed)!;
+        TomlTable entry = (TomlTable)((TomlTable)model["mcp_servers"]!)["winsight"]!;
+        entry["command"].Should().Be(Executable);
+        entry.ContainsKey("env").Should().Be(withOptions);
+        ClientConfiguration.Transform(installed, Executable, toml: true, remove: true).Should().Be(original);
+    }
+
+    [Fact]
+    public void Toml_round_trip_of_a_file_without_final_newline_only_adds_one()
+    {
+        string original = "# only a comment";
+
+        string installed = ClientConfiguration.Transform(original, Executable, toml: true);
+
+        ClientConfiguration.Transform(installed, Executable, toml: true, remove: true).Should().Be(original + "\n");
+    }
+
+    [Fact]
+    public void Apply_round_trip_keeps_the_byte_order_mark_and_line_endings()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "winsight-setup-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string client = Path.Combine(directory, "config.toml");
+            File.WriteAllText(client, Commented.Replace("\n", "\r\n", StringComparison.Ordinal), new UTF8Encoding(true));
+            byte[] original = File.ReadAllBytes(client);
+            ClientConfiguration.Apply([client], Executable);
+            ClientConfiguration.Apply([client], Executable, remove: true);
+            File.ReadAllBytes(client).Should().Equal(original);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void Toml_uninstall_removes_only_the_winsight_tables()
+    {
+        string before = Lines("# top", "[a]", "x = 1", "");
+        string winsight = Lines("[mcp_servers.winsight] # mine", "# inside", TomlCommand, "",
+            "[mcp_servers.winsight.env]", "A = '1' # inside too");
+        string after = Lines("", "# about b", "[b]", "y = 2 # keep");
+
+        string output = ClientConfiguration.Transform(before + winsight + after, Executable, toml: true, remove: true);
+
+        output.Should().Be(Lines("# top", "[a]", "x = 1") + after);
+    }
+
+    [Theory]
+    [InlineData("[mcp_servers]\nwinsight = {{ {0} }}\n")]
+    [InlineData("# c\n[mcp_servers.winsight]\n{0}\n[x]\n[mcp_servers]\n")]
+    [InlineData("mcp_servers.winsight.{0}\n")]
+    public void Toml_uninstall_never_fails_because_of_the_layout(string layout)
+    {
+        string input = string.Format(CultureInfo.InvariantCulture, layout, TomlCommand);
+
+        string output = ClientConfiguration.Transform(input, Executable, toml: true, remove: true);
+
+        output.Should().NotContain("winsight-mcp");
+    }
+
+    [Fact]
+    public void Toml_install_reserializes_an_inline_server_table_without_comments()
+    {
+        string input = "mcp_servers = { other = { command = 'o#1' } }\n";
+
+        string output = ClientConfiguration.Transform(input, Executable, toml: true);
+
+        TomlTable servers = (TomlTable)TomlSerializer.Deserialize<TomlTable>(output)!["mcp_servers"]!;
+        servers.Keys.Should().BeEquivalentTo("other", "winsight");
+    }
+
+    [Theory]
+    [InlineData("# c\nmcp_servers = { other = { command = 'o' } }\n")]
+    [InlineData("mcp_servers = { other = { command = 'o' } } # c\n")]
+    [InlineData("mcp_servers = { other = { command = 'o' } }\n# c\n")]
+    public void Toml_install_refuses_to_drop_comments(string input)
+    {
+        Action install = () => ClientConfiguration.Transform(input, Executable, toml: true,
+            environment: Requested((YieldVariable, "3000")));
+
+        install.Should().Throw<InvalidDataException>()
+            .WithMessage("*by hand*[mcp_servers.winsight]*" + YieldVariable + "*");
+    }
+
+    [Fact]
+    public void A_kept_yield_delay_is_announced_with_the_way_to_lower_it()
+    {
+        using StringWriter output = new(CultureInfo.InvariantCulture);
+
+        Winsight.Setup.Program.ReportKept([YieldVariable, YieldVariable], output);
+
+        output.ToString().Should().Contain("not applied").And.Contain("edit " + YieldVariable)
+            .And.Be(output.ToString().TrimEnd() + Environment.NewLine);
+        output.ToString().Trim().Should().NotContain("\n");
     }
 }

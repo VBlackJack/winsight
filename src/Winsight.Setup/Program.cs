@@ -46,7 +46,11 @@ public static class Program
             }
             List<string> kept = new();
             ClientConfiguration.Apply(paths, executable, remove, manifestPath: remove ? null : manifest, environment: environment.Count > 0 ? environment : null, kept: kept);
-            if (kept.Count > 0) Log(logDirectory, "INFO", "A longer configured value was kept for " + string.Join(", ", kept.Distinct()) + ".");
+            if (kept.Count > 0)
+            {
+                ReportKept(kept, Console.Out);
+                Log(logDirectory, "INFO", "A longer configured value was kept for " + string.Join(", ", kept.Distinct()) + ".");
+            }
             Log(logDirectory, "INFO", remove ? "Client registrations removed." : "Selected clients configured. Restart clients to load Winsight.");
             return 0;
         }
@@ -59,6 +63,16 @@ public static class Program
         {
             // Configuration contents and parser diagnostics may contain credentials; do not log them.
             return Fail(logDirectory, "Configuration failed (" + exception.GetType().Name + "). Close clients, check existing Winsight registrations and configuration syntax, then rerun setup. Backups are next to the configuration files.");
+        }
+    }
+
+    /// <summary>Tells a person who typed an option that it was not applied, and how to apply it.</summary>
+    public static void ReportKept(IReadOnlyList<string> kept, TextWriter output)
+    {
+        foreach (string name in kept.Distinct(StringComparer.Ordinal))
+        {
+            output.WriteLine($"The requested value of {name} was not applied: a longer one is already configured. " +
+                $"To lower it, edit {name} in the client's MCP settings.");
         }
     }
 
