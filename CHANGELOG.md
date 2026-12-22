@@ -31,7 +31,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `wait_for_user_idle` omits `activity.diagnostics` on success and shortens it on timeout unless `includeDiagnostics` is `true`.
 - `select_file_dialog` works through UI Automation without focus first, then with the dialog in front, and addresses the dialog by handle. `filePath` rejects control characters.
 - Raising a window restores it only when it is minimized; a maximized window stays maximized.
-- The keyboard fallback of `type_text` needs the element's window in front (`foreground_changed` otherwise) and checks it before every character.
+- The keyboard fallback of `type_text` needs the element's window, or a window owning it, in front (`foreground_changed` otherwise) and checks it before every character.
 - CI runs with a read-only token, checks formatting, and fails when a package has a known vulnerability.
 - **Breaking:** the `outputPath` of a screenshot must end in `.png` (`output_path_not_png`).
 
@@ -40,14 +40,16 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Winsight no longer takes its own input for a person's when a new action starts, which refused the next action with `user_active`. Each send is bracketed in the ledger shared by Winsight processes, and only an input beside a send is confirmed as Winsight's. Processes of an older version sharing the session keep the old behaviour, so restart every client after updating.
 - An input tick slightly ahead of the clock no longer reads as 49 days old, and an action that types for more than a minute is no longer treated as abandoned.
 - A missing or mistyped argument is reported as `invalid_arguments` with its path, instead of `An error occurred invoking`.
-- `click_element` double, right and fallback clicks, scene actions and drags no longer land on a window that covers the target, including a modal dialog of the same application. The check runs before the pointer moves and again before the press.
+- `click_element` double, right and fallback clicks, scene actions and drags no longer land on a window that covers the target, including a dialog, drop-down or menu of the same application. The check runs before the pointer moves and again before the press, and the pointer position is read once more just before the press.
+- `type_text` no longer types the rest of a text into a dialog that opens while it types.
 - A drag presses the button only once the pointer has arrived.
-- A window that does not answer messages no longer blocks a call that raises it.
+- A window that does not answer messages no longer blocks a call that raises it. A busy window is waited for, up to 5 seconds.
 - Extreme coordinates and wheel values are refused instead of raising an arithmetic error after the pointer moved.
-- Pasting with `type_keys` no longer loses the clipboard or reports a failure after the paste was sent when a clipboard call fails, leaves alone what a person copied meanwhile (`restored: "skipped"`), and cancels a clipboard write that timed out before starting.
+- Pasting with `type_keys` no longer loses the clipboard or reports a failure after the paste was sent when a clipboard call fails, leaves alone what a person copied meanwhile (`restored: "skipped"`), restores nothing when the write never reached the clipboard (`restored: "untouched"`), and cancels a clipboard write that timed out before starting.
 - `select_file_dialog` never types a path into another window, and no longer takes a message box for the file dialog.
 - The visual click recipe no longer asks `click_point` for a dry run it does not have.
 - A screenshot no longer overwrites an existing file that is not a PNG (`output_path_not_overwritten`), and a failed write leaves the existing file intact.
+- Two captures made at the same time as the first ones of a session no longer fail with `Value cannot be null. (Parameter 'encoder')`.
 - `winsight-configure` applies `--compact` and `--yield-ms` to an existing Winsight registration, where they were silently ignored. It never lowers a longer yield delay.
 - Installing or removing Winsight keeps the comments and layout of a Codex `config.toml`.
 
