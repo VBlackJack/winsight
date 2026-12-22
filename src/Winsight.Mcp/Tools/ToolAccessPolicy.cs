@@ -22,11 +22,6 @@ internal static class ToolAccessPolicy
 {
     private static readonly char[] ListSeparators = { ';', ',' };
 
-    private const string WaitForUserIdleTool = "wait_for_user_idle";
-
-    // Room for the person to finish, on top of the quiet period the wait asks for.
-    private const int SuggestedWaitMarginMs = 30_000;
-
     public const string AllowedProcessIdsVariable = "WINSIGHT_ALLOWED_PROCESS_IDS";
     public const string AllowedProcessNamesVariable = "WINSIGHT_ALLOWED_PROCESS_NAMES";
     public const string AllowedExecutablePathsVariable = "WINSIGHT_ALLOWED_EXECUTABLES";
@@ -113,29 +108,8 @@ internal static class ToolAccessPolicy
         Func<SessionLockRefusal?> checkSessionLocked,
         Func<YieldRefusal?> checkYield) =>
         DryRunMutation(action, preview) ??
-        (checkSessionLocked() is { } sessionLocked ? Refused(sessionLocked) : null) ??
-        (checkYield() is { } userActive ? Refused(userActive) : null);
-
-    internal static OperationResult Refused(SessionLockRefusal refusal) =>
-        OperationResult.FailureWith(
-            refusal.Message,
-            new { code = UserActivityPolicy.SessionLockedCode, source = refusal.Source });
-
-    internal static OperationResult Refused(YieldRefusal refusal)
-    {
-        int idleMs = Math.Min(refusal.YieldToUserMs, UserActivityMonitor.MaxIdleMs);
-        int timeoutMs = Math.Min(idleMs + SuggestedWaitMarginMs, UserActivityMonitor.MaxWaitTimeoutMs);
-        return OperationResult.FailureWith(
-            refusal.Message,
-            new
-            {
-                code = UserActivityPolicy.UserActiveCode,
-                humanIdleMs = refusal.HumanIdleMs,
-                retryAfterMs = refusal.RetryAfterMs,
-                suggestedTool = WaitForUserIdleTool,
-                suggestedArgs = new { idleMs, timeoutMs },
-            });
-    }
+        (checkSessionLocked() is { } sessionLocked ? UserActivityRefusals.ToResult(sessionLocked) : null) ??
+        (checkYield() is { } userActive ? UserActivityRefusals.ToResult(userActive) : null);
 
     public static bool TryAuthorizeLaunch(string executablePath, out string error)
     {

@@ -62,65 +62,16 @@ public sealed class ElementWaiter
         int? maxWaitMs = null,
         CancellationToken cancellationToken = default)
     {
-        if (locator.IsEmpty)
+        if (Validate(locator, condition, timeoutMs, pollIntervalMs, expectedValue, stableForMs, expectedCount)
+            is { } invalid)
         {
-            return OperationResult.Failure(
-                "Locator is empty: provide at least one of automationId, name, nameContains, descendantText, className, or controlType.");
+            return OperationResult.Failure(invalid);
         }
 
         int timeout = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
-        if (timeout <= 0 || timeout > UiaDefaults.MaxWaitTimeoutMs)
-        {
-            return OperationResult.Failure(
-                $"timeoutMs must be between 1 and {UiaDefaults.MaxWaitTimeoutMs}.");
-        }
-
         int pollInterval = pollIntervalMs ?? UiaDefaults.DefaultPollIntervalMs;
-        if (pollInterval < UiaDefaults.MinPollIntervalMs)
-        {
-            return OperationResult.Failure(
-                $"pollIntervalMs must be at least {UiaDefaults.MinPollIntervalMs}.");
-        }
-        if (condition is WaitCondition.ValueEquals or WaitCondition.ValueContains
-                or WaitCondition.NameEquals or WaitCondition.NameContains or WaitCondition.NameMatches &&
-            expectedValue is null)
-        {
-            return OperationResult.Failure(
-                $"expectedValue is required for condition '{condition}'.");
-        }
-        Regex? namePattern = null;
-        if (condition == WaitCondition.NameMatches)
-        {
-            try
-            {
-                namePattern = new Regex(
-                    expectedValue!, RegexOptions.CultureInvariant, WaitConditionEvaluator.NamePatternTimeout);
-            }
-            catch (ArgumentException ex)
-            {
-                return OperationResult.Failure(
-                    $"expectedValue is not a valid regular expression for name_matches: {ex.Message}");
-            }
-        }
-        if (condition == WaitCondition.ChildCount && expectedCount is not >= 0)
-        {
-            return OperationResult.Failure(
-                "expectedCount (0 or more) is required for condition 'ChildCount'.");
-        }
+        Regex? namePattern = condition == WaitCondition.NameMatches ? NamePattern(expectedValue!) : null;
         WaitExpectation expectation = new(expectedValue, namePattern, expectedCount, childControlType);
-        if (condition == WaitCondition.StableFor)
-        {
-            if (stableForMs is null)
-            {
-                return OperationResult.Failure(
-                    "stableForMs is required for condition 'StableFor'.");
-            }
-            if (stableForMs <= 0 || stableForMs > timeout)
-            {
-                return OperationResult.Failure(
-                    $"stableForMs must be between 1 and timeoutMs ({timeout}).");
-            }
-        }
 
         using UIA3Automation? automation = _probe is null ? new UIA3Automation() : null;
         Stopwatch stopwatch = Stopwatch.StartNew();
@@ -175,6 +126,72 @@ public sealed class ElementWaiter
                 (int)Math.Clamp(limit - stopwatch.ElapsedMilliseconds, 1, pollInterval));
         }
     }
+
+    /// <summary>
+    /// Why these arguments cannot describe a wait, or null when they can. A tool
+    /// that acts before waiting calls it first, so a bad wait sends no input.
+    /// </summary>
+    public static string? Validate(
+        ElementLocator locator,
+        WaitCondition condition,
+        int? timeoutMs,
+        int? pollIntervalMs,
+        string? expectedValue,
+        int? stableForMs,
+        int? expectedCount)
+    {
+        if (locator.IsEmpty)
+        {
+            return "Locator is empty: provide at least one of automationId, name, nameContains, descendantText, className, or controlType.";
+        }
+
+        int timeout = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
+        if (timeout <= 0 || timeout > UiaDefaults.MaxWaitTimeoutMs)
+        {
+            return $"timeoutMs must be between 1 and {UiaDefaults.MaxWaitTimeoutMs}.";
+        }
+
+        if (pollIntervalMs is int poll && poll < UiaDefaults.MinPollIntervalMs)
+        {
+            return $"pollIntervalMs must be at least {UiaDefaults.MinPollIntervalMs}.";
+        }
+        if (condition is WaitCondition.ValueEquals or WaitCondition.ValueContains
+                or WaitCondition.NameEquals or WaitCondition.NameContains or WaitCondition.NameMatches &&
+            expectedValue is null)
+        {
+            return $"expectedValue is required for condition '{condition}'.";
+        }
+        if (condition == WaitCondition.NameMatches)
+        {
+            try
+            {
+                _ = NamePattern(expectedValue!);
+            }
+            catch (ArgumentException ex)
+            {
+                return $"expectedValue is not a valid regular expression for name_matches: {ex.Message}";
+            }
+        }
+        if (condition == WaitCondition.ChildCount && expectedCount is not >= 0)
+        {
+            return "expectedCount (0 or more) is required for condition 'ChildCount'.";
+        }
+        if (condition == WaitCondition.StableFor)
+        {
+            if (stableForMs is null)
+            {
+                return "stableForMs is required for condition 'StableFor'.";
+            }
+            if (stableForMs <= 0 || stableForMs > timeout)
+            {
+                return $"stableForMs must be between 1 and timeoutMs ({timeout}).";
+            }
+        }
+        return null;
+    }
+
+    private static Regex NamePattern(string expression) =>
+        new(expression, RegexOptions.CultureInvariant, WaitConditionEvaluator.NamePatternTimeout);
 
     internal sealed record PollResult(
         bool ConditionMet,

@@ -71,4 +71,7 @@ public sealed record BatchStep(
     double? LocalThreshold = null,
     int? StableComparisons = null,
     // screenshot.
-    string? OutputPath = null);
+    string? OutputPath = null,
+    // wait with condition child_count.
+    int? ExpectedCount = null,
+    string? ChildControlType = null);

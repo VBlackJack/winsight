@@ -38,7 +38,7 @@ internal sealed class FakeStepWaits : IStepWaits
 
     public static StepRunner Runner(IStepWaits waits) =>
         new(new ActionInvoker(), new ElementWaiter(), new ElementStateReader(), new WindowCapture(),
-            new NoForeground(), waits);
+            new NoForeground(), waits, () => null, () => null);
 
     public OperationResult Element(
         int processId,

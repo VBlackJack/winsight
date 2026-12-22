@@ -43,6 +43,8 @@ public sealed class StepRunner
     private readonly WindowCapture _capture;
     private readonly IForegroundReader _foreground;
     private readonly IStepWaits _waits;
+    private readonly Func<SessionLockRefusal?> _sessionLock;
+    private readonly Func<YieldRefusal?> _yield;
     private readonly VisualTextReader _text;
 
     public StepRunner(
@@ -60,8 +62,12 @@ public sealed class StepRunner
         ElementStateReader stateReader,
         WindowCapture capture,
         IForegroundReader foreground,
-        IStepWaits? waits = null)
+        IStepWaits? waits = null,
+        Func<SessionLockRefusal?>? sessionLock = null,
+        Func<YieldRefusal?>? yield = null)
     {
+        _sessionLock = sessionLock ?? UserActivityPolicy.EvaluateSessionLock;
+        _yield = yield ?? UserActivityPolicy.EvaluateYield;
         _invoker = invoker;
         _stateReader = stateReader;
         _capture = capture;
@@ -143,7 +149,7 @@ public sealed class StepRunner
                     Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
                 {
                     reference?.Dispose();
-                    reference = TryCaptureReference(steps[i + 1], defaultProcessId);
+                    reference = TryCaptureReference(steps[i + 1], defaultProcessId, cancellationToken);
                 }
 
                 StepContext context = new(
@@ -192,7 +198,7 @@ public sealed class StepRunner
             ForegroundChanged: foregroundChanged);
     }
 
-    private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId)
+    private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId, CancellationToken cancellationToken)
     {
         if ((wait.ProcessId ?? defaultProcessId) is not int processId)
         {
@@ -202,9 +208,10 @@ public sealed class StepRunner
         {
             return _waits.CaptureReference(processId, wait);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
         {
-            // The wait captures its own reference when it runs.
+            // GDI+ fails with several exception types, none of which may cost the
+            // journal. The wait captures its own reference when it runs.
             return null;
         }
     }
@@ -289,14 +296,14 @@ public sealed class StepRunner
             });
         }
 
-        if (IsScreenAction(action) && UserActivityPolicy.CheckSessionLocked() is { } sessionLocked)
+        if (IsScreenAction(action) && _sessionLock() is { } sessionLocked)
         {
-            return OperationResult.Failure(sessionLocked);
+            return UserActivityRefusals.ToResult(sessionLocked);
         }
 
-        if (IsScreenAction(action) && UserActivityPolicy.CheckYield() is { } userActive)
+        if (IsScreenAction(action) && _yield() is { } userActive)
         {
-            return OperationResult.Failure(userActive);
+            return UserActivityRefusals.ToResult(userActive);
         }
 
         return action switch
@@ -341,11 +348,7 @@ public sealed class StepRunner
             "select" => string.IsNullOrEmpty(step.ItemName)
                 ? OperationResult.Failure("select step requires itemName.")
                 : null,
-            "wait" => WaitConditionParser.TryParse(step.Condition, out _)
-                ? null
-                : OperationResult.Failure(
-                    $"wait step has unknown condition \"{step.Condition}\". " +
-                    $"Accepted values: {WaitConditionParser.AcceptedValues}."),
+            "wait" => ValidateWait(step),
             WaitVisualChangeAction or WaitVisualStableAction => VisualOptions(step).Validate() is { } invalid
                 ? OperationResult.Failure($"{action} step: {invalid}")
                 : null,
@@ -364,6 +367,21 @@ public sealed class StepRunner
             _ => OperationResult.Failure(
                 $"Unknown action \"{step.Action}\". Accepted: {AcceptedActions}."),
         };
+    }
+
+    private static OperationResult? ValidateWait(BatchStep step)
+    {
+        if (!WaitConditionParser.TryParse(step.Condition, out WaitCondition condition))
+        {
+            return OperationResult.Failure(
+                $"wait step has unknown condition \"{step.Condition}\". " +
+                $"Accepted values: {WaitConditionParser.AcceptedValues}.");
+        }
+        return ElementWaiter.Validate(
+            Locator(step), condition, step.TimeoutMs, step.PollIntervalMs, step.ExpectedValue,
+            step.StableForMs, step.ExpectedCount) is { } error
+            ? OperationResult.Failure(error)
+            : null;
     }
 
     private static OperationResult? ValidateClick(BatchStep step)
@@ -726,6 +744,8 @@ public sealed class StepRunner
                 step.WindowTitle,
                 step.ExpectedValue,
                 step.StableForMs,
+                step.ExpectedCount,
+                step.ChildControlType,
                 maxWaitMs: maxWaitMs,
                 cancellationToken: cancellationToken);
 
