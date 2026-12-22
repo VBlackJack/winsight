@@ -39,9 +39,11 @@ public sealed class VerifiedBatchJournalTests
 
         public bool CaptureFails { get; set; }
 
+        public Action<int> OnCapture { get; set; } = _ => { };
+
         public SceneCapture Capture(int processId, string? title, int maximum, TimeSpan? timeBudget = null, TimeProvider? timeProvider = null)
         {
-            Captures++;
+            OnCapture(++Captures);
             if (CaptureFails)
             {
                 throw new InvalidOperationException("capture failed");
@@ -161,6 +163,54 @@ public sealed class VerifiedBatchJournalTests
     [Theory]
     [InlineData(BatchTool)]
     [InlineData(ProfileTool)]
+    public async Task A_step_verified_while_the_cancellation_came_is_not_called_interrupted(string tool)
+    {
+        (SceneStore store, FakeSceneDriver driver) = Arrange();
+        using CancellationTokenSource cancel = new();
+        CancelDuringVerification(driver, cancel, act: 1);
+
+        Func<Task> run = () => RunAsync(tool, store, [Holds, Holds], cancel.Token);
+
+        await run.Should().ThrowAsync<OperationCanceledException>();
+        driver.Acts.Should().Be(1);
+        LastBatch batch = Last(store);
+        batch.Outcome.Should().Be(BatchOutcome.Cancelled);
+        batch.InterruptedAtIndex.Should().BeNull();
+        batch.Steps.Should().ContainSingle().Which.Success.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(BatchTool)]
+    [InlineData(ProfileTool)]
+    public async Task A_batch_whose_last_step_verified_is_completed_despite_the_cancellation(string tool)
+    {
+        (SceneStore store, FakeSceneDriver driver) = Arrange();
+        using CancellationTokenSource cancel = new();
+        CancelDuringVerification(driver, cancel, act: 2);
+
+        string answer = await RunAsync(tool, store, [Holds, Holds], cancel.Token);
+
+        cancel.IsCancellationRequested.Should().BeTrue();
+        answer.Should().Contain("\"status\":\"verified\"");
+        LastBatch batch = Last(store);
+        batch.Outcome.Should().Be(BatchOutcome.Completed);
+        batch.InterruptedAtIndex.Should().BeNull();
+        batch.Completed.Should().Be(2);
+    }
+
+    // The capture that follows the given action is the one that verifies its step.
+    private static void CancelDuringVerification(FakeSceneDriver driver, CancellationTokenSource cancel, int act) =>
+        driver.OnCapture = _ =>
+        {
+            if (driver.Acts == act)
+            {
+                cancel.Cancel();
+            }
+        };
+
+    [Theory]
+    [InlineData(BatchTool)]
+    [InlineData(ProfileTool)]
     public async Task A_batch_that_throws_is_remembered_as_failed(string tool)
     {
         (SceneStore store, FakeSceneDriver driver) = Arrange();
@@ -214,7 +264,7 @@ public sealed class VerifiedBatchJournalTests
 
     private static LastBatch Last(SceneStore store) => store.Services.Memory.Snapshot(null).LastBatch!;
 
-    private static async Task RunAsync(
+    private static async Task<string> RunAsync(
         string tool,
         SceneStore store,
         SceneExpectation[] expectations,
@@ -228,9 +278,8 @@ public sealed class VerifiedBatchJournalTests
             VerifiedBatchStep[] steps = expectations
                 .Select(expect => new VerifiedBatchStep(locator, "activate", expect, TimeoutMs: 1))
                 .ToArray();
-            await VerifiedBatchTool.RunVerifiedSteps(
+            return await VerifiedBatchTool.RunVerifiedSteps(
                 store, new SessionTarget(), steps, Environment.ProcessId, dryRun, cancellationToken: token);
-            return;
         }
 
         string directory = Path.Combine(Path.GetTempPath(), "winsight-tests", Guid.NewGuid().ToString("N"));
@@ -241,7 +290,7 @@ public sealed class VerifiedBatchJournalTests
             profiles.Save(new ApplicationProfile(
                 ProfileName, path, version, hash,
                 expectations.Select(expect => new ProfileStep(locator, "activate", expect)).ToArray()));
-            await ApplicationProfileTool.Run(
+            return await ApplicationProfileTool.Run(
                 profiles, store, new SessionTarget(), ProfileName, processId: Environment.ProcessId, dryRun: dryRun,
                 cancellationToken: token);
         }

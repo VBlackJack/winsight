@@ -102,9 +102,10 @@ public static class ApplicationProfileTool
                 bool verified = document.RootElement.GetProperty("verified").GetBoolean();
                 journal.Add(stepIndex, step.Action, verified, verified ? null : BatchJournal.CodeOfUnverified(document.RootElement));
                 // Execute reports a cancellation as a status, so it has to be read here.
-                if (cancellationToken.IsCancellationRequested)
+                // A verified step was not interrupted, and after the last one the batch is complete.
+                if (cancellationToken.IsCancellationRequested && (!verified || stepIndex < profile.Steps.Count - 1))
                 {
-                    journal.Cancel(stepIndex);
+                    journal.Cancel(verified ? null : stepIndex);
                     cancellationToken.ThrowIfCancellationRequested();
                 }
                 if (!verified)

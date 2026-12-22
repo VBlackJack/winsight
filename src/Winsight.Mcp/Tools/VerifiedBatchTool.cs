@@ -196,9 +196,10 @@ public static class VerifiedBatchTool
                 bool verified = doc.RootElement.GetProperty("verified").GetBoolean();
                 journal.Add(i, step.Action, verified, verified ? null : BatchJournal.CodeOfUnverified(doc.RootElement));
                 // Execute reports a cancellation as a status, so it has to be read here.
-                if (cancellationToken.IsCancellationRequested)
+                // A verified step was not interrupted, and after the last one the batch is complete.
+                if (cancellationToken.IsCancellationRequested && (!verified || i < steps.Length - 1))
                 {
-                    journal.Cancel(i);
+                    journal.Cancel(verified ? null : i);
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
