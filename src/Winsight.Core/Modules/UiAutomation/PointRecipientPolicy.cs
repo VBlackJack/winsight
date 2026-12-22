@@ -63,16 +63,27 @@ public static class PointRecipientPolicy
     /// point is the root that hosts the element or the matched window of the
     /// search, or is linked to one of them by the owner chain (a menu, popup or
     /// dialog of that window, or the window that owns it). Every other window,
-    /// of the same process or not, is occlusion.
+    /// of the same process or not, is occlusion. A window reached only through
+    /// the owner chain is also occlusion when the element's window is disabled:
+    /// that is a modal dialog in front of it, not a menu or popup of it.
     /// </summary>
     /// <param name="recipientRoot">Root window under the point.</param>
     /// <param name="hostRoot">Root window that really hosts the element; 0 when unknown.</param>
     /// <param name="matchedWindow">Root of the window the search matched; 0 when unknown.</param>
+    /// <param name="elementWindowEnabled">Whether the host root, or the matched window when it is unknown, is enabled.</param>
     /// <param name="ownerOf">Owner of a window, 0 when it has none.</param>
-    public static bool AcceptsForElement(long recipientRoot, long hostRoot, long matchedWindow, Func<long, long> ownerOf)
+    public static bool AcceptsForElement(long recipientRoot, long hostRoot, long matchedWindow, bool elementWindowEnabled, Func<long, long> ownerOf)
     {
         ArgumentNullException.ThrowIfNull(ownerOf);
-        return recipientRoot != 0 &&
+        if (recipientRoot == 0)
+        {
+            return false;
+        }
+        if (recipientRoot == hostRoot || recipientRoot == matchedWindow)
+        {
+            return true;
+        }
+        return elementWindowEnabled &&
             (IsLinked(recipientRoot, hostRoot, ownerOf) || IsLinked(recipientRoot, matchedWindow, ownerOf));
     }
 

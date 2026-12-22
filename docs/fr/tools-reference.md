@@ -713,7 +713,8 @@ souris.
 sans Invoke ni Toggle ne sont envoyés que s'ils atteignent l'élément. La fenêtre
 racine sous le point doit être celle qui héberge l'élément, ou la fenêtre
 trouvée, ou être liée à l'une d'elles par la chaîne des propriétaires (popup,
-menu, boîte de dialogue). Le contrôle a lieu avant le déplacement du pointeur,
+menu, boîte de dialogue). Une boîte de dialogue liée par la chaîne des propriétaires est
+refusée tant que la fenêtre de l'élément est désactivée (dialogue modal). Le contrôle a lieu avant le déplacement du pointeur,
 puis après la pause. Refus : `point_occluded` (`data` : `occluderHandle`,
 `occluderProcessId`, `occluderProcessName`), `element_has_no_bounds` et
 `point_off_desktop`. Invoke et Toggle ne sont pas contrôlés : ils fonctionnent

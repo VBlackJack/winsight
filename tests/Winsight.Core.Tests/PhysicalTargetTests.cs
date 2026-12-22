@@ -39,20 +39,53 @@ public sealed class ElementRecipientPolicyTests
     public void The_host_root_and_the_matched_window_are_accepted(long recipientRoot)
     {
         // A menu or popup is its own root: it is the host of the element found under its owner's tree.
-        PointRecipientPolicy.AcceptsForElement(recipientRoot, Host, Matched, Owners()).Should().BeTrue();
+        PointRecipientPolicy.AcceptsForElement(recipientRoot, Host, Matched, elementWindowEnabled: true, Owners()).Should().BeTrue();
     }
 
     [Fact]
     public void A_dialog_owned_by_the_target_is_accepted_through_the_chain()
     {
         PointRecipientPolicy.AcceptsForElement(
-            NestedDialog, Host, Host, Owners((NestedDialog, Dialog), (Dialog, Host))).Should().BeTrue();
+            NestedDialog, Host, Host, elementWindowEnabled: true, Owners((NestedDialog, Dialog), (Dialog, Host))).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_menu_over_an_enabled_owner_is_accepted()
+    {
+        PointRecipientPolicy.AcceptsForElement(
+            Dialog, Host, Host, elementWindowEnabled: true, Owners((Dialog, Host))).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_modal_dialog_over_its_disabled_owner_is_refused()
+    {
+        PointRecipientPolicy.AcceptsForElement(
+            Dialog, Host, Host, elementWindowEnabled: false, Owners((Dialog, Host))).Should().BeFalse();
+    }
+
+    [Fact]
+    public void An_element_of_the_modal_dialog_itself_is_accepted_although_its_owner_is_disabled()
+    {
+        // Found under the owner's tree: the matched window is the disabled owner, the host is the dialog.
+        PointRecipientPolicy.AcceptsForElement(
+            Dialog, Dialog, Host, elementWindowEnabled: true, Owners((Dialog, Host))).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(NestedDialog)]
+    [InlineData(Dialog)]
+    public void An_element_in_a_popup_of_the_modal_dialog_is_accepted(long hostRoot)
+    {
+        // The popup is the recipient; the element is hosted by it or by the dialog that owns it.
+        PointRecipientPolicy.AcceptsForElement(
+            NestedDialog, hostRoot, Host, elementWindowEnabled: true,
+            Owners((NestedDialog, Dialog), (Dialog, Host))).Should().BeTrue();
     }
 
     [Fact]
     public void The_owner_of_the_target_is_accepted()
     {
-        PointRecipientPolicy.AcceptsForElement(Unrelated, Dialog, Dialog, Owners((Dialog, Unrelated)))
+        PointRecipientPolicy.AcceptsForElement(Unrelated, Dialog, Dialog, elementWindowEnabled: true, Owners((Dialog, Unrelated)))
             .Should().BeTrue();
     }
 
@@ -60,14 +93,14 @@ public sealed class ElementRecipientPolicyTests
     public void A_window_with_no_owner_link_is_refused_whatever_its_process()
     {
         // Covers an unrelated window of the same process and a window of another process alike.
-        PointRecipientPolicy.AcceptsForElement(Unrelated, Host, Matched, Owners((Dialog, Host))).Should().BeFalse();
+        PointRecipientPolicy.AcceptsForElement(Unrelated, Host, Matched, elementWindowEnabled: true, Owners((Dialog, Host))).Should().BeFalse();
     }
 
     [Fact]
     public void Two_windows_that_only_share_an_owner_are_not_linked()
     {
         PointRecipientPolicy.AcceptsForElement(
-            NestedDialog, Dialog, Dialog, Owners((NestedDialog, Host), (Dialog, Host))).Should().BeFalse();
+            NestedDialog, Dialog, Dialog, elementWindowEnabled: true, Owners((NestedDialog, Host), (Dialog, Host))).Should().BeFalse();
     }
 
     [Theory]
@@ -75,14 +108,14 @@ public sealed class ElementRecipientPolicyTests
     [InlineData(Unrelated, 0, 0)]
     public void Zero_handles_are_refused(long recipientRoot, long host, long matched)
     {
-        PointRecipientPolicy.AcceptsForElement(recipientRoot, host, matched, Owners()).Should().BeFalse();
+        PointRecipientPolicy.AcceptsForElement(recipientRoot, host, matched, elementWindowEnabled: true, Owners()).Should().BeFalse();
     }
 
     [Fact]
     public void A_cyclic_owner_chain_ends_in_a_refusal()
     {
         PointRecipientPolicy.AcceptsForElement(
-            Dialog, Host, Matched, Owners((Dialog, NestedDialog), (NestedDialog, Dialog), (Host, Matched), (Matched, Host)))
+            Dialog, Host, Matched, elementWindowEnabled: true, Owners((Dialog, NestedDialog), (NestedDialog, Dialog), (Host, Matched), (Matched, Host)))
             .Should().BeFalse();
     }
 

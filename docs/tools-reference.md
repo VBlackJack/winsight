@@ -668,7 +668,8 @@ click on center. `double` and `right` are always physical mouse actions.
 without Invoke or Toggle are sent only when they reach the element. The root
 window under the point must be the one hosting the element, or the matched
 window, or be linked to one of them by the owner chain (popup, menu, dialog).
-This is checked before the pointer moves and again after it settles. Refusals:
+A dialog linked by the owner chain is refused while the
+element's window is disabled (modal dialog). This is checked before the pointer moves and again after it settles. Refusals:
 `point_occluded` (`data`: `occluderHandle`, `occluderProcessId`,
 `occluderProcessName`), `element_has_no_bounds` and `point_off_desktop`.
 Invoke and Toggle are not checked, so they still work on a covered or minimized

@@ -32,6 +32,9 @@ public static class WindowGeometry
     private const uint RootOwnerAncestor = 3;
     private const uint OwnerRelation = 4;
 
+    private const string ModalDialogAdvice =
+        "A dialog of the application is in front: answer or close it first, then retry.";
+
     internal const string PointOccludedCode = "point_occluded";
     internal const string PointOutOfBoundsCode = "point_out_of_bounds";
 
@@ -109,10 +112,17 @@ public static class WindowGeometry
         long hostRoot, long matchedWindow, int x, int y, string advice)
     {
         PointRecipient recipient = ReadRecipient(x, y);
-        return PointRecipientPolicy.AcceptsForElement(
-            recipient.Root, hostRoot, RootOf(matchedWindow), window => GetWindow(new IntPtr(window), OwnerRelation).ToInt64())
-            ? null
-            : Occluded(recipient, advice, string.Empty);
+        long matchedRoot = RootOf(matchedWindow);
+        bool enabled = IsWindowEnabled(new IntPtr(hostRoot != 0 ? hostRoot : matchedRoot));
+        bool Accepts(bool elementWindowEnabled) => PointRecipientPolicy.AcceptsForElement(
+            recipient.Root, hostRoot, matchedRoot, elementWindowEnabled,
+            window => GetWindow(new IntPtr(window), OwnerRelation).ToInt64());
+        if (Accepts(enabled))
+        {
+            return null;
+        }
+        // Refused only because the element's window is disabled: the cover is its modal dialog.
+        return Occluded(recipient, !enabled && Accepts(true) ? ModalDialogAdvice : advice, string.Empty);
     }
 
     /// <summary>Refusal for a window-relative point that does not lie inside the window.</summary>

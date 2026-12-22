@@ -28,6 +28,10 @@ namespace Winsight.E2E;
 [Trait("Category", "E2E")]
 public class PhysicalTargetScenarioTests
 {
+    private const string CountLabelId = "CountLabel";
+    private const string OpenDialogId = "OpenDialogButton";
+    private const string NotePromptId = "NotePrompt";
+    private const string DialogTitle = "Winsight Sample - Note";
     private const string MenuHostId = "DropStatus";
     private const string MenuItemId = "LabContextItem";
     private const string HarmlessChord = "Ctrl+Shift+PageDown";
@@ -53,6 +57,50 @@ public class PhysicalTargetScenarioTests
 
         clicked.Success.Should().BeFalse();
         clicked.Error.Should().StartWith("point_occluded:");
+    }
+
+    [Fact]
+    public void A_double_click_under_a_modal_dialog_is_refused_while_the_dialog_stays_usable()
+    {
+        string executablePath = SampleAppLocator.ResolveExecutablePath();
+        File.Exists(executablePath).Should().BeTrue($"the sample app must be built (looked at: {executablePath})");
+        using Process process = Process.Start(new ProcessStartInfo(executablePath) { UseShellExecute = false })
+            ?? throw new InvalidOperationException("Failed to start sample app.");
+        try
+        {
+            ElementWaiter waiter = new();
+            OperationResult ready = waiter.Wait(
+                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists);
+            ready.Success.Should().BeTrue(ready.Error);
+            WindowGeometry.TryResolveTopmostBounds(process.Id, null, out WindowBounds bounds, out string? error)
+                .Should().BeTrue(error);
+            ActionInvoker invoker = new();
+            OperationResult opened = invoker.Click(process.Id, new ElementLocator(AutomationId: OpenDialogId));
+            opened.Success.Should().BeTrue(opened.Error);
+            OperationResult shown = waiter.Wait(
+                process.Id, new ElementLocator(AutomationId: NotePromptId), WaitCondition.Exists);
+            shown.Success.Should().BeTrue(shown.Error);
+            OperationResult moved = new WindowManager().Apply(
+                process.Id, WindowAction.SetBounds, bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                DialogTitle);
+            moved.Success.Should().BeTrue(moved.Error);
+
+            OperationResult covered = invoker.Click(
+                process.Id, new ElementLocator(AutomationId: CountLabelId), ClickStyle.DoubleClick);
+            OperationResult inside = invoker.Click(
+                process.Id, new ElementLocator(AutomationId: NotePromptId), ClickStyle.DoubleClick);
+
+            covered.Success.Should().BeFalse();
+            covered.Error.Should().StartWith("point_occluded:").And.Contain("dialog");
+            inside.Success.Should().BeTrue(inside.Error);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
     }
 
     [Fact]
