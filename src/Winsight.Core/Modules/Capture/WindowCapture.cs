@@ -56,6 +56,7 @@ public sealed class WindowCapture
         bool allowOccluded = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        PngOutput.Validate(outputPath);
 
         IntPtr hwnd = ResolveWindowHandle(
             processId,
@@ -103,12 +104,7 @@ public sealed class WindowCapture
         }
         string? warning = CaptureWarnings.EvaluateUniform(bitmap, evaluated);
 
-        var directory = Path.GetDirectoryName(outputPath);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-        bitmap.Save(outputPath, ImageFormat.Png);
+        PngOutput.Write(outputPath, stream => bitmap.Save(stream, ImageFormat.Png));
 
         return new ScreenshotResult(
             Path: outputPath,

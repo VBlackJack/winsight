@@ -1428,6 +1428,11 @@ result is often a black rectangle.
 | `captureSource` | string | no     | `window` (default, `PrintWindow` on one HWND) or `screen` (DWM-composited desktop rectangle of the target window bounds, so floating popups, menus, dropdowns, and tooltips appear while keeping window-relative coordinates for `click_point`) |
 | `allowOccluded` | bool | no       | When `captureSource="screen"`, allow capturing even when another process window occludes the target window (default `false`). Minimized, cloaked, or hidden targets are still refused. |
 
+**Output path** - `outputPath` must end in `.png` (`output_path_not_png`), and an
+existing non-empty file that is not a PNG image is never overwritten
+(`output_path_not_overwritten`). A failed write leaves an existing file as it
+was. The same holds for a `run_steps` `screenshot` step.
+
 With `captureSource="screen"`, only the DWM extended frame of the window is
 copied: the invisible resize-border strips stay transparent, so no foreign
 pixels leak in. The image keeps the size of the window rectangle, so pixels
@@ -2094,6 +2099,7 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `move_not_applied` | `click_point`, `hover_point`, `scroll_point`, physical clicks | Pointer remained at its pre-move starting position after settle (distinct from `cursor_moved`, which now means the pointer moved somewhere else than both start and target). Includes `SendInput` result, `attemptTraces`, `foregroundWindow`, `clipCursor`, `cursorInfo`, `integrity`, and `inputContext`. |
 | `foreground_rejects_synthetic_input` | Pointer input failures | Move was not applied and either a `SetCursorPos` probe returned `FALSE` with `GetLastError() == 0` or the foreground process is listed in `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` (for example VMware Workstation while a powered-on VM is shown in the active tab; VMware host UI with no running VM in the active tab accepts synthetic input). |
 | `warning` (`foreground_may_reject_synthetic_input`) | `send_key_chord`, `type_keys`, `type_text` keyboard fallback | Non-blocking warning attached to successful keyboard results when the foreground process is listed in `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS`. |
+| `output_path_not_png` / `output_path_not_overwritten` | `capture_screenshot`, `run_steps` `screenshot` step | `outputPath` does not end in `.png`, or names an existing non-empty file that is not a PNG. Nothing is captured or written. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` captures the DWM-composited desktop rectangle of the target window bounds (showing floating popups, menus, and tooltips while preserving window-relative coordinates); refused when not visible or occluded by another process unless `allowOccluded=true`. `ScreenshotResult.captureSource` reports the mode used. Only the DWM extended frame is copied (resize-border strips stay transparent; the image keeps the window-rectangle size), falling back to the full rectangle when the frame is unavailable. |
 | `warning` (`region_uniform`) | `capture_screenshot`, `capture_scene`, `read_text_visually` | Present when the captured or read area is a single color (sampled): check the application (stale or disconnected session) before concluding nothing is displayed. A legitimately blank window also triggers it. Joined with `" | "` when another warning applies. |
 | `warning` (`ocr_language_fallback`), `requestedLanguage` | `read_text_visually` | The requested OCR language was not installed and a recognizer of the same script was used; `language` is the one used. |

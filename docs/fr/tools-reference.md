@@ -1519,6 +1519,12 @@ noir.
 | `captureSource` | string | non       | `window` (défaut, `PrintWindow` sur un HWND) ou `screen` (rectangle du bureau composé par DWM correspondant aux bornes de la fenêtre cible, faisant apparaître les menus, listes déroulantes et info-bulles flottants tout en conservant des coordonnées relatives à la fenêtre pour `click_point`) |
 | `allowOccluded` | bool | non         | Avec `captureSource="screen"`, autorise la capture même si une fenêtre d'un autre processus recouvre la cible (`false` par défaut). Les fenêtres réduites, masquées ou cachées restent refusées. |
 
+**Chemin de sortie**: `outputPath` doit se terminer par `.png`
+(`output_path_not_png`), et un fichier existant non vide qui n'est pas une image
+PNG n'est jamais écrasé (`output_path_not_overwritten`). Une écriture qui échoue
+laisse le fichier existant tel quel. Il en va de même pour une étape
+`screenshot` de `run_steps`.
+
 Avec `captureSource="screen"`, seul le cadre étendu DWM de la fenêtre est
 copié: les bandes invisibles de la bordure de redimensionnement restent
 transparentes, si bien qu'aucun pixel étranger ne s'y glisse. L'image garde la
@@ -2224,6 +2230,7 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `move_not_applied` | `click_point`, `hover_point`, `scroll_point`, clics physiques | Le pointeur est resté à sa position initiale après stabilisation (distinct de `cursor_moved`, réservé au cas où le pointeur a bougé ailleurs que le départ et la cible). Inclut le résultat `SendInput`, `attemptTraces`, `foregroundWindow`, `clipCursor`, `cursorInfo`, `integrity` et `inputContext`. |
 | `foreground_rejects_synthetic_input` | Échecs d'entrée pointeur | Le déplacement n'a pas été appliqué et soit la sonde `SetCursorPos` a renvoyé `FALSE` avec `GetLastError() == 0`, soit le processus au premier plan figure dans `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` (par exemple VMware Workstation lorsqu'une VM allumée est affichée dans l'onglet actif; l'interface hôte VMware sans VM en cours dans l'onglet actif accepte les entrées synthétiques). |
 | `warning` (`foreground_may_reject_synthetic_input`) | `send_key_chord`, `type_keys`, repli clavier de `type_text` | Avertissement non bloquant joint aux résultats clavier réussis quand le processus au premier plan figure dans `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS`. |
+| `output_path_not_png` / `output_path_not_overwritten` | `capture_screenshot`, étape `screenshot` de `run_steps` | `outputPath` ne se termine pas par `.png`, ou désigne un fichier existant non vide qui n'est pas un PNG. Rien n'est capturé ni écrit. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` capture le rectangle du bureau composé par DWM aux bornes de la fenêtre cible (incluant popups, menus et info-bulles flottants avec coordonnées relatives à la fenêtre); refusé si la fenêtre n'est pas visible ou est recouverte par un autre processus sauf avec `allowOccluded=true`. `ScreenshotResult.captureSource` indique le mode utilisé. Seul le cadre étendu DWM est copié (les bandes de bordure de redimensionnement restent transparentes; l'image garde la taille du rectangle de la fenêtre), avec repli sur le rectangle complet quand le cadre est indisponible. |
 | `warning` (`region_uniform`) | `capture_screenshot`, `capture_scene`, `read_text_visually` | Présent quand la zone capturée ou lue est d'une seule couleur (échantillonnage): vérifiez l'application (session périmée ou déconnectée) avant de conclure que rien n'est affiché. Une fenêtre légitimement vide le déclenche aussi. Joint par `" | "` quand un autre avertissement s'applique. |
 | `warning` (`ocr_language_fallback`), `requestedLanguage` | `read_text_visually` | La langue OCR demandée n'était pas installée et un reconnaisseur de la même écriture a été utilisé; `language` est celui qui a servi. |
