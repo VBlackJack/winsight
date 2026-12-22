@@ -317,9 +317,10 @@ public sealed partial class ActionInvoker
     /// drop (WPF <c>DragDrop.DoDragDrop</c>) starts, tracks and drops. Each
     /// endpoint is an element (center plus offset) or a point; points are
     /// window-relative when <paramref name="windowRelative"/> is true. The
-    /// target window is brought to the foreground first. Both
-    /// points must reach a window of the target process unless
-    /// <paramref name="allowOutOfWindow"/> releases the target check.
+    /// source window is brought to the foreground first. Each point must reach
+    /// its element, or the window its coordinates refer to (a screen point: a
+    /// window of the target process); <paramref name="allowOutOfWindow"/>
+    /// releases the check of the target point.
     /// </summary>
     public OperationResult Drag(
         int processId,
@@ -347,25 +348,22 @@ public sealed partial class ActionInvoker
         using DesktopInputLease desktopLease = DesktopInputLease.Acquire();
         lock (DesktopInputGate)
         {
+            using UIA3Automation automation = new();
             // A drag is physical input: raise the target window first, so a
             // window left on top of it does not swallow the press.
-            WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
-            if (!focus.Success)
+            if (FocusDragSource(automation, processId, source, windowTitle) is { } focusFailure)
             {
-                return OperationResult.Failure(focus.Error!);
+                return focusFailure;
             }
 
-            using UIA3Automation automation = new();
             if (!TryResolveDragPoint(automation, processId, source, "source", windowTitle, windowRelative,
-                    out System.Drawing.Point from, out OperationResult? failure) ||
+                    out System.Drawing.Point from, out Func<OperationResult?>? sourceCheck, out OperationResult? failure) ||
                 !TryResolveDragPoint(automation, processId, target, "target", windowTitle, windowRelative,
-                    out System.Drawing.Point to, out failure))
+                    out System.Drawing.Point to, out Func<OperationResult?>? targetCheck, out failure))
             {
                 return failure!;
             }
-            OperationResult? DragRefusal() =>
-                CheckDragRecipient(processId, from, "source") ??
-                (allowOutOfWindow ? null : CheckDragRecipient(processId, to, "target"));
+            OperationResult? DragRefusal() => sourceCheck!() ?? (allowOutOfWindow ? null : targetCheck!());
 
             int threshold = Math.Max(
                 GetSystemMetrics(SystemMetricDragWidth),
@@ -388,9 +386,11 @@ public sealed partial class ActionInvoker
         string? windowTitle,
         bool windowRelative,
         out System.Drawing.Point point,
+        out Func<OperationResult?>? check,
         out OperationResult? failure)
     {
         point = default;
+        check = null;
         failure = null;
         if (!endpoint.IsPoint)
         {
@@ -409,15 +409,24 @@ public sealed partial class ActionInvoker
                     $"Drag {role} element has invalid bounds {rect.Width}x{rect.Height}.");
                 return false;
             }
-            point = new System.Drawing.Point(
+            System.Drawing.Point aimed = new(
                 rect.Left + rect.Width / 2 + endpoint.OffsetX,
                 rect.Top + rect.Height / 2 + endpoint.OffsetY);
+            point = aimed;
+            long hostRoot = ElementPointer.HostRoot(automation, element);
+            long matched = search.Match!.WindowHandle.ToInt64();
+            check = () => ElementPointer.Refusal(
+                rect.Width, rect.Height, aimed, hostRoot, matched,
+                () => ElementPointer.PointReaches(automation, element, aimed),
+                DragContext(role, aimed));
             return true;
         }
 
         if (!windowRelative)
         {
-            point = new System.Drawing.Point(endpoint.X!.Value, endpoint.Y!.Value);
+            System.Drawing.Point screen = new(endpoint.X!.Value, endpoint.Y!.Value);
+            point = screen;
+            check = () => CheckDragScreenPoint(processId, screen, role);
             return true;
         }
         if (!WindowGeometry.TryResolveWindow(processId, windowTitle, out WindowIdentity window, out string? error))
@@ -436,13 +445,46 @@ public sealed partial class ActionInvoker
         }
         (int screenX, int screenY) = WindowPointMapper.ToScreen(
             bounds.Left, bounds.Top, endpoint.X.Value, endpoint.Y.Value);
-        point = new System.Drawing.Point(screenX, screenY);
+        System.Drawing.Point mapped = new(screenX, screenY);
+        point = mapped;
+        // The window the coordinates refer to, not whichever of the process covers the point.
+        check = () => WindowGeometry.CheckPointRecipient(
+            window, mapped.X, mapped.Y, allowOtherWindow: false, DragOcclusionAdvice, DragContext(role, mapped));
         return true;
     }
 
-    private static OperationResult? CheckDragRecipient(int processId, System.Drawing.Point point, string role)
+    // An element source names its window; raising the process's topmost window
+    // instead could raise a dialog that covers it.
+    private static OperationResult? FocusDragSource(
+        UIA3Automation automation, int processId, DragEndpoint source, string? windowTitle)
     {
-        string context = string.Create(CultureInfo.InvariantCulture, $"Drag {role} ({point.X}, {point.Y}): ");
+        WindowFocusResult focus;
+        if (source.IsPoint)
+        {
+            focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
+        }
+        else
+        {
+            ElementSearchResult search = ElementFinder.FindSingle(automation, processId, source.Locator!, windowTitle);
+            if (!search.Found)
+            {
+                return OperationResult.FailureWith($"Drag source: {search.Error}", search.Candidates);
+            }
+            IntPtr host = new(ElementPointer.HostRoot(automation, search.Element!));
+            // A menu or tooltip cannot take the foreground: raise the window behind it.
+            focus = host == IntPtr.Zero || NativeWindowEnumerator.IsTransient(host)
+                ? WindowFocus.FocusProcessWindow(processId, windowTitle)
+                : WindowFocus.FocusWindow(host, search.Match!.Candidate.WindowTitle, processId);
+        }
+        return focus.Success ? null : OperationResult.Failure(focus.Error!);
+    }
+
+    private static string DragContext(string role, System.Drawing.Point point) =>
+        string.Create(CultureInfo.InvariantCulture, $"Drag {role} ({point.X}, {point.Y}): ");
+
+    private static OperationResult? CheckDragScreenPoint(int processId, System.Drawing.Point point, string role)
+    {
+        string context = DragContext(role, point);
         return WindowGeometry.TryResolveWindow(processId, null, out WindowIdentity window, out string? error, point)
             ? WindowGeometry.CheckPointRecipient(
                 window, point.X, point.Y, allowOtherWindow: false, DragOcclusionAdvice, context)
