@@ -150,15 +150,35 @@ public sealed partial class ActionInvoker
                 return OperationResult.Ok();
             }
 
+            long hostRoot = ElementPointer.HostRoot(automation, element);
+            long typingWindow = hostRoot != 0 ? hostRoot : search.Match!.WindowHandle.ToInt64();
+            bool StillTargeted() => WindowGeometry.SharesRootOwner(GetForegroundWindow(), typingWindow);
             element.Focus();
+            // Keys go to whatever owns the keyboard: never type into the application the person is using.
+            if (!KeyboardFallback.WaitForTarget(StillTargeted, Thread.Sleep))
+            {
+                return ForegroundLost(
+                    "the element's window did not come to the foreground, so nothing was typed. " +
+                    "Pass focusWindow=true to raise it.",
+                    0,
+                    text.Length);
+            }
             string? foregroundWarning = ForegroundInputPolicy.BuildKeyboardWarning("type_text");
             try
             {
                 // One bracket per character (what Keyboard.Type(string) loops over),
                 // so a person's key pressed during a long text stays theirs.
-                foreach (char character in text)
+                int sent = KeyboardFallback.Send(
+                    text, StillTargeted, character => SyntheticInput.Send(() => Keyboard.Type(character)));
+                if (sent < text.Length)
                 {
-                    SyntheticInput.Send(() => Keyboard.Type(character));
+                    return ForegroundLost(
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"the element's window lost the foreground after {sent} of {text.Length} characters; " +
+                            $"typing stopped. Observe before retrying, with focusWindow=true."),
+                        sent,
+                        text.Length);
                 }
             }
             catch (Win32Exception ex)
@@ -380,6 +400,12 @@ public sealed partial class ActionInvoker
             : OperationResult.FailureWith(outcome.Error!, reported);
     }
 
+
+    // Counts only: the text may be confidential.
+    private static OperationResult ForegroundLost(string detail, int sentCharacters, int totalCharacters) =>
+        OperationResult.FailureWith(
+            $"{TextTyper.ForegroundChangedCode}: {detail}",
+            new { code = TextTyper.ForegroundChangedCode, sentCharacters, totalCharacters });
 
     private static OperationResult SendInputFailure(Win32Exception ex, IntegrityComparison integrity)
     {
