@@ -30,7 +30,7 @@ and testable. The MCP server is a thin adapter; the value lives in the engine.
 │   • Orchestration - run_steps batches and guards        │
 │   • ManagedState  - CLRMD non-suspending heap walk      │
 │   • Capture       - PrintWindow PW_RENDERFULLCONTENT    │
-│   • WebView2      - WMI process tree + CDP detection    │
+│   • WebView2      - process tree + CDP detection        │
 │   • Diagnostics   - EventPipe counters + events         │
 │   • Vision        - IElementGrounder + vision backends  │
 │   • VisualRegression - baseline diffs and visual waits  │
@@ -227,11 +227,13 @@ rectangles.
 Discovers embedded WebView2 instances and their Chrome DevTools Protocol
 endpoints, so AI agents can attach Playwright/Puppeteer over CDP.
 
-- `WebView2Detector`: single-query WMI walk of `Win32_Process`, traverses
+- `WebView2Detector`: takes one snapshot of the process table, traverses
   the descendant tree from a host pid, and reports each `msedgewebview2.exe`
   child along with any `--remote-debugging-port=N` it was launched with.
-  Cross-references with `IPGlobalProperties.GetActiveTcpListeners()` to
-  confirm whether the port is actually listening.
+  Cross-references with the owners of the listening TCP ports to confirm that
+  the port is actually listening and belongs to that WebView2 process.
+- `ProcessTable` (`Modules/Processes`): the native snapshot and command line
+  reader behind it, shared with the input diagnostics.
 - `WebView2CommandLineParser`: pure-function helper that extracts the
   debugging port from a process command line. Easy to unit-test.
 
