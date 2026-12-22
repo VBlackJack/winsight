@@ -34,6 +34,7 @@ public class PhysicalTargetScenarioTests
     private const string DialogTitle = "Winsight Sample - Note";
     private const string MenuHostId = "DropStatus";
     private const string MenuItemId = "LabContextItem";
+    private const string ToolWindowArgument = "--covering-tool-window";
     private const string HarmlessChord = "Ctrl+Shift+PageDown";
     private const int WindowTimeoutMs = 3000;
     private const int PollMs = 50;
@@ -101,6 +102,23 @@ public class PhysicalTargetScenarioTests
                 process.Kill(entireProcessTree: true);
             }
         }
+    }
+
+    [Fact]
+    public void An_owned_modeless_window_over_the_element_refuses_the_click_and_the_drag()
+    {
+        using WpfLabSession lab = WpfLabSession.Start(ToolWindowArgument);
+        ActionInvoker invoker = new();
+        ElementLocator covered = new(AutomationId: MenuHostId);
+
+        OperationResult clicked = invoker.Click(lab.ProcessId, covered, ClickStyle.DoubleClick);
+        OperationResult dragged = invoker.Drag(
+            lab.ProcessId, DragEndpoint.ForElement(covered), DragEndpoint.ForElement(covered, offsetX: 40));
+
+        clicked.Success.Should().BeFalse();
+        clicked.Error.Should().StartWith("point_occluded:");
+        dragged.Success.Should().BeFalse();
+        dragged.Error.Should().StartWith("point_occluded:");
     }
 
     [Fact]
