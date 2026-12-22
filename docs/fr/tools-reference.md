@@ -711,15 +711,18 @@ souris.
 
 **Contrôles du clic physique** - `double`, `right`, et `single` sur un élément
 sans Invoke ni Toggle ne sont envoyés que s'ils atteignent l'élément. La fenêtre
-racine sous le point doit être celle qui héberge l'élément, ou la fenêtre
-trouvée, ou être liée à l'une d'elles par la chaîne des propriétaires (popup,
-menu, boîte de dialogue). Une boîte de dialogue liée par la chaîne des propriétaires est
-refusée tant que la fenêtre de l'élément est désactivée (dialogue modal). Le contrôle a lieu avant le déplacement du pointeur,
-puis après la pause. Refus : `point_occluded` (`data` : `occluderHandle`,
-`occluderProcessId`, `occluderProcessName`), `element_has_no_bounds` et
-`point_off_desktop`. Invoke et Toggle ne sont pas contrôlés : ils fonctionnent
-toujours sur une fenêtre couverte ou réduite. Les actions `right_click`,
-`double_click` et `drag_to` de `act_verified` suivent la même règle.
+racine sous le point doit être celle qui héberge l'élément. Une fenêtre liée à
+elle par la chaîne des propriétaires n'est acceptée que si UI Automation
+rapporte à ce point l'élément, ou l'un de ses descendants : un popup de la
+fenêtre de l'élément passe, une boîte de dialogue, une liste déroulante ou un
+menu qui le couvre ne passe pas. Le contrôle a lieu avant le déplacement du
+pointeur puis après la pause, et le pointeur est relu juste avant l'appui.
+Refus : `point_occluded` (`data` : `occluderHandle`, `occluderProcessId`,
+`occluderProcessName` ; le conseil désigne un dialogue modal quand la fenêtre de
+l'élément est désactivée), `element_has_no_bounds` et `point_off_desktop`.
+Invoke et Toggle ne sont pas contrôlés : ils fonctionnent toujours sur une
+fenêtre couverte ou réduite. Les actions `right_click`, `double_click` et
+`drag_to` de `act_verified` suivent la même règle.
 
 **Renvoie**: `OperationResult`:
 
@@ -885,10 +888,11 @@ de saisie de texte. Utilisez `type_into_webview` (CDP) pour le contenu web;
 voir `get_focused_element` pour les signaux de détection.
 
 **Repli clavier** - après le focus sur l'élément, la frappe ne commence que si
-sa fenêtre (ou un popup ou un dialogue du même propriétaire) est au premier
-plan, ce qui est revérifié avant chaque caractère. Sinon l'appel échoue avec
-`foreground_changed` et `data.sentCharacters` / `data.totalCharacters`. Passer
-`focusWindow=true` pour mettre la fenêtre devant.
+sa fenêtre est au premier plan, ou une fenêtre qui la possède (un popup qui ne
+prend pas l'activation), ce qui est revérifié avant chaque caractère. Un
+dialogue que l'application ouvre par-dessus pendant la frappe l'arrête. Sinon
+l'appel échoue avec `foreground_changed` et `data.sentCharacters` /
+`data.totalCharacters`. Passer `focusWindow=true` pour mettre la fenêtre devant.
 
 **Renvoie**: `OperationResult` (même forme que `click_element`).
 
@@ -907,7 +911,8 @@ devenue la fenêtre au premier plan, puis envoie un raccourci clavier via
 
 Amener une fenêtre devant (ici et dans tous les outils qui le font) ne la
 restaure que si elle est réduite : une fenêtre agrandie le reste. Une fenêtre
-qui ne répond plus aux messages est refusée avec `target_not_responding`, une
+occupée est attendue jusqu'à 5 secondes ; si elle ne répond toujours pas aux
+messages, elle est refusée avec `target_not_responding`, une
 fenêtre qui reste réduite avec `window_not_restored`.
 
 L'étape de focus restaure la fenêtre sélectionnée (une info-bulle ou un menu
@@ -1104,12 +1109,14 @@ Chaque extrémité est soit un élément, soit un point:
 | `allowOutOfWindow` | bool | Permet à la cible de se trouver hors des fenêtres du processus cible (dépôt dans une autre application) |
 | `windowTitle` | string? | Limite la recherche d'éléments et les points relatifs à la fenêtre |
 
-La fenêtre cible est d'abord amenée au premier plan (une info-bulle ou un menu
-ouvert est ignoré), car une fenêtre laissée au-dessus d'elle avalerait l'appui.
-Les deux points doivent ensuite atteindre une fenêtre du processus cible
-(vérifié avec `WindowFromPoint`), sauf si `allowOutOfWindow` lève la
-vérification de la cible. Comme pour `click_point`, un enfant inter-processus
-hébergé par cette fenêtre (une surface WebView2) lui appartient.
+La fenêtre de la source est d'abord amenée au premier plan (une info-bulle ou un
+menu ouvert est ignoré), car une fenêtre laissée au-dessus d'elle avalerait
+l'appui. Une extrémité désignant un élément doit ensuite être atteinte comme
+pour `click_element` ; un point relatif à la fenêtre doit atteindre la fenêtre
+même à laquelle il se rapporte ; un point écran doit atteindre une fenêtre du
+processus cible. Un enfant inter-processus hébergé par cette fenêtre (une
+surface WebView2) lui appartient. `allowOutOfWindow` lève la vérification de
+l'extrémité cible.
 Vérifiez le résultat avec `wait_for_element` ou `get_element_state`: c'est
 l'application qui décide de ce que signifie un dépôt.
 
@@ -1652,7 +1659,8 @@ vient de cliquer. Le mode `paste` exige `WINSIGHT_ALLOW_CLIPBOARD`: il
 sauvegarde chaque format du presse-papiers stocké dans un bloc mémoire, place
 le texte dans le presse-papiers (hors historique et hors presse-papiers
 cloud), envoie Ctrl+V, attend `restoreDelayMs`, puis remet en place les
-formats sauvegardés. `restored` vaut `full`, `partial` (les formats bitmap,
+formats sauvegardés. `restored` vaut `untouched` (le texte n'a jamais atteint le
+presse-papiers, rien n'a été restauré), `full`, `partial` (les formats bitmap,
 métafichier ou à handle privé n'ont pas pu être sauvegardés), `skipped` (le
 presse-papiers ne contient plus le texte collé, en général parce que quelqu'un
 a copié quelque chose pendant l'attente : il est laissé tel quel) ou `failed`. Un collage envoyé

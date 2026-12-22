@@ -666,15 +666,18 @@ click on center. `double` and `right` are always physical mouse actions.
 
 **Physical click checks** - `double`, `right`, and `single` on an element
 without Invoke or Toggle are sent only when they reach the element. The root
-window under the point must be the one hosting the element, or the matched
-window, or be linked to one of them by the owner chain (popup, menu, dialog).
-A dialog linked by the owner chain is refused while the
-element's window is disabled (modal dialog). This is checked before the pointer moves and again after it settles. Refusals:
-`point_occluded` (`data`: `occluderHandle`, `occluderProcessId`,
-`occluderProcessName`), `element_has_no_bounds` and `point_off_desktop`.
-Invoke and Toggle are not checked, so they still work on a covered or minimized
-window. The `right_click`, `double_click` and `drag_to` actions of
-`act_verified` follow the same rule.
+window under the point must be the one hosting the element. A window linked to
+it by the owner chain is accepted only when UI Automation reports the element,
+or one of its descendants, at that point: a popup of the element's window
+passes, a dialog, drop-down or menu covering the element does not. This is
+checked before the pointer moves and again after it settles, and the pointer is
+read once more just before the press. Refusals: `point_occluded` (`data`:
+`occluderHandle`, `occluderProcessId`, `occluderProcessName`; the advice names
+a modal dialog when the element's window is disabled),
+`element_has_no_bounds` and `point_off_desktop`. Invoke and Toggle are not
+checked, so they still work on a covered or minimized window. The
+`right_click`, `double_click` and `drag_to` actions of `act_verified` follow
+the same rule.
 
 **Returns**: `OperationResult`:
 
@@ -830,8 +833,9 @@ host. Use `type_into_webview` (CDP) for web content; see `get_focused_element`
 for the detection signals.
 
 **Keyboard fallback** - after focusing the element, typing starts only when its
-window (or a popup or dialog of the same owner) is in the foreground, checked
-again before every character. Otherwise the call fails with
+window is in the foreground, or a window that owns it (a popup that does not
+take activation), checked again before every character. A dialog the
+application opens over it while typing stops the typing. Otherwise the call fails with
 `foreground_changed` and `data.sentCharacters` / `data.totalCharacters`. Pass
 `focusWindow=true` to raise the window.
 
@@ -851,8 +855,9 @@ then send a keyboard chord through `SendInput`. This tool does not use
 | `allowWebView2Input` | bool | no    | Send even when keyboard focus is inside a WebView2 surface (default false) |
 
 Raising a window (here and in every tool that does it) restores it only when it
-is minimized: a maximized window stays maximized. A window that does not answer
-messages is refused with `target_not_responding`, and one that stays minimized
+is minimized: a maximized window stays maximized. A busy window is waited for up
+to 5 seconds; one that still does not answer messages is refused with
+`target_not_responding`, and one that stays minimized
 with `window_not_restored`.
 
 The focus step restores the selected window (an open tooltip or menu is
@@ -1037,12 +1042,13 @@ Each end is either an element or a point:
 | `allowOutOfWindow` | bool | Let the target lie outside the target process windows (drop into another application) |
 | `windowTitle` | string? | Scope element lookup and window-relative points |
 
-The target window is brought to the foreground first (an open tooltip or menu
-is skipped), since a window left on top of it would swallow the press. Both
-points must then reach a window of the target process (checked with
-`WindowFromPoint`) unless `allowOutOfWindow` releases the target check. As
-with `click_point`, a cross-process child hosted by that window (a WebView2
-surface) belongs to it.
+The source's window is brought to the foreground first (an open tooltip or menu
+is skipped), since a window left on top of it would swallow the press. An
+element end must then be reached as for `click_element`; a window-relative
+point must reach the very window it refers to; a screen point must reach a
+window of the target process. A cross-process child hosted by that window (a
+WebView2 surface) belongs to it. `allowOutOfWindow` releases the check of the
+target end.
 Verify the outcome with `wait_for_element` or `get_element_state`: the
 application decides what a drop means.
 
@@ -1547,7 +1553,8 @@ otherwise typing stops with `foreground_changed`, so the rest never lands in a
 window someone else just clicked. `paste` mode needs `WINSIGHT_ALLOW_CLIPBOARD`:
 it saves every clipboard format held in a memory block, puts the text on the
 clipboard (out of history and the cloud clipboard), sends Ctrl+V, waits
-`restoreDelayMs`, and puts the saved formats back. `restored` is `full`,
+`restoreDelayMs`, and puts the saved formats back. `restored` is `untouched`
+(the text never reached the clipboard, so nothing was restored), `full`,
 `partial` (bitmap, metafile or private-handle formats could not be saved),
 `skipped` (the clipboard no longer holds the pasted text, typically because
 someone copied something during the delay, so it was left alone) or `failed`. A paste that was sent stays
