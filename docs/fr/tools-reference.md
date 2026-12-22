@@ -998,7 +998,8 @@ laboratoire WPF (`samples/WpfLabApp`) journalise la vue du hook, celle de
 
 Si l'élément qui a le focus ne peut pas être lu, rien n'est envoyé et l'appel
 échoue avec `focus_unknown:`, car la vérification WebView2 ne peut pas être
-appliquée.
+appliquée. Avec `allowWebView2Input=true`, cette vérification est inutile et la
+saisie est envoyée.
 
 ## `get_focused_element`
 
@@ -1750,7 +1751,8 @@ cette raison.
 
 Si l'élément qui a le focus ne peut pas être lu, rien n'est envoyé et l'appel
 échoue avec `focus_unknown:`, car la vérification WebView2 ne peut pas être
-appliquée.
+appliquée. Avec `allowWebView2Input=true`, cette vérification est inutile et la
+saisie est envoyée.
 
 ## `set_clipboard_text` / `read_clipboard_text`
 

@@ -227,7 +227,8 @@ public sealed partial class ActionInvoker
             FocusedElementInfo? focused;
             using (UIA3Automation automation = new())
             {
-                focused = FocusedElementReader.ReadFocus(automation, processId);
+                focused = FocusedElementReader.FocusBeforeInput(
+                    () => FocusedElementReader.ReadFocus(automation, processId), allowWebView2Input);
             }
             if (!allowWebView2Input && focused is { IsWebView2: true })
             {
@@ -307,7 +308,8 @@ public sealed partial class ActionInvoker
             FocusedElementInfo? focused;
             using (UIA3Automation automation = new())
             {
-                focused = FocusedElementReader.ReadFocus(automation, processId);
+                focused = FocusedElementReader.FocusBeforeInput(
+                    () => FocusedElementReader.ReadFocus(automation, processId), allowWebView2Input);
             }
             if (!allowWebView2Input && focused is { IsWebView2: true })
             {

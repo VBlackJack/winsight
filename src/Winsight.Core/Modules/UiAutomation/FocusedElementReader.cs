@@ -48,8 +48,7 @@ public sealed class FocusedElementReader
 
     /// <summary>
     /// The focused element, or null when UIA reports none. Throws with
-    /// <c>focus_unknown</c> when it cannot be read: a caller about to type must
-    /// not skip the WebView2 guard because the read failed.
+    /// <c>focus_unknown</c> when it cannot be read.
     /// </summary>
     internal static FocusedElementInfo? ReadFocus(UIA3Automation automation, int targetProcessId)
     {
@@ -64,6 +63,28 @@ public sealed class FocusedElementReader
         return focused is null ? null : Describe(automation, focused, targetProcessId, win32FocusClass);
     }
 
+    /// <summary>
+    /// The focus of a caller about to type. Unreadable, it stops the input, since
+    /// the WebView2 guard must not be skipped because the read failed; a caller
+    /// that waived the guard goes on without it.
+    /// </summary>
+    internal static T? FocusBeforeInput<T>(Func<T?> read, bool allowWebView2Input) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith(FocusUnknownCode, StringComparison.Ordinal))
+        {
+            if (allowWebView2Input)
+            {
+                return null;
+            }
+            throw new InvalidOperationException(
+                $"{ex.Message} The WebView2 check cannot be applied, so no input was sent.", ex);
+        }
+    }
+
     internal static T? RequireFocus<T>(Func<T?> read) where T : class
     {
         try
@@ -74,8 +95,7 @@ public sealed class FocusedElementReader
         {
             ClassifiedFailure failure = FailureClassifier.Classify(ex);
             throw new InvalidOperationException(
-                $"{FocusUnknownCode}: the focused element could not be read ({failure.Code} from {failure.Cause}), " +
-                "so the WebView2 check cannot be applied. No input was sent.",
+                $"{FocusUnknownCode}: the focused element could not be read ({failure.Code} from {failure.Cause}).",
                 ex);
         }
     }

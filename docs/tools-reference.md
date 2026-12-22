@@ -934,7 +934,8 @@ receives Ctrl+PageUp instead of Ctrl+Shift+PageUp. The WPF lab sample
 ```
 
 If the focused element cannot be read, nothing is sent and the call fails with
-`focus_unknown:`, since the WebView2 check cannot be applied.
+`focus_unknown:`, since the WebView2 check cannot be applied. With
+`allowWebView2Input=true` that check is not needed and the input is sent.
 
 ## `get_focused_element`
 
@@ -1632,7 +1633,8 @@ successful whatever `restored` says: do not paste again because of it.
 **Returns** - `{ mode, length, windowHandle, windowTitle, focusedElement, restored, skippedFormats }`.
 
 If the focused element cannot be read, nothing is sent and the call fails with
-`focus_unknown:`, since the WebView2 check cannot be applied.
+`focus_unknown:`, since the WebView2 check cannot be applied. With
+`allowWebView2Input=true` that check is not needed and the input is sent.
 
 ## `set_clipboard_text` / `read_clipboard_text`
 

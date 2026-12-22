@@ -89,6 +89,32 @@ public sealed class UiaFailuresTests
     }
 
     [Fact]
+    public void A_failed_focus_read_does_not_speak_of_input()
+    {
+        Action read = () => FocusedElementReader.RequireFocus<object>(() => throw ComFailure());
+
+        read.Should().Throw<InvalidOperationException>().Which.Message.Should()
+            .NotContain("input").And.NotContain("WebView2");
+    }
+
+    [Fact]
+    public void An_unreadable_focus_stops_input_that_needs_the_WebView2_check()
+    {
+        Action read = () => FocusedElementReader.FocusBeforeInput(
+            () => FocusedElementReader.RequireFocus<object>(() => throw ComFailure()), allowWebView2Input: false);
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("focus_unknown:*No input was sent.");
+    }
+
+    [Fact]
+    public void An_unreadable_focus_does_not_stop_input_that_skips_the_WebView2_check()
+    {
+        FocusedElementReader.FocusBeforeInput(
+            () => FocusedElementReader.RequireFocus<object>(() => throw ComFailure()), allowWebView2Input: true)
+            .Should().BeNull();
+    }
+
+    [Fact]
     public void No_reported_focus_stays_no_focus()
     {
         FocusedElementReader.RequireFocus<object>(() => null).Should().BeNull();
