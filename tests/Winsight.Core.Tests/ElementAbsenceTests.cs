@@ -61,7 +61,7 @@ public sealed class ElementAbsenceTests
         ElementWaiter waiter = new((_, _) => new ElementWaiter.PollResult(
             true, 0, null, Complete: ++polls > 1));
 
-        OperationResult result = waiter.Wait(1, Dialog, WaitCondition.NotExists, ShortTimeoutMs, 50);
+        OperationResult result = waiter.Wait(1, Dialog, WaitCondition.NotExists, ShortTimeoutMs, 50, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeTrue();
         polls.Should().Be(2);
@@ -73,7 +73,7 @@ public sealed class ElementAbsenceTests
         ElementWaiter waiter = new((_, _) => new ElementWaiter.PollResult(
             true, 0, null, Complete: false));
 
-        OperationResult result = waiter.Wait(1, Dialog, WaitCondition.NotExists, ShortTimeoutMs, 50);
+        OperationResult result = waiter.Wait(1, Dialog, WaitCondition.NotExists, ShortTimeoutMs, 50, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("never completed");

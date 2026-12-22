@@ -137,7 +137,7 @@ public static class FindElementVisuallyTool
                     ? OperationResult.OkWith(new { grounded, click })
                     : OperationResult.FailureWith(click.Error!, new { grounded, click }),
                 JsonOptions.Default);
-        });
+        }, cancellationToken: cancellationToken);
     }
 
     internal static OperationResult? ValidateMinimumConfidence(

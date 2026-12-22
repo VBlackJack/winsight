@@ -94,8 +94,8 @@ public sealed class AuditSafetyRegressionTests
             return "{\"success\":true}";
         }
 
-        string sync = ToolSafety.SafeInvoke(Body);
-        string asyncResult = await ToolSafety.SafeInvokeAsync(() => Task.FromResult(Body()));
+        string sync = ToolSafety.SafeInvoke(Body, cancellationToken: TestContext.Current.CancellationToken);
+        string asyncResult = await ToolSafety.SafeInvokeAsync(() => Task.FromResult(Body()), cancellationToken: TestContext.Current.CancellationToken);
         CallToolResult content = ToolSafety.SafeInvokeContent(() => new CallToolResult
         {
             Content = { new TextContentBlock { Text = Body() } },
@@ -118,7 +118,7 @@ public sealed class AuditSafetyRegressionTests
         fixture.Set(TraceRecorder.TraceDirectoryVariable, file);
         string json = RunStepsTool.RunSteps(Runner(), new DiagnosticsObserver(), new SessionTarget(),
             new[] { new BatchStep("click", AutomationId: "test") }, processId: Environment.ProcessId,
-            dryRun: true, traceRun: true);
+            dryRun: true, traceRun: true, cancellationToken: TestContext.Current.CancellationToken);
         using JsonDocument document = JsonDocument.Parse(json);
         document.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
         document.RootElement.GetProperty("completed").GetInt32().Should().Be(1);
@@ -135,7 +135,7 @@ public sealed class AuditSafetyRegressionTests
         concurrent.Distinct(StringComparer.OrdinalIgnoreCase).Should().HaveCount(concurrent.Length);
         string json = RunStepsTool.RunSteps(Runner(), new DiagnosticsObserver(), new SessionTarget(),
             Enumerable.Range(0, 100).Select(_ => new BatchStep("screenshot")).ToArray(),
-            processId: Environment.ProcessId, dryRun: true);
+            processId: Environment.ProcessId, dryRun: true, cancellationToken: TestContext.Current.CancellationToken);
         using JsonDocument document = JsonDocument.Parse(json);
         string?[] paths = document.RootElement.GetProperty("steps").EnumerateArray()
             .Select(step => step.GetProperty("data").GetProperty("outputPath").GetString()).ToArray();

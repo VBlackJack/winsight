@@ -45,6 +45,8 @@ public sealed class ElementWaiter
     /// carries the text for value_* and name_* conditions (a regular expression
     /// for name_matches); <paramref name="expectedCount"/> and
     /// <paramref name="childControlType"/> drive child_count.
+    /// <paramref name="maxWaitMs"/> ends the wait before its timeout without
+    /// changing what the arguments mean (batch budget, call cap).
     /// </summary>
     public OperationResult Wait(
         int processId,
@@ -56,7 +58,9 @@ public sealed class ElementWaiter
         string? expectedValue = null,
         int? stableForMs = null,
         int? expectedCount = null,
-        string? childControlType = null)
+        string? childControlType = null,
+        int? maxWaitMs = null,
+        CancellationToken cancellationToken = default)
     {
         if (locator.IsEmpty)
         {
@@ -123,8 +127,11 @@ public sealed class ElementWaiter
         ElementStateStabilityTracker stabilityTracker = new();
         bool walkCompleted = false;
 
+        int limit = maxWaitMs is int cap && cap < timeout ? cap : timeout;
+
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             PollResult poll = _probe?.Invoke(locator, condition) ?? EvaluateOnce(
                 automation!,
                 processId,
@@ -152,7 +159,7 @@ public sealed class ElementWaiter
                     condition.ToString(), ConditionMet: true, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State,
                     poll.ChildCount));
             }
-            if (stopwatch.ElapsedMilliseconds >= timeout)
+            if (stopwatch.ElapsedMilliseconds >= limit)
             {
                 return OperationResult.FailureWith(
                     $"Condition '{condition}' not met for locator {locator} in process {processId} " +
@@ -164,7 +171,8 @@ public sealed class ElementWaiter
                         condition.ToString(), ConditionMet: false, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State,
                         poll.ChildCount));
             }
-            Thread.Sleep(pollInterval);
+            _ = cancellationToken.WaitHandle.WaitOne(
+                (int)Math.Clamp(limit - stopwatch.ElapsedMilliseconds, 1, pollInterval));
         }
     }
 

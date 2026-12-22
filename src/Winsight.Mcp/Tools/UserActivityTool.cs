@@ -102,7 +102,7 @@ public static class UserActivityTool
                 onProgress: onProgress,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             return JsonSerializer.Serialize(ShapeWaitResult(result, includeDiagnostics), JsonOptions.Default);
-        });
+        }, cancellationToken: cancellationToken);
     }
 
     /// <summary>

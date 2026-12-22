@@ -35,7 +35,7 @@ public class ToolSafetyTests
     {
         const string expected = "{\"hello\":\"world\"}";
 
-        var actual = ToolSafety.SafeInvoke(() => expected);
+        var actual = ToolSafety.SafeInvoke(() => expected, cancellationToken: TestContext.Current.CancellationToken);
 
         actual.Should().Be(expected);
     }
@@ -44,7 +44,7 @@ public class ToolSafetyTests
     public void Wraps_thrown_exception_into_failure_operation_result_json()
     {
         var json = ToolSafety.SafeInvoke(() =>
-            throw new InvalidOperationException("could not attach to process 1234"));
+            throw new InvalidOperationException("could not attach to process 1234"), cancellationToken: TestContext.Current.CancellationToken);
 
         using var document = JsonDocument.Parse(json);
         JsonElement root = document.RootElement;
@@ -61,7 +61,7 @@ public class ToolSafetyTests
         // simulating a runtime-originated COMException to validate the guard.
 #pragma warning disable CA2201
         var json = ToolSafety.SafeInvoke(() =>
-            throw new COMException("E_ELEMENTNOTAVAILABLE"));
+            throw new COMException("E_ELEMENTNOTAVAILABLE"), cancellationToken: TestContext.Current.CancellationToken);
 #pragma warning restore CA2201
 
         using var document = JsonDocument.Parse(json);
@@ -107,7 +107,7 @@ public class ToolSafetyTests
     {
         const string expected = "{\"async\":true}";
 
-        var actual = await ToolSafety.SafeInvokeAsync(() => Task.FromResult(expected));
+        var actual = await ToolSafety.SafeInvokeAsync(() => Task.FromResult(expected), cancellationToken: TestContext.Current.CancellationToken);
 
         actual.Should().Be(expected);
     }
@@ -116,7 +116,7 @@ public class ToolSafetyTests
     public async Task Async_overload_wraps_thrown_exception()
     {
         var json = await ToolSafety.SafeInvokeAsync(() =>
-            Task.FromException<string>(new TimeoutException("vision API call timed out")));
+            Task.FromException<string>(new TimeoutException("vision API call timed out")), cancellationToken: TestContext.Current.CancellationToken);
 
         using var document = JsonDocument.Parse(json);
         document.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
@@ -127,9 +127,9 @@ public class ToolSafetyTests
     [Fact]
     public async Task Text_guards_report_a_code_and_a_cause_next_to_the_message()
     {
-        string sync = ToolSafety.SafeInvoke(() => throw new TimeoutException("slow"));
+        string sync = ToolSafety.SafeInvoke(() => throw new TimeoutException("slow"), cancellationToken: TestContext.Current.CancellationToken);
         string asynchronous = await ToolSafety.SafeInvokeAsync(
-            () => Task.FromException<string>(new TimeoutException("slow")));
+            () => Task.FromException<string>(new TimeoutException("slow")), cancellationToken: TestContext.Current.CancellationToken);
 
         foreach (string json in new[] { sync, asynchronous })
         {
@@ -149,7 +149,7 @@ public class ToolSafetyTests
         Environment.SetEnvironmentVariable(TraceRecorder.TraceDirectoryVariable, traceDir);
         try
         {
-            ToolSafety.SafeInvoke(() => "{\"success\":true}");
+            ToolSafety.SafeInvoke(() => "{\"success\":true}", cancellationToken: TestContext.Current.CancellationToken);
 
             Directory.GetFiles(traceDir, "*.jsonl").Should().ContainSingle();
             File.ReadAllText(Directory.GetFiles(traceDir, "*.jsonl").Single())

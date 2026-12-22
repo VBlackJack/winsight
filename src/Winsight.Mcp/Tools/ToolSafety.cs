@@ -37,7 +37,10 @@ internal static class ToolSafety
     /// On any exception (excluding truly fatal ones the runtime cannot recover
     /// from), return an OperationResult.Failure JSON carrying the message.
     /// </summary>
-    public static string SafeInvoke(Func<string> body, [CallerMemberName] string toolName = "")
+    public static string SafeInvoke(
+        Func<string> body,
+        [CallerMemberName] string toolName = "",
+        CancellationToken cancellationToken = default)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
         try
@@ -46,7 +49,7 @@ internal static class ToolSafety
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result);
             return result;
         }
-        catch (Exception ex) when (!IsFatal(ex))
+        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
         {
             // Mirror the message to stderr so a human attaching to the host
             // can see the original stack. Stdout is reserved for protocol.
@@ -62,7 +65,8 @@ internal static class ToolSafety
     /// </summary>
     public static async Task<string> SafeInvokeAsync(
         Func<Task<string>> body,
-        [CallerMemberName] string toolName = "")
+        [CallerMemberName] string toolName = "",
+        CancellationToken cancellationToken = default)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
         try
@@ -71,7 +75,7 @@ internal static class ToolSafety
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result);
             return result;
         }
-        catch (Exception ex) when (!IsFatal(ex))
+        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
         {
             Console.Error.WriteLine($"[winsight] tool exception: {ex}");
             string result = FailureJson(ex);
@@ -127,6 +131,10 @@ internal static class ToolSafety
                 FailureClassifier.Describe(ex), new { code = failure.Code, cause = failure.Cause }),
             JsonOptions.Default);
     }
+
+    // The client gave up: the SDK has to see the cancellation, not a failure result.
+    private static bool IsAbandoned(Exception ex, CancellationToken cancellationToken) =>
+        ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
 
     private static bool IsFatal(Exception ex) =>
         ex is OutOfMemoryException

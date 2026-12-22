@@ -77,13 +77,14 @@ internal interface IWaitClock
     void Sleep(int milliseconds);
 }
 
-internal sealed class StopwatchClock : IWaitClock
+internal sealed class StopwatchClock(CancellationToken cancellationToken = default) : IWaitClock
 {
     private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
 
     public long ElapsedMs => _stopwatch.ElapsedMilliseconds;
 
-    public void Sleep(int milliseconds) => Thread.Sleep(milliseconds);
+    // Returns early when the caller gives up; the loops check the token next.
+    public void Sleep(int milliseconds) => _ = cancellationToken.WaitHandle.WaitOne(milliseconds);
 }
 
 /// <summary>
@@ -117,7 +118,8 @@ public sealed class VisualWaiter
         string? windowTitle,
         WindowRegion? region,
         VisualWaitOptions options,
-        Bitmap? reference = null)
+        Bitmap? reference = null,
+        CancellationToken cancellationToken = default)
     {
         if (options.Validate() is { } invalid)
         {
@@ -132,7 +134,8 @@ public sealed class VisualWaiter
             (a, b) => _differ.Compare(a, b, diff),
             options,
             used,
-            new StopwatchClock());
+            new StopwatchClock(cancellationToken),
+            cancellationToken);
     }
 
     /// <summary>Wait until successive captures of the window (or region) stop changing.</summary>
@@ -140,7 +143,8 @@ public sealed class VisualWaiter
         int processId,
         string? windowTitle,
         WindowRegion? region,
-        VisualWaitOptions options)
+        VisualWaitOptions options,
+        CancellationToken cancellationToken = default)
     {
         if (options.Validate() is { } invalid)
         {
@@ -154,7 +158,8 @@ public sealed class VisualWaiter
             (a, b) => _differ.Compare(a, b, diff),
             options,
             first.Region,
-            new StopwatchClock());
+            new StopwatchClock(cancellationToken),
+            cancellationToken);
     }
 
     internal static OperationResult RunChange(
@@ -163,11 +168,13 @@ public sealed class VisualWaiter
         Func<Bitmap, Bitmap, VisualDiffResult> compare,
         VisualWaitOptions options,
         WindowRegion region,
-        IWaitClock clock)
+        IWaitClock clock,
+        CancellationToken cancellationToken = default)
     {
         int frames = 0;
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             VisualDiffResult last;
             WindowRegion? changed = null;
             using (Bitmap current = grab())
@@ -203,7 +210,8 @@ public sealed class VisualWaiter
         Func<Bitmap, Bitmap, VisualDiffResult> compare,
         VisualWaitOptions options,
         WindowRegion region,
-        IWaitClock clock)
+        IWaitClock clock,
+        CancellationToken cancellationToken = default)
     {
         Bitmap previous = (Bitmap)first.Clone();
         int frames = 1;
@@ -213,6 +221,7 @@ public sealed class VisualWaiter
             while (true)
             {
                 clock.Sleep(options.PollMs);
+                cancellationToken.ThrowIfCancellationRequested();
                 Bitmap current = grab();
                 frames++;
                 VisualDiffResult last = compare(previous, current);

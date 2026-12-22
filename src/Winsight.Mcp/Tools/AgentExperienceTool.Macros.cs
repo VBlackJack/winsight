@@ -61,7 +61,8 @@ public static partial class AgentExperienceTool
         [Description("Scope to a window title substring.")]
         string? windowTitle = null,
         [Description("Target process id. Optional; falls back to set_target.")]
-        int? processId = null)
+        int? processId = null,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -103,17 +104,20 @@ public static partial class AgentExperienceTool
             }
 
             UiSnapshot before = snapshotter.Capture(pid, windowTitle);
+            cancellationToken.ThrowIfCancellationRequested();
             OperationResult click = invoker.Click(pid, clickLocator, ClickStyle.Primary, windowTitle);
             int? effectiveStableForMs = parsed == WaitCondition.StableFor
                 ? ResolveStableForMs(stableForMs, timeoutMs)
                 : stableForMs;
             OperationResult wait = click.Success
-                ? waiter.Wait(pid, waitLocator, parsed, timeoutMs, null, windowTitle, expectedValue, effectiveStableForMs)
+                ? waiter.Wait(
+                    pid, waitLocator, parsed, timeoutMs, null, windowTitle, expectedValue, effectiveStableForMs,
+                    cancellationToken: cancellationToken)
                 : OperationResult.FailureWith("Wait skipped because click failed.", new { skipped = true, reason = "click_failed" });
             UiSnapshot after = snapshotter.Capture(pid, windowTitle);
             var data = new { click, wait, change = UiDiffer.Diff(before, after) };
             return JsonSerializer.Serialize(AgentMacroResult.FromParts("click_and_wait", data, click, wait), JsonOptions.Default);
-        });
+        }, cancellationToken: cancellationToken);
     }
 
     [McpServerTool(Name = "type_and_assert", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]

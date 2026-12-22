@@ -87,7 +87,8 @@ public static class RunStepsTool
         bool traceRun = false,
         [Description("Stop before a screen-changing step when the foreground moved to a window outside the " +
                      "batch's processes since the previous one (someone took the screen). Default true.")]
-        bool stopOnForegroundChange = true)
+        bool stopOnForegroundChange = true,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -144,13 +145,20 @@ public static class RunStepsTool
                         stopOnError,
                         maxDurationMs,
                         effectiveDryRun,
-                        stopOnForegroundChange));
+                        stopOnForegroundChange,
+                        cancellationToken));
                 result = batch! with { Exceptions = exceptions };
             }
             else
             {
                 result = runner.Run(
-                    prepared, effectiveProcessId, stopOnError, maxDurationMs, effectiveDryRun, stopOnForegroundChange);
+                    prepared,
+                    effectiveProcessId,
+                    stopOnError,
+                    maxDurationMs,
+                    effectiveDryRun,
+                    stopOnForegroundChange,
+                    cancellationToken);
             }
 
             result = result with { DryRun = effectiveDryRun };
@@ -168,7 +176,7 @@ public static class RunStepsTool
             }
 
             return JsonSerializer.Serialize(result, JsonOptions.Default);
-        });
+        }, cancellationToken: cancellationToken);
     }
 
     [McpServerTool(Name = "replay_steps", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
@@ -184,7 +192,8 @@ public static class RunStepsTool
         [Description("Optional process id override. When omitted, uses the trace's original default process id, then the session target.")]
         int? processId = null,
         [Description("Keep true for safe inspection; set false to re-execute mutating actions.")]
-        bool dryRun = true)
+        bool dryRun = true,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -228,8 +237,9 @@ public static class RunStepsTool
                 captureExceptions: false,
                 maxDurationMs: replay.MaxDurationMs,
                 dryRun: dryRun,
-                traceRun: true);
-        });
+                traceRun: true,
+                cancellationToken: cancellationToken);
+        }, cancellationToken: cancellationToken);
     }
 
     private static bool ValidateBatchPolicy(

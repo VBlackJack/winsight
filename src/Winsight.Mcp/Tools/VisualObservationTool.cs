@@ -71,7 +71,8 @@ public static class VisualObservationTool
         [Description(WindowTitleDescription)]
         string? windowTitle = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -82,7 +83,8 @@ public static class VisualObservationTool
             VisualWaitOptions options = new(timeoutMs, pollMs, SsimThreshold: threshold, LocalSsimThreshold: localThreshold);
             if (string.IsNullOrWhiteSpace(baselinePath))
             {
-                return Serialize(waiter.WaitForChange(pid, windowTitle, region, options));
+                return Serialize(waiter.WaitForChange(
+                    pid, windowTitle, region, options, cancellationToken: cancellationToken));
             }
             string fullPath = Path.GetFullPath(baselinePath);
             if (!File.Exists(fullPath))
@@ -90,8 +92,8 @@ public static class VisualObservationTool
                 return Serialize(OperationResult.Failure($"Baseline image not found: {fullPath}"));
             }
             using Bitmap reference = new(fullPath);
-            return Serialize(waiter.WaitForChange(pid, windowTitle, region, options, reference));
-        });
+            return Serialize(waiter.WaitForChange(pid, windowTitle, region, options, reference, cancellationToken));
+        }, cancellationToken: cancellationToken);
     }
 
     [McpServerTool(Name = "wait_for_visual_stable", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -119,7 +121,8 @@ public static class VisualObservationTool
         [Description(WindowTitleDescription)]
         string? windowTitle = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -128,8 +131,8 @@ public static class VisualObservationTool
                 return Serialize(OperationResult.Failure(targetError));
             }
             VisualWaitOptions options = new(timeoutMs, pollMs, stableComparisons, threshold, localThreshold);
-            return Serialize(waiter.WaitForStable(pid, windowTitle, region, options));
-        });
+            return Serialize(waiter.WaitForStable(pid, windowTitle, region, options, cancellationToken));
+        }, cancellationToken: cancellationToken);
     }
 
     [McpServerTool(Name = "read_text_visually", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]

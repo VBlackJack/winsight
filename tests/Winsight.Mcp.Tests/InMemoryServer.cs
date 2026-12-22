@@ -72,7 +72,7 @@ internal sealed class InMemoryServer : IAsyncDisposable
 
     public McpClient Client { get; }
 
-    public static async Task<InMemoryServer> StartAsync()
+    public static async Task<InMemoryServer> StartAsync(Action<IServiceCollection>? overrides = null)
     {
         ProbeTools.Reset();
         Pipe toServer = new();
@@ -83,6 +83,7 @@ internal sealed class InMemoryServer : IAsyncDisposable
         Program.RegisterMcpServer(services)
             .WithTools<ProbeTools>()
             .WithStreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream());
+        overrides?.Invoke(services);
         ServiceProvider provider = services.BuildServiceProvider();
         CancellationTokenSource lifetime = new(Budget);
         Task run = provider.GetRequiredService<McpServer>().RunAsync(lifetime.Token);

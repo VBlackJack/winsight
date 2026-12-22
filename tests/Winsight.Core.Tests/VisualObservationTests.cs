@@ -40,7 +40,7 @@ public sealed class VisualObservationTests
         Queue<bool> passes = new([true, true, false]);
 
         OperationResult result = VisualWaiter.RunChange(
-            Blank(), Blank, (_, _) => Diff(passes.Dequeue()), new VisualWaitOptions(1000, 100), Whole, clock);
+            Blank(), Blank, (_, _) => Diff(passes.Dequeue()), new VisualWaitOptions(1000, 100), Whole, clock, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeTrue();
         VisualWaitResult wait = (VisualWaitResult)result.Data!;
@@ -55,7 +55,7 @@ public sealed class VisualObservationTests
         ScriptedClock clock = new();
 
         OperationResult result = VisualWaiter.RunChange(
-            Blank(), Blank, (_, _) => Diff(true), new VisualWaitOptions(300, 100), Whole, clock);
+            Blank(), Blank, (_, _) => Diff(true), new VisualWaitOptions(300, 100), Whole, clock, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeFalse();
         result.Error.Should().StartWith("timed_out:");
@@ -70,7 +70,7 @@ public sealed class VisualObservationTests
 
         OperationResult result = VisualWaiter.RunStable(
             Blank(), Blank, (_, _) => Diff(passes.Dequeue()),
-            new VisualWaitOptions(5000, 100, StableComparisons: 3), Whole, clock);
+            new VisualWaitOptions(5000, 100, StableComparisons: 3), Whole, clock, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeTrue();
         ((VisualWaitResult)result.Data!).Frames.Should().Be(6, "one first capture plus five comparisons");
@@ -82,7 +82,7 @@ public sealed class VisualObservationTests
         ScriptedClock clock = new();
 
         OperationResult result = VisualWaiter.RunStable(
-            Blank(), Blank, (_, _) => Diff(false), new VisualWaitOptions(500, 100), Whole, clock);
+            Blank(), Blank, (_, _) => Diff(false), new VisualWaitOptions(500, 100), Whole, clock, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Error.Should().StartWith("timed_out:").And.Contain("still changing");
     }
@@ -175,7 +175,7 @@ public sealed class VisualObservationTests
     public void Visual_wait_steps_validate_their_bounds(string action, string expected)
     {
         BatchResult result = NewRunner().Run(
-            [new BatchStep(action, ProcessId: 1, TimeoutMs: -5)], defaultProcessId: null, stopOnError: true);
+            [new BatchStep(action, ProcessId: 1, TimeoutMs: -5)], defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Steps[0].Error.Should().ContainEquivalentOf(expected);
     }
@@ -184,7 +184,7 @@ public sealed class VisualObservationTests
     public void Text_visible_needs_the_expected_text()
     {
         BatchResult result = NewRunner().Run(
-            [new BatchStep("assert", ProcessId: 1, Operator: "text_visible")], defaultProcessId: null, stopOnError: true);
+            [new BatchStep("assert", ProcessId: 1, Operator: "text_visible")], defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Steps[0].Error.Should().Contain("expectedValue");
     }
@@ -193,9 +193,9 @@ public sealed class VisualObservationTests
     public void Type_keys_steps_validate_text_and_mode()
     {
         BatchResult missing = NewRunner().Run(
-            [new BatchStep("type_keys", ProcessId: 1)], defaultProcessId: null, stopOnError: true);
+            [new BatchStep("type_keys", ProcessId: 1)], defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
         BatchResult badMode = NewRunner().Run(
-            [new BatchStep("type_keys", ProcessId: 1, Text: "x", Mode: "shout")], defaultProcessId: null, stopOnError: true);
+            [new BatchStep("type_keys", ProcessId: 1, Text: "x", Mode: "shout")], defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         missing.Steps[0].Error.Should().Contain("text is required");
         badMode.Steps[0].Error.Should().Contain("Unknown mode");
@@ -210,7 +210,7 @@ public sealed class VisualObservationTests
         string action, int? x, int? delta, string expected)
     {
         BatchResult result = NewRunner().Run(
-            [new BatchStep(action, ProcessId: 1, X: x, Y: x, Delta: delta)], defaultProcessId: null, stopOnError: true);
+            [new BatchStep(action, ProcessId: 1, X: x, Y: x, Delta: delta)], defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Steps[0].Error.Should().Contain(expected);
     }

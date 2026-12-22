@@ -39,7 +39,7 @@ public sealed class AuditFixRegressionTests
                 new StepRunner(new ActionInvoker(), new ElementWaiter(), new ElementStateReader(), new WindowCapture()),
                 new DiagnosticsObserver(),
                 new SessionTarget(),
-                outsideFile);
+                outsideFile, cancellationToken: TestContext.Current.CancellationToken);
             using JsonDocument doc = JsonDocument.Parse(json);
             doc.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
             doc.RootElement.GetProperty("error").GetString().Should().Contain("trace directory");
@@ -86,7 +86,7 @@ public sealed class AuditFixRegressionTests
                 index: 1,
                 condition: "exists",
                 waitAutomationId: "StatusLabel",
-                processId: self.Id);
+                processId: self.Id, cancellationToken: TestContext.Current.CancellationToken);
 
             using JsonDocument doc = JsonDocument.Parse(json);
             JsonElement waitLocator = doc.RootElement

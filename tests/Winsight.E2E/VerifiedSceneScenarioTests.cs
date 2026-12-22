@@ -33,7 +33,7 @@ public sealed class VerifiedSceneScenarioTests
         using Process process = Process.Start(new ProcessStartInfo(SampleAppLocator.ResolveExecutablePath()) { UseShellExecute = false })!;
         try
         {
-            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "FeatureToggle"), WaitCondition.Exists).Success.Should().BeTrue();
+            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "FeatureToggle"), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken).Success.Should().BeTrue();
             SceneStore store = new();
             using JsonDocument observed = JsonDocument.Parse(VerifiedSceneTool.Observe(store, new SessionTarget(), process.Id));
             string id = observed.RootElement.GetProperty("data").GetProperty("id").GetString()!;
@@ -53,7 +53,7 @@ public sealed class VerifiedSceneScenarioTests
         using Process process = Process.Start(new ProcessStartInfo(SampleAppLocator.ResolveExecutablePath()) { UseShellExecute = false })!;
         try
         {
-            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "CountLabel"), WaitCondition.Exists).Success.Should().BeTrue();
+            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "CountLabel"), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken).Success.Should().BeTrue();
             ApplicationProfiles profiles = new(directory.FullName);
             SessionTarget target = new();
             ProfileStep[] steps = [new(new ElementLocator(AutomationId: "IncrementButton"), "activate",
@@ -93,7 +93,7 @@ public sealed class VerifiedSceneScenarioTests
         using Process process = Process.Start(new ProcessStartInfo(SampleAppLocator.ResolveExecutablePath()) { UseShellExecute = false })!;
         try
         {
-            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "CountLabel"), WaitCondition.Exists).Success.Should().BeTrue();
+            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "CountLabel"), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken).Success.Should().BeTrue();
             SceneStore store = new();
             using JsonDocument observed = JsonDocument.Parse(VerifiedSceneTool.Observe(store, new SessionTarget(), process.Id, "Winsight Sample - Counter"));
             string id = observed.RootElement.GetProperty("data").GetProperty("id").GetString()!;
@@ -112,7 +112,7 @@ public sealed class VerifiedSceneScenarioTests
             located.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(located.RootElement.ToString());
             string visionId = located.RootElement.GetProperty("data").GetProperty("id").GetString()!;
             new ActionInvoker().Click(process.Id, button.Locator).Success.Should().BeTrue();
-            new ElementWaiter().Wait(process.Id, new ElementLocator(Name: "Count: 1"), WaitCondition.Exists).Success.Should().BeTrue();
+            new ElementWaiter().Wait(process.Id, new ElementLocator(Name: "Count: 1"), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken).Success.Should().BeTrue();
             using JsonDocument result = JsonDocument.Parse(await VerifiedSceneTool.Act(store, new SceneAction(visionId, "v1", "activate",
                 new SceneExpectation("name", "Count: 2", new ElementLocator(AutomationId: "CountLabel"))), TestContext.Current.CancellationToken));
             result.RootElement.GetProperty("dispatched").GetBoolean().Should().BeFalse(result.RootElement.ToString());
@@ -128,7 +128,7 @@ public sealed class VerifiedSceneScenarioTests
         using Process process = Process.Start(new ProcessStartInfo(SampleAppLocator.ResolveExecutablePath()) { UseShellExecute = false })!;
         try
         {
-            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "CountLabel"), WaitCondition.Exists).Success.Should().BeTrue();
+            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "CountLabel"), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken).Success.Should().BeTrue();
             SceneStore store = new();
             SessionTarget target = new();
             using JsonDocument observation = JsonDocument.Parse(VerifiedSceneTool.Observe(store, target, process.Id, "Winsight Sample - Counter"));
@@ -157,7 +157,7 @@ public sealed class VerifiedSceneScenarioTests
         using Process process = Process.Start(new ProcessStartInfo(SampleAppLocator.ResolveExecutablePath()) { UseShellExecute = false })!;
         try
         {
-            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "FeatureToggle"), WaitCondition.Exists).Success.Should().BeTrue();
+            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "FeatureToggle"), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken).Success.Should().BeTrue();
             UiaSceneDriver driver = new();
             SceneElement toggle = driver.Capture(process.Id, "Winsight Sample - Counter", 200).Elements.Single(n => n.Locator.AutomationId == "FeatureToggle");
             new ActionInvoker().Click(process.Id, toggle.Locator).Success.Should().BeTrue();

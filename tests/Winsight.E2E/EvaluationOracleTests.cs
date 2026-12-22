@@ -35,7 +35,7 @@ public sealed class EvaluationOracleTests
         using Process process = Process.Start(new ProcessStartInfo(SampleAppLocator.ResolveExecutablePath()) { UseShellExecute = false })!;
         try
         {
-            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "CountLabel"), WaitCondition.Exists).Success.Should().BeTrue();
+            new ElementWaiter().Wait(process.Id, new ElementLocator(AutomationId: "CountLabel"), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken).Success.Should().BeTrue();
             EvaluationProbe probe = new(new ElementLocator(AutomationId: "FeatureToggle"), "toggle", "Off", "Winsight Sample - Counter");
             ProtectedStateMonitor monitor = new(1);
             monitor.Observe([EvaluationOracles.Read(process.Id, probe)]);

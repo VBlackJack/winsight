@@ -136,7 +136,8 @@ public static class ElementStateTool
         [Description("For child_count, count only children of this UIA control type (e.g. TabItem, TreeItem, ListItem).")]
         string? childControlType = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -165,8 +166,9 @@ public static class ElementStateTool
                 expectedValue,
                 stableForMs,
                 expectedCount,
-                childControlType);
+                childControlType,
+                cancellationToken: cancellationToken);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
-        });
+        }, cancellationToken: cancellationToken);
     }
 }

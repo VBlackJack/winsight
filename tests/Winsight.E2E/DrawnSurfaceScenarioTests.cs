@@ -86,7 +86,7 @@ public class DrawnSurfaceScenarioTests
                 ExpectedValue: ClickedStatus, Region: StatusArea),
         };
 
-        BatchResult result = runner.Run(steps, lab.ProcessId, stopOnError: true);
+        BatchResult result = runner.Run(steps, lab.ProcessId, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeTrue(string.Join("; ", result.Steps.Select(s => $"{s.Label}: {s.Error}")));
     }

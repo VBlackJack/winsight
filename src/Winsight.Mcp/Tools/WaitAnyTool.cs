@@ -162,7 +162,7 @@ public static class WaitAnyTool
                     frame.Dispose();
                 }
             }
-        });
+        }, cancellationToken: cancellationToken);
 
     internal static string? ValidateBranch(WaitAnyBranch branch)
     {

@@ -128,7 +128,7 @@ public sealed class AgentExperienceToolTests
                 new UiSnapshotter(new WindowDiscovery(), new AffordanceScanner()),
                 new SessionTarget(),
                 automationId: "DoesNotMatter",
-                processId: Environment.ProcessId);
+                processId: Environment.ProcessId, cancellationToken: TestContext.Current.CancellationToken);
 
             using JsonDocument document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
@@ -156,7 +156,7 @@ public sealed class AgentExperienceToolTests
                 new SessionTarget(),
                 automationId: "DoesNotMatter",
                 condition: "eventually",
-                processId: Environment.ProcessId);
+                processId: Environment.ProcessId, cancellationToken: TestContext.Current.CancellationToken);
 
             using JsonDocument document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
@@ -268,7 +268,7 @@ public sealed class AgentExperienceToolTests
             new SessionTarget(),
             automationId: "DefinitelyMissingElement",
             condition: "exists",
-            processId: Environment.ProcessId);
+            processId: Environment.ProcessId, cancellationToken: TestContext.Current.CancellationToken);
 
         using JsonDocument document = JsonDocument.Parse(json);
         JsonElement root = document.RootElement;

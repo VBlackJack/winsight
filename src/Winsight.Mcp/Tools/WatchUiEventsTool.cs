@@ -52,5 +52,5 @@ public static class WatchUiEventsTool
                 .WatchAsync(pid, durationMs, maxEvents, windowTitle, cancellationToken)
                 .ConfigureAwait(false);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
-        });
+        }, cancellationToken: cancellationToken);
 }

@@ -93,7 +93,7 @@ public static class ApplicationProfileTool
                 Message = $"Profile '{name}' completed ({profile.Steps.Count}/{profile.Steps.Count}).",
             });
             return VerifiedSceneTool.Serialize(new { status = "verified", verified = true, completed = results.Count, results });
-        });
+        }, cancellationToken: cancellationToken);
 
     [McpServerTool(Name = "list_app_profiles", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("List saved version-pinned application profiles (name, executable, version, SHA256, step count) so an agent can discover and reuse verified workflows across sessions.")]

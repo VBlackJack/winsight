@@ -220,7 +220,7 @@ public static class VerifiedBatchTool
                 results,
                 nextObservation,
             });
-        });
+        }, cancellationToken: cancellationToken);
 
     internal static string? ValidateStep(VerifiedBatchStep step)
     {

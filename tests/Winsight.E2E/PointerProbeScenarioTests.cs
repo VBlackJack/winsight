@@ -81,7 +81,7 @@ public class PointerProbeScenarioTests
             new("click_point", X: Second.X, Y: Second.Y, WindowTitle: ProbeTitle),
         };
 
-        BatchResult result = runner.Run(steps, lab.ProcessId, stopOnError: true);
+        BatchResult result = runner.Run(steps, lab.ProcessId, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeTrue(string.Join("; ", result.Steps.Select(s => s.Error)));
         lab.WaitForName(PressCountId, "2").Should().BeTrue(lab.ReadKeyLog());

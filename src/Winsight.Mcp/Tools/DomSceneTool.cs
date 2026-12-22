@@ -78,7 +78,7 @@ public static class DomSceneTool
             }
             SceneCapture capture = new(store.Services.Windows.List(pid), nodes, json.RootElement.GetProperty("truncated").GetBoolean(), "dom", nonce);
             return VerifiedSceneTool.Serialize(OperationResult.OkWith(store.Add(pid, start, null, capture, port, targetId)));
-        });
+        }, cancellationToken: cancellationToken);
 
     internal static async Task<OperationResult> DispatchAsync(
         WebView2Detector detector,

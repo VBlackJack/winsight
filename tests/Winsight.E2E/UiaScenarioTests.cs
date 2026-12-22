@@ -59,7 +59,7 @@ public class UiaScenarioTests
         {
             // wait_for_element replaces the fixed startup sleep.
             OperationResult appeared = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists);
+                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             appeared.Success.Should().BeTrue(appeared.Error);
 
             OperationResult shortcut = invoker.SendKeyChord(process.Id, "Ctrl+Shift+N");
@@ -67,7 +67,7 @@ public class UiaScenarioTests
             OperationResult shortcutHandled = waiter.Wait(
                 process.Id,
                 new ElementLocator(AutomationId: LastNoteLabelId, NameContains: ShortcutText),
-                WaitCondition.Exists);
+                WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             shortcutHandled.Success.Should().BeTrue(shortcutHandled.Error);
 
             OperationResult tooltip = invoker.Hover(
@@ -96,7 +96,7 @@ public class UiaScenarioTests
                 new ElementLocator(AutomationId: CountLabelId),
                 WaitCondition.StableFor,
                 pollIntervalMs: 50,
-                stableForMs: 350);
+                stableForMs: 350, cancellationToken: TestContext.Current.CancellationToken);
             stableCount.Success.Should().BeTrue(stableCount.Error);
             ((WaitOutcome)stableCount.Data!).ElapsedMs.Should().BeGreaterThanOrEqualTo(350);
 
@@ -125,7 +125,7 @@ public class UiaScenarioTests
 
             OperationResult dialogShown = waiter.Wait(
                 process.Id, new ElementLocator(AutomationId: NoteInputId), WaitCondition.Exists,
-                windowTitle: DialogTitleFragment);
+                windowTitle: DialogTitleFragment, cancellationToken: TestContext.Current.CancellationToken);
             dialogShown.Success.Should().BeTrue(dialogShown.Error);
 
             dialogScreenshotPath = Path.Combine(
@@ -149,7 +149,7 @@ public class UiaScenarioTests
                 new ElementLocator(AutomationId: NoteInputId),
                 WaitCondition.ValueEquals,
                 windowTitle: DialogTitleFragment,
-                expectedValue: NoteText);
+                expectedValue: NoteText, cancellationToken: TestContext.Current.CancellationToken);
             typedValue.Success.Should().BeTrue(typedValue.Error);
 
             OperationResult confirm = invoker.Click(
@@ -158,13 +158,13 @@ public class UiaScenarioTests
             confirm.Success.Should().BeTrue(confirm.Error);
 
             OperationResult dialogClosed = waiter.Wait(
-                process.Id, new ElementLocator(AutomationId: NoteInputId), WaitCondition.NotExists);
+                process.Id, new ElementLocator(AutomationId: NoteInputId), WaitCondition.NotExists, cancellationToken: TestContext.Current.CancellationToken);
             dialogClosed.Success.Should().BeTrue(dialogClosed.Error);
 
             // The note travelled dialog -> view model -> main window label.
             OperationResult noteAppeared = waiter.Wait(
                 process.Id, new ElementLocator(AutomationId: LastNoteLabelId, NameContains: NoteText),
-                WaitCondition.Exists);
+                WaitCondition.Exists, cancellationToken: TestContext.Current.CancellationToken);
             noteAppeared.Success.Should().BeTrue(noteAppeared.Error);
         }
         finally

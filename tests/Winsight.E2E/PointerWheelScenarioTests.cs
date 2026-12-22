@@ -75,7 +75,7 @@ public class PointerWheelScenarioTests
             new("scroll_point", X: Point.X, Y: Point.Y, WindowTitle: ProbeTitle, Delta: 1),
         };
 
-        BatchResult result = runner.Run(steps, lab.ProcessId, stopOnError: true);
+        BatchResult result = runner.Run(steps, lab.ProcessId, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
 
         result.Success.Should().BeTrue(string.Join("; ", result.Steps.Select(s => s.Error)));
         lab.WaitForName(WheelId, $"v={WheelNotch} h=0").Should().BeTrue(lab.ReadName(WheelId));
