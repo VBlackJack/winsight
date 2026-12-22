@@ -118,7 +118,9 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
             // Being in the foreground does not stop a topmost window from covering the button.
             long hostRoot = ElementPointer.HostRoot(Automation, element);
             return PointerDispatch.Guarded(
-                () => ElementPointer.Refusal(bounds.Width, bounds.Height, point, hostRoot, windowHandle),
+                () => ElementPointer.Refusal(
+                    bounds.Width, bounds.Height, point, hostRoot, windowHandle,
+                    () => ElementPointer.PointReaches(Automation, element, point)),
                 recheck => PointerDispatch.Click(
                     point,
                     ClickStyle.Primary,
