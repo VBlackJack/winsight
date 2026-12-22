@@ -242,9 +242,11 @@ a annulé l'appel ou cessé d'attendre la réponse :
   saisi ne sont jamais conservés.
 - `tracePath` : le fichier de rejeu, quand il a été écrit.
 
-Seul le lot démarré en dernier est conservé. Les simulations ne sont pas
-enregistrées, et `clear_session_memory` l'oublie. `get_session_memory` et
-`winsight://state` montrent le même journal.
+Seul le lot démarré en dernier est conservé, et `clear_session_memory` l'oublie.
+Les simulations et les lots refusés avant leur première étape ne sont pas
+enregistrés : le journal est alors celui d'un lot précédent, vérifiez donc
+`startedAtUtc`. `get_session_memory` et `winsight://state` montrent le même
+journal.
 
 ### Outils macro
 
@@ -466,8 +468,9 @@ Quand le serveur dialogue avec son client par des tubes, l'application lancée n
 les reçoit pas : elle ne peut ni écrire dans le canal du protocole, ni le garder
 ouvert après la fin du serveur. Un programme console lancé ainsi n'a pas de
 fenêtre de console à lui, et ce qu'il affiche n'apparaît nulle part. Cela vaut
-aussi pour `cmd.exe` et `powershell.exe` lancés directement : passez par une
-application de terminal qui a sa propre fenêtre pour les voir.
+aussi pour `cmd.exe` et `powershell.exe` lancés directement : `launch_app` répond
+`window_timeout` et les laisse tourner s'ils n'ont pas fini d'ici là. Passez par
+une application de terminal qui a sa propre fenêtre pour les voir.
 
 ## `close_app`
 

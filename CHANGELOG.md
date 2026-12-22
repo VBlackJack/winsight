@@ -7,15 +7,17 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
 ### Added
 
 - `get_agent_state`, `get_session_memory` and `winsight://state` give `lastBatch`, the journal of the last `run_steps`, `replay_steps`, `run_verified_steps` or `run_app_profile`: how it ended (or `running`, with the steps done so far), which steps ran, and which one was interrupted. It is kept when the client cancelled the call or lost the answer, and holds no message, value or typed text.
-- With tracing on, a call that stopped because the client cancelled it leaves a line with `cancelled: true`, and a cancelled `run_steps` or `replay_steps` writes its replay file.
+- With tracing on, a call that ended as cancelled leaves a line with `cancelled: true`. A cancelled `run_steps` or `replay_steps` writes its replay file whenever a completed one would.
 
 ### Changed
 
-- `detect_webview2_endpoints` and the CDP tools read the system process table directly instead of querying WMI, which took 2 to 3 seconds per call on a machine with a thousand processes and had no time limit. When the process table cannot be read, the call fails instead of reporting that there is no endpoint.
-- SDK: `CdpKeyEventFactory.CreateSequence` returns an event of type `CdpKeyEventFactory.InsertText` for a character outside the basic multilingual plane, to be sent with `Input.insertText`, and throws `ArgumentException` on half a surrogate pair. `StepRunner.Run` throws `BatchCanceledException`, an `OperationCanceledException` that carries the steps already run, and a second overload tells an `IStepObserver` about each step. `BatchResult` has a new last member, `Cancelled`.
+- `detect_webview2_endpoints` and the CDP tools read the system process table directly instead of querying WMI, which took 1.8 to 2.9 seconds per call on a machine with about a thousand processes and had no time limit. When the process table cannot be read, the call fails instead of reporting that there is no endpoint.
+- SDK: `CdpKeyEventFactory.CreateSequence` returns an event of type `CdpKeyEventFactory.InsertText` for a character outside the basic multilingual plane, to be sent with `Input.insertText`, and throws `ArgumentException` on half a surrogate pair. When cancelled, `StepRunner.Run` throws `BatchCanceledException`, an `OperationCanceledException` that carries the steps already run, and a second overload tells an `IStepObserver` about each step. `BatchResult` has a new optional last member, `Cancelled`. `WebView2Detector.Detect` throws `Win32Exception` when the process table cannot be read.
 - A console program started by `launch_app` from a server that talks over pipes never has a console window of its own, and what it prints no longer reaches the client.
 
 ### Fixed
@@ -23,9 +25,9 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Applications started by `launch_app` received the pipes of the server: they could write into the protocol channel, and kept it open after the server had gone.
 - `type_into_webview` turned emoji and other characters outside the basic multilingual plane into replacement characters. Text holding half of a surrogate pair is refused before anything is typed.
 - An argument holding half of a surrogate pair made every tool answer with a bare protocol error. The call is now refused with `invalid_arguments` and a sentence that says why.
-- `type_into_webview` refused a text made only of newlines or tabs, although they are documented as Enter and Tab.
+- `type_into_webview` refused a text made only of spaces, newlines or tabs, although newlines and tabs are documented as Enter and Tab.
 - `type_into_webview` kept typing after the client had cancelled the call.
-- `run_verified_steps` and `run_app_profile` treated a cancellation during a step as a failed step: they observed the window again and reported `stopped`.
+- `run_verified_steps` and `run_app_profile` treated a cancellation during a step as a failed step and reported `stopped`, after a new observation of the window for `run_verified_steps`.
 
 ## [0.7.0] - 2026-12-22
 

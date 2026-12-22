@@ -230,9 +230,10 @@ cancelled the call or stopped waiting for the answer:
   never kept.
 - `tracePath`: the replay file, when one was written.
 
-Only the batch started last is kept. Dry runs are not recorded, and
-`clear_session_memory` forgets it. `get_session_memory` and `winsight://state`
-show the same journal.
+Only the batch started last is kept, and `clear_session_memory` forgets it. Dry
+runs and batches refused before their first step are not recorded: the journal
+is then the one of an earlier batch, so check `startedAtUtc`.
+`get_session_memory` and `winsight://state` show the same journal.
 
 ### Macro Tools
 
@@ -438,8 +439,9 @@ When the server talks to its client over pipes, the launched application does
 not receive them: it can neither write into the protocol channel nor keep it
 open after the server has gone. A console program started this way has no
 console window of its own, and what it prints is not shown anywhere. This
-includes `cmd.exe` and `powershell.exe` launched directly: use a terminal
-application with its own window to see them.
+includes `cmd.exe` and `powershell.exe` launched directly: `launch_app` answers
+`window_timeout` and leaves them running if they have not ended by then. Use a
+terminal application with its own window to see them.
 
 ## `close_app`
 
