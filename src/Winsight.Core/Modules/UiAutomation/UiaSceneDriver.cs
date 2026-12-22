@@ -19,10 +19,8 @@ using System.Security.Cryptography;
 using System.Text;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
-using FlaUI.Core.Input;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
-using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -159,8 +157,8 @@ public sealed class UiaSceneDriver : ISceneDriver
         }
         if (action.Action is "drag_to" or "right_click" or "double_click")
         {
-            if (!ValidatePoint(node, out string? error)) return OperationResult.Failure(error!);
-            if (action.Action == "drag_to" && !ValidatePoint(additional[0], out error)) return OperationResult.Failure(error!);
+            if (PointRefusal(automation, node, element) is { } refused) return refused;
+            if (action.Action == "drag_to" && PointRefusal(automation, additional[0], extras[0]) is { } dropRefused) return dropRefused;
         }
         FlaUI.Core.WindowsAPI.VirtualKeyShort[]? parsedChord = null;
         if (action.Action == "key_chord")
@@ -175,7 +173,7 @@ public sealed class UiaSceneDriver : ISceneDriver
             case "activate":
                 if (element.Patterns.Invoke.PatternOrDefault is { } invoke) invoke.Invoke();
                 else if (element.Patterns.Toggle.PatternOrDefault is { } toggle) toggle.Toggle();
-                else { if (!ValidatePoint(node, out string? error)) return OperationResult.Failure(error!); if (PointerDispatch.Click(Center(node), ClickStyle.Primary) is { } refused) return refused; }
+                else if (ClickNode(automation, node, element, ClickStyle.Primary) is { } refused) return refused;
                 break;
             case "set_value": element.Patterns.Value.Pattern.SetValue(action.Text!); break;
             case "select": element.Patterns.SelectionItem.Pattern.Select(); break;
@@ -196,23 +194,22 @@ public sealed class UiaSceneDriver : ISceneDriver
                 if (!element.Properties.HasKeyboardFocus.ValueOrDefault) return OperationResult.Failure("Focus was not acquired.");
                 if (FocusedElementReader.WebView2EvidenceFor(automation, element) is { Count: > 0 } liveEvidence) return OperationResult.Failure(ActionInvoker.WebView2InputRefusal("The target", liveEvidence, canOverride: false));
                 ActionInvoker.DispatchKeyboardChord(parsedChord!); break;
-            case "right_click": if (PointerDispatch.Click(Center(node), ClickStyle.RightClick) is { } rightRefused) return rightRefused; break;
-            case "double_click": if (PointerDispatch.Click(Center(node), ClickStyle.DoubleClick) is { } doubleRefused) return doubleRefused; break;
+            case "right_click": if (ClickNode(automation, node, element, ClickStyle.RightClick) is { } rightRefused) return rightRefused; break;
+            case "double_click": if (ClickNode(automation, node, element, ClickStyle.DoubleClick) is { } doubleRefused) return doubleRefused; break;
             case "drag_to":
                 Point from = Center(node); Point to = Center(additional[0]);
-                NativePointerDriver.Instance.MoveTo(from);
-                Thread.Sleep(DragSettleMs);
-                SyntheticInput.Send(() => Mouse.Down(MouseButton.Left));
-                try
+                List<Point> moves = new(DragSteps);
+                for (int i = 1; i <= DragSteps; i++)
                 {
-                    for (int i = 1; i <= DragSteps; i++)
-                    {
-                        NativePointerDriver.Instance.MoveTo(new Point(from.X + (to.X - from.X) * i / DragSteps, from.Y + (to.Y - from.Y) * i / DragSteps));
-                        Thread.Sleep(DragStepDelayMs);
-                    }
-                    Thread.Sleep(DragSettleMs);
+                    moves.Add(new Point(from.X + (to.X - from.X) * i / DragSteps, from.Y + (to.Y - from.Y) * i / DragSteps));
                 }
-                finally { SyntheticInput.Send(() => Mouse.Up(MouseButton.Left)); }
+                DragTiming timing = new(DragSettleMs, HoldMs: 0, DragStepDelayMs, DragSettleMs);
+                if (PointerDispatch.Guarded(
+                    () => PointRefusal(automation, node, element) ?? PointRefusal(automation, additional[0], extras[0]),
+                    revalidate => PointerDispatch.Drag(from, moves, timing, revalidate)) is { } dragRefused)
+                {
+                    return dragRefused;
+                }
                 break;
             default: return OperationResult.Failure("Unsupported action.");
         }
@@ -248,6 +245,19 @@ public sealed class UiaSceneDriver : ISceneDriver
     }
 
     private static Point Center(SceneElement node) => new(node.Bounds.Left + node.Bounds.Width / 2, node.Bounds.Top + node.Bounds.Height / 2);
-    private static bool ValidatePoint(SceneElement node, out string? error) => WindowGeometry.TryValidatePointRecipient(node.Window, Center(node).X, Center(node).Y, false, out error);
+
+    private static OperationResult? PointRefusal(UIA3Automation automation, SceneElement node, AutomationElement element) =>
+        WindowGeometry.TryValidate(node.Window, out string? error)
+            ? ElementPointer.Refusal(
+                node.Bounds.Width, node.Bounds.Height, Center(node),
+                ElementPointer.HostRoot(automation, element), node.Window.Handle)
+            : OperationResult.Failure(error!);
+
+    private static OperationResult? ClickNode(
+        UIA3Automation automation, SceneElement node, AutomationElement element, ClickStyle style) =>
+        PointerDispatch.Guarded(
+            () => PointRefusal(automation, node, element),
+            revalidate => PointerDispatch.Click(Center(node), style, revalidate: revalidate));
+
     private static string? Clip(string? value) => value?.Length > MaximumText ? value[..MaximumText] : value;
 }

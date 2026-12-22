@@ -371,5 +371,9 @@ public sealed class PointerDispatchTests
 
         public void Scroll(int notches, bool horizontal) =>
             Calls.Add($"{(horizontal ? "hscroll" : "scroll")} {notches}");
+
+        public void Down(MouseButton button) => Calls.Add($"down {button}");
+
+        public void Up(MouseButton button) => Calls.Add($"up {button}");
     }
 }

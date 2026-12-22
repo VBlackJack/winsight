@@ -35,6 +35,8 @@ public readonly record struct PointRecipient(long Recipient, uint RecipientProce
 /// </summary>
 public static class PointRecipientPolicy
 {
+    private const int MaxOwnerChainDepth = 16;
+
     /// <summary>True when input at the point reaches the target process and window.</summary>
     /// <param name="recipient">Facts about the window under the point.</param>
     /// <param name="targetProcessId">Process the input is meant for.</param>
@@ -54,5 +56,46 @@ public static class PointRecipientPolicy
         }
         // A foreign-process recipient is only a hosted surface when its root is a target window.
         return recipient.Root != 0 && recipient.RootProcessId == target && (allowOtherWindow || inTargetWindow);
+    }
+
+    /// <summary>
+    /// True when input aimed at an element reaches it: the root window under the
+    /// point is the root that hosts the element or the matched window of the
+    /// search, or is linked to one of them by the owner chain (a menu, popup or
+    /// dialog of that window, or the window that owns it). Every other window,
+    /// of the same process or not, is occlusion.
+    /// </summary>
+    /// <param name="recipientRoot">Root window under the point.</param>
+    /// <param name="hostRoot">Root window that really hosts the element; 0 when unknown.</param>
+    /// <param name="matchedWindow">Root of the window the search matched; 0 when unknown.</param>
+    /// <param name="ownerOf">Owner of a window, 0 when it has none.</param>
+    public static bool AcceptsForElement(long recipientRoot, long hostRoot, long matchedWindow, Func<long, long> ownerOf)
+    {
+        ArgumentNullException.ThrowIfNull(ownerOf);
+        return recipientRoot != 0 &&
+            (IsLinked(recipientRoot, hostRoot, ownerOf) || IsLinked(recipientRoot, matchedWindow, ownerOf));
+    }
+
+    /// <summary>True when the screen point lies on the virtual desktop.</summary>
+    public static bool IsOnDesktop(int x, int y, VirtualDesktopBounds desktop) =>
+        x >= desktop.Left && y >= desktop.Top &&
+        x < (long)desktop.Left + desktop.Width && y < (long)desktop.Top + desktop.Height;
+
+    private static bool IsLinked(long window, long target, Func<long, long> ownerOf) =>
+        target != 0 && (window == target || IsOwnedBy(window, target, ownerOf) || IsOwnedBy(target, window, ownerOf));
+
+    private static bool IsOwnedBy(long window, long owner, Func<long, long> ownerOf)
+    {
+        long current = ownerOf(window);
+        // Bounded: owner handles come from the system, and a cycle must not hang the call.
+        for (int depth = 0; current != 0 && depth < MaxOwnerChainDepth; depth++)
+        {
+            if (current == owner)
+            {
+                return true;
+            }
+            current = ownerOf(current);
+        }
+        return false;
     }
 }

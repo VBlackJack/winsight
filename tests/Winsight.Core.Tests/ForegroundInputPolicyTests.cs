@@ -150,5 +150,9 @@ public sealed class ForegroundInputPolicyTests
         public void DoubleClick(MouseButton button) { }
 
         public void Scroll(int notches, bool horizontal) { }
+
+        public void Down(MouseButton button) { }
+
+        public void Up(MouseButton button) { }
     }
 }

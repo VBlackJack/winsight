@@ -111,8 +111,6 @@ public sealed partial class SyntheticInputTests
             "PointerDiagnostics.cs",
             "PointerDispatch.cs",
             "ActionInvoker.cs",
-            "ActionInvoker.Pointer.cs",
-            "UiaSceneDriver.cs",
         };
         filesWithDispatch.Should().Contain(dispatching);
         bare.Should().BeEmpty();
@@ -123,7 +121,7 @@ public sealed partial class SyntheticInputTests
     {
         string core = Path.Combine(RepositoryRoot(), "src", "Winsight.Core", "Modules", "UiAutomation");
 
-        foreach (string file in new[] { "UiaSceneDriver.cs", "ActionInvoker.cs" })
+        foreach (string file in new[] { "UiaSceneDriver.cs", "ActionInvoker.cs", "PointerDispatch.cs" })
         {
             string code = CommentsAndStrings().Replace(File.ReadAllText(Path.Combine(core, file)), string.Empty);
 
@@ -131,7 +129,8 @@ public sealed partial class SyntheticInputTests
         }
     }
 
-    [GeneratedRegex(@"\bMouse\.MoveTo\s*\(|\bKeyboard\.Type\s*\(\s*text\s*\)")]
+    // Mouse.Click and Mouse.DoubleClick can sleep inside to avoid a double click.
+    [GeneratedRegex(@"\bMouse\.(MoveTo|Click|DoubleClick)\s*\(|\bKeyboard\.Type\s*\(\s*text\s*\)")]
     private static partial Regex LongDispatch();
 
     // The argument list of each helper call, found by matching parentheses.

@@ -87,11 +87,10 @@ public sealed partial class ActionInvoker
             {
                 case ClickStyle.DoubleClick:
                 case ClickStyle.RightClick:
-                    return PointerDispatch.Click(ClickablePoint(element), style, integrity: integrity)
-                        ?? OperationResult.Ok();
+                    return ClickElement(automation, element, search.Match!.WindowHandle, style, integrity);
 
                 default:
-                    return InvokePrimaryAction(element, integrity);
+                    return InvokePrimaryAction(automation, element, search.Match!.WindowHandle, integrity);
             }
         }
     }
@@ -440,7 +439,8 @@ public sealed partial class ActionInvoker
             });
     }
 
-    private static OperationResult InvokePrimaryAction(AutomationElement element, IntegrityComparison integrity)
+    private static OperationResult InvokePrimaryAction(
+        UIA3Automation automation, AutomationElement element, IntPtr matchedWindow, IntegrityComparison integrity)
     {
         FlaUI.Core.Patterns.IInvokePattern? invokePattern = element.Patterns.Invoke.PatternOrDefault;
         if (invokePattern is not null)
@@ -456,7 +456,24 @@ public sealed partial class ActionInvoker
             return OperationResult.Ok();
         }
 
-        return PointerDispatch.Click(ClickablePoint(element), ClickStyle.Primary, integrity: integrity)
+        return ClickElement(automation, element, matchedWindow, ClickStyle.Primary, integrity);
+    }
+
+    // A physical click goes to whatever is on top of the point, so the point is
+    // checked, unlike the pattern calls above, which reach a covered or minimized window.
+    private static OperationResult ClickElement(
+        UIA3Automation automation,
+        AutomationElement element,
+        IntPtr matchedWindow,
+        ClickStyle style,
+        IntegrityComparison integrity)
+    {
+        System.Drawing.Rectangle bounds = element.BoundingRectangle;
+        System.Drawing.Point point = bounds.IsEmpty ? default : ClickablePoint(element);
+        long hostRoot = ElementPointer.HostRoot(automation, element);
+        return PointerDispatch.Guarded(
+            () => ElementPointer.Refusal(bounds.Width, bounds.Height, point, hostRoot, matchedWindow.ToInt64()),
+            revalidate => PointerDispatch.Click(point, style, revalidate: revalidate, integrity: integrity))
             ?? OperationResult.Ok();
     }
 
