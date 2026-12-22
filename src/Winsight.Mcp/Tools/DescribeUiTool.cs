@@ -13,7 +13,7 @@
 // limitations under the License.
 
 using System.ComponentModel;
-using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
