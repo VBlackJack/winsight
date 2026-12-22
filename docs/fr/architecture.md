@@ -175,7 +175,10 @@ Encapsule FlaUI (UIA3):
 - `DesktopInputLease`: mutex à l'échelle de la session qui sérialise les
   saisies physiques entre les processus Winsight. Le bail le plus externe
   applique aussi la politique de priorité à l'utilisateur et enregistre sa
-  fenêtre d'injection dans le registre des saisies (voir UserActivity).
+  fenêtre d'injection dans le registre des saisies (voir UserActivity). Une
+  action `backgroundOnly` prend le bail sans saisie: même mutex et même refus
+  d'une session verrouillée, mais ni contrôle de priorité ni fenêtre d'injection,
+  car elle n'envoie rien.
 - `ElementStateReader`: construit des instantanés `ElementState` à partir des
   éléments localisés (l'oracle au niveau de l'interface derrière
   `get_element_state`).
@@ -446,7 +449,7 @@ signalent). `WINSIGHT_INPUT_HOOK=1` en ajoute un.
 - `UserActivityPolicy`: lit `WINSIGHT_YIELD_TO_USER_MS`; les outils qui
   modifient l'écran, les étapes `run_steps` et le bail de saisie le plus
   externe échouent avec `user_active` tant qu'une saisie humaine est plus
-  récente que le seuil.
+  récente que le seuil. Les actions `backgroundOnly` en sont exemptées.
 
 Limites connues: une saisie faite par une personne pendant une injection de
 Winsight est masquée par celle-ci, et une saisie injectée par un autre outil
@@ -521,6 +524,12 @@ La journalisation est forcée sur stderr: stdout est réservé au protocole MCP.
 - Chaque appel d'outil construit et libère sa propre instance
   `UIA3Automation`. Les outils restent ainsi sans état et on évite les
   surprises d'appartements COM entre requêtes MCP parallèles.
+- `UiaClient.Create` est le seul endroit qui en crée une, avec `AutoSetFocus`
+  désactivé. Sur une fenêtre WPF, le premier client du processus qui atteint la
+  fenêtre décide si les appels de patterns donnent le focus à leur cible: un seul
+  client au réglage par défaut, même en lecture seule, ferait déplacer le focus par
+  les actions en arrière-plan suivantes. Les actions ordinaires appellent
+  `UiaClient.FocusBeforePattern` juste avant l'appel du pattern.
 - Le `DataTarget` de CLRMD a de même une portée limitée à l'appel.
   L'attachement se fait sans suspension (`suspend: false`) pour éviter les
   problèmes d'interaction avec le GC sur .NET 9 / .NET 10.
@@ -621,7 +630,7 @@ réparables de haut niveau partagent la même forme de données: `code`, `cause`
 | Type/champ introuvable dans le tas        | `OperationResult.Failure(...)`                        |
 | Incompatibilité d'architecture / d'élévation | L'attachement CLRMD lève une exception; ToolSafety l'encapsule en `OperationResult.Failure(message)` et l'hôte reste actif |
 | Toute autre exception non gérée dans un outil | ToolSafety l'encapsule en `OperationResult.Failure(message)`, journalise la pile complète sur stderr, rend la main à l'appelant |
-| Une personne a utilisé le bureau plus récemment que `WINSIGHT_YIELD_TO_USER_MS` | `user_active: ...`, rien n'est envoyé |
+| Une personne a utilisé le bureau plus récemment que `WINSIGHT_YIELD_TO_USER_MS`, et l'action n'est pas `backgroundOnly` | `user_active: ...`, rien n'est envoyé |
 | Le premier plan a changé entre deux étapes de `run_steps` | Le lot s'arrête avec `foreground_changed` et `foregroundChanged: true` |
 | Le pointeur a bougé pendant une stabilisation | `cursor_moved: ...`, l'appui, la molette ou le maintien n'est pas envoyé |
 | Outil de presse-papiers sans `WINSIGHT_ALLOW_CLIPBOARD` | `clipboard_disabled: ...` |

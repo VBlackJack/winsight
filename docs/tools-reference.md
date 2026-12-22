@@ -351,7 +351,9 @@ input excluded, or until the full `timeoutMs` elapses. Read-only.
 `get_user_activity` snapshot and `waitedMs` is the full end-to-end wait
 duration. On timeout the call fails with `timed_out` and the same data. After a
 `user_active` refusal, call `wait_for_user_idle` with a real timeout (for
-example `idleMs=3000, timeoutMs=30000`), then `observe_scene`, then act.
+example `idleMs=3000, timeoutMs=30000`), then `observe_scene`, then act. An
+`act_verified` action that needs neither mouse, keyboard nor focus can run
+meanwhile with [`backgroundOnly=true`](verified-control.md).
 
 Cancellation and [the call cap](#cancellation-and-call-cap) apply.
 
@@ -1113,7 +1115,8 @@ are strict: when several items match, the call fails and lists them. An exact
 | `Tab`                  | Tab item select                                 |
 | anything else          | Descendant search for a SelectionItem element   |
 
-On a missing item, the error lists the available item names.
+On a missing item, the error lists the available item names and an opened
+`ComboBox` list is closed again.
 
 **Returns**: an `OperationResult` whose `data.selectedName` is the full name of
 the selected item.
@@ -2284,7 +2287,7 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `inputHookWarning` | `get_user_activity` (`diagnostics`) | Present when `WINSIGHT_INPUT_HOOK=1` failed to install, stalled, or was silently removed by Windows (`LowLevelHooksTimeout`), paired with `inputHookActive=false`. |
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Opt-in jiggler filter (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, default `15` px, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, default `25`%): regular small mouse-only moves do not reset `humanIdleMs`, and the learned period persists across Winsight and human interruptions. A lightweight background sampler (`WINSIGHT_ACTIVITY_SAMPLE_MS`, default `250` ms, `0` disables) feeds the detector and `recentInputs` between tool calls. |
 | `session_locked` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | Refuses UI input while `sessionLocked` is `true`; read-only tools keep working. When a tool is refused before acting, `data` is `{ code, source }`. |
-| `user_active` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS`. When a tool is refused before acting, `data` is `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` being `wait_for_user_idle`. |
+| `user_active` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS`. `backgroundOnly=true` actions are exempt. When a tool is refused before acting, `data` is `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` being `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Present when a stub launcher or app execution alias exited with code `0` and handed off to a new top-level window in another process. |
 | `handoff_unconfirmed` | `launch_app` | The started process exited with code `0` and no new window could be tied to the application. Do not relaunch: pick a process from `candidates` with `set_target`. |
 

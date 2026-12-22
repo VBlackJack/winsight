@@ -11,8 +11,8 @@ Windows en cours de développement, au-delà de ce que permet UI Automation seul
 
 ## Démarrer en 60 secondes
 
-**Recommandé:** téléchargez `Winsight-Setup-0.8.1-win-x64.exe` depuis
-[v0.8.1](https://github.com/VBlackJack/winsight/releases/tag/v0.8.1) et suivez
+**Recommandé:** téléchargez `Winsight-Setup-0.8.2-win-x64.exe` depuis
+[v0.8.2](https://github.com/VBlackJack/winsight/releases/tag/v0.8.2) et suivez
 l'assistant. Sélectionnez **Codex, Claude Desktop, Claude Code et/ou Gemini CLI**,
 puis redémarrez-les. Aucune commande en terminal ni aucune installation de .NET
 n'est nécessaire. Les clients eux-mêmes doivent déjà être installés. Lors d'une
@@ -21,14 +21,14 @@ d'exécution. Redémarrez ensuite les applications clientes qui les ont lancés.
 l'installation signale encore un fichier utilisé, fermez ces applications et
 choisissez **Recommencer**. Consultez le [guide d'installation](docs/installation.html).
 
-Pour la version portable Windows x64, téléchargez `winsight-0.8.1-win-x64.zip` et
-`SHA256SUMS.txt` depuis [v0.8.1](https://github.com/VBlackJack/winsight/releases/tag/v0.8.1).
+Pour la version portable Windows x64, téléchargez `winsight-0.8.2-win-x64.zip` et
+`SHA256SUMS.txt` depuis [v0.8.2](https://github.com/VBlackJack/winsight/releases/tag/v0.8.2).
 Vérifiez l'archive avec `Get-FileHash -Algorithm SHA256`, extrayez-la, puis
 déclarez le chemin absolu de `winsight-mcp.exe` comme commande stdio de votre
 client MCP. L'archive inclut le runtime .NET; aucune installation de SDK n'est
 requise. Les poids des modèles de vision et les identifiants d'API se
 configurent séparément. Consultez les
-[notes de version](docs/fr/release-notes/v0.8.1.md) pour la configuration et les
+[notes de version](docs/fr/release-notes/v0.8.2.md) pour la configuration et les
 limites de validation.
 
 Pour compiler depuis les sources:
@@ -486,7 +486,7 @@ Garde-fous facultatifs:
 | `WINSIGHT_ALLOWED_EXECUTABLES` | Liste d'autorisation, séparée par virgules ou points-virgules, des chemins d'exécutables pour `launch_app` |
 | `WINSIGHT_DRY_RUN` | `1`/`true`/`yes` bloque les outils qui modifient l'état et les écritures de captures de `run_steps`, et renvoie ce qui aurait été exécuté |
 | `WINSIGHT_ALLOW_CLIPBOARD` | `1`/`true`/`yes` active les outils de presse-papiers et `type_keys mode=paste`; désactivé par défaut car le presse-papiers peut contenir des secrets |
-| `WINSIGHT_YIELD_TO_USER_MS` | Millisecondes: toute action qui modifie l'écran échoue avec `user_active` tant qu'une saisie humaine est plus récente que cette durée. Non défini ou `0` le désactive |
+| `WINSIGHT_YIELD_TO_USER_MS` | Millisecondes: toute action qui modifie l'écran échoue avec `user_active` tant qu'une saisie humaine est plus récente que cette durée, sauf les actions `backgroundOnly`, qui n'envoient aucune saisie. Non défini ou `0` le désactive |
 | `WINSIGHT_MAX_CALL_MS` | Millisecondes, 1000 ou plus: les outils d'attente répondent `call_capped` à cette limite, et `run_steps` l'utilise comme budget par défaut, pour qu'un client qui limite la durée des requêtes reçoive quand même une réponse. Non défini ou `0` le désactive |
 | `WINSIGHT_TRACE` / `WINSIGHT_TRACE_DIR` | Écrire les traces JSONL des outils et les artefacts de relecture de `run_steps` |
 

@@ -15,6 +15,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
@@ -63,7 +64,7 @@ public sealed partial class ActionInvoker
         using DesktopInputLease desktopLease = DesktopInputLease.Acquire();
         lock (DesktopInputGate)
         {
-            using UIA3Automation automation = new();
+            using UIA3Automation automation = UiaClient.Create();
             ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
             if (!search.Found)
             {
@@ -76,7 +77,7 @@ public sealed partial class ActionInvoker
 
             try
             {
-                return SelectIn(container, matcher);
+                return SelectIn(container, matcher, UiaClient.FocusBeforePattern);
             }
             catch (COMException ex)
             {
@@ -86,29 +87,54 @@ public sealed partial class ActionInvoker
         }
     }
 
+    /// <summary>
+    /// True for a drop-down list that FlaUI closes with a real click: an editable
+    /// WinForms one. The framework's own lists never offer <c>select_item</c> to the
+    /// scene driver, but a third-party control may.
+    /// </summary>
+    internal static bool ClosesByClick(AutomationElement container) =>
+        container.Properties.ControlType.ValueOrDefault == FlaUIControlType.ComboBox &&
+        container.FrameworkType == FrameworkType.WinForms &&
+        container.AsComboBox().IsEditable;
 
-    internal static OperationResult SelectPinnedItem(AutomationElement container, string itemName) =>
-        SelectIn(container, ItemNameMatcher.Exact(itemName));
+    /// <param name="container">The located container.</param>
+    /// <param name="itemName">The exact name of the item.</param>
+    /// <param name="focus">Called on the element that receives the pattern call, just before it; does nothing for a background-only action.</param>
+    internal static OperationResult SelectPinnedItem(
+        AutomationElement container, string itemName, Action<AutomationElement> focus) =>
+        SelectIn(container, ItemNameMatcher.Exact(itemName), focus);
 
-    private static OperationResult SelectIn(AutomationElement container, ItemNameMatcher matcher) =>
+    private static OperationResult SelectIn(
+        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus) =>
         container.Properties.ControlType.ValueOrDefault.ToString() switch
         {
-            "ComboBox" => SelectInComboBox(container, matcher),
-            "List" => SelectInListBox(container, matcher),
-            "Tab" => SelectTabItem(container, matcher),
-            _ => SelectDescendantItem(container, matcher),
+            "ComboBox" => SelectInComboBox(container, matcher, focus),
+            "List" => SelectInListBox(container, matcher, focus),
+            "Tab" => SelectTabItem(container, matcher, focus),
+            _ => SelectDescendantItem(container, matcher, focus),
         };
 
-    private static OperationResult SelectInComboBox(AutomationElement container, ItemNameMatcher matcher)
+    private static OperationResult SelectInComboBox(
+        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus)
     {
         ComboBox comboBox = container.AsComboBox();
+        focus(container);
         if (matcher.ExactName is { } exact)
         {
             ComboBoxItem? selected = comboBox.Select(exact);
             if (selected is null)
             {
-                return OperationResult.Failure(
-                    $"Item \"{exact}\" not found in ComboBox. Available items: {DescribeItems(comboBox.Items.Select(i => i.Text))}");
+                string available = DescribeItems(comboBox.Items.Select(i => i.Text));
+                try
+                {
+                    comboBox.Collapse();
+                }
+                catch (Exception ex) when (ex is NullReferenceException || SafeUiaProperties.IsIgnorableUiaException(ex))
+                {
+                    // Best effort: FlaUI expects an open button that some WinForms lists lack,
+                    // and the caller needs the available items more than a closed list.
+                }
+                return OperationResult.Failure($"Item \"{exact}\" not found in ComboBox. Available items: {available}");
             }
             // Collapse the dropdown so the popup does not linger over the UI.
             comboBox.Collapse();
@@ -127,23 +153,36 @@ public sealed partial class ActionInvoker
         }
     }
 
-    private static OperationResult SelectInListBox(AutomationElement container, ItemNameMatcher matcher)
+    private static OperationResult SelectInListBox(
+        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus)
     {
         ListBox listBox = container.AsListBox();
         if (matcher.ExactName is { } exact)
         {
-            ListBoxItem? selected = listBox.Select(exact);
-            if (selected is null)
+            // The displayed text first, then the accessible name, which can differ for a templated
+            // item: the order of FlaUI's ListBox.Select, which cannot focus the item before selecting it.
+            ListBoxItem? target = listBox.Items.FirstOrDefault(
+                    i => string.Equals(i.Text, exact, StringComparison.Ordinal))
+                ?? container.Patterns.ItemContainer.PatternOrDefault?.FindItemByProperty(
+                    null, container.Automation.PropertyLibrary.Element.Name, exact)?.AsListBoxItem();
+            if (target is null)
             {
                 return OperationResult.Failure(
                     $"Item \"{exact}\" not found in ListBox. Available items: {DescribeItems(listBox.Items.Select(i => i.Text))}");
             }
+            focus(target);
+            target.Select();
             return OperationResult.OkWith(new SelectItemResult(exact));
         }
-        return SelectSingle(listBox.Items, i => i.Text, matcher, "ListBox", item => item.Select());
+        return SelectSingle(listBox.Items, i => i.Text, matcher, "ListBox", item =>
+        {
+            focus(item);
+            item.Select();
+        });
     }
 
-    private static OperationResult SelectTabItem(AutomationElement container, ItemNameMatcher matcher)
+    private static OperationResult SelectTabItem(
+        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus)
     {
         Tab tab = container.AsTab();
         TabItem[] tabItems = tab.TabItems;
@@ -156,14 +195,21 @@ public sealed partial class ActionInvoker
                 return OperationResult.Failure(
                     $"Tab item \"{exact}\" not found. Available items: {DescribeItems(tabItems.Select(t => t.Properties.Name.ValueOrDefault ?? string.Empty))}");
             }
+            // FlaUI makes no call for a tab that is already selected, so the focus stays too.
+            if (!target.IsSelected) focus(target);
             tab.SelectTabItem(exact);
             return OperationResult.OkWith(new SelectItemResult(exact));
         }
         return SelectSingle(
-            tabItems, t => t.Properties.Name.ValueOrDefault ?? string.Empty, matcher, "Tab", item => item.Select());
+            tabItems, t => t.Properties.Name.ValueOrDefault ?? string.Empty, matcher, "Tab", item =>
+            {
+                focus(item);
+                item.Select();
+            });
     }
 
-    private static OperationResult SelectDescendantItem(AutomationElement container, ItemNameMatcher matcher)
+    private static OperationResult SelectDescendantItem(
+        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus)
     {
         List<(AutomationElement Element, string Name)> matches = new();
         Queue<AutomationElement> queue = new();
@@ -183,6 +229,7 @@ public sealed partial class ActionInvoker
             {
                 if (matcher.ExactName is not null)
                 {
+                    focus(current);
                     current.Patterns.SelectionItem.Pattern.Select();
                     return OperationResult.OkWith(new SelectItemResult(name!));
                 }
@@ -195,6 +242,7 @@ public sealed partial class ActionInvoker
         }
         if (matches.Count == 1)
         {
+            focus(matches[0].Element);
             matches[0].Element.Patterns.SelectionItem.Pattern.Select();
             return OperationResult.OkWith(new SelectItemResult(matches[0].Name));
         }

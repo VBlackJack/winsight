@@ -34,7 +34,7 @@ public sealed class ElementStateReader
     /// <summary><see cref="Read"/> with what the lookup established, to decide absence.</summary>
     public ElementProbe Probe(int processId, ElementLocator locator, string? windowTitle = null)
     {
-        using UIA3Automation automation = new();
+        using UIA3Automation automation = UiaClient.Create();
         ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
         OperationResult result = search.Found
             ? OperationResult.OkWith(BuildState(search.Match!))

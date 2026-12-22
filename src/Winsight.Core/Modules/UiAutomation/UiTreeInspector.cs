@@ -55,7 +55,7 @@ public sealed class UiTreeInspector
                 $"maxDepth must be between 0 and {MaxAllowedDepth}.");
         }
 
-        using UIA3Automation automation = new();
+        using UIA3Automation automation = UiaClient.Create();
         IReadOnlyList<WindowRoot> windows =
             ElementFinder.ResolveWindows(automation, processId, windowTitle);
 

@@ -51,6 +51,18 @@ public class FileDialogSelectorTests
         data.Method.Should().Be(FileDialogSelector.BackgroundMethod);
         data.WindowHandle.Should().Be(Dialog);
         driver.Calls.Should().Equal("set", "invoke");
+        driver.CallsTakingFocus.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Focused_route_gives_the_focus_to_the_controls_it_uses()
+    {
+        FakeDriver driver = new() { InvokeFailures = 1 };
+
+        Select(driver).Success.Should().BeTrue();
+
+        driver.Calls.Should().Equal("set", "invoke", "focus", "set", "invoke");
+        driver.CallsTakingFocus.Should().Equal("set", "invoke");
     }
 
     [Fact]
@@ -283,6 +295,7 @@ public class FileDialogSelectorTests
         public bool ControlFocusFails { get; init; }
         public int ForegroundChecksBeforeLoss { get; init; } = int.MaxValue;
         public List<string> Calls { get; } = [];
+        public List<string> CallsTakingFocus { get; } = [];
         public string Typed { get; private set; } = string.Empty;
 
         public IReadOnlyList<WindowDescriptor> ListWindows(int processId)
@@ -316,18 +329,20 @@ public class FileDialogSelectorTests
 
         public IFileDialogControl? FindConfirmButton(long windowHandle) => new Control();
 
-        public bool TrySetValue(IFileDialogControl control, string value)
+        public bool TrySetValue(IFileDialogControl control, string value, bool takeFocus)
         {
             Calls.Add("set");
+            if (takeFocus) CallsTakingFocus.Add("set");
             if (!ValueSetFails) _value = value;
             return true;
         }
 
         public string? ReadValue(IFileDialogControl control) => _value;
 
-        public bool TryInvoke(IFileDialogControl control)
+        public bool TryInvoke(IFileDialogControl control, bool takeFocus)
         {
             Calls.Add("invoke");
+            if (takeFocus) CallsTakingFocus.Add("invoke");
             if (InvokeFailures-- > 0) return false;
             _promptOpen = PromptOnInvoke;
             _transientListings = TransientWindowListings;

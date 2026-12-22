@@ -39,7 +39,7 @@ public sealed class FocusedElementReader
     /// <summary>Describe the focused element relative to the target process.</summary>
     public OperationResult Read(int processId)
     {
-        using UIA3Automation automation = new();
+        using UIA3Automation automation = UiaClient.Create();
         FocusedElementInfo? info = ReadFocus(automation, processId);
         return info is null
             ? OperationResult.Failure("No element owns keyboard focus (the desktop or a secure surface may be focused).")

@@ -155,7 +155,9 @@ Wraps FlaUI (UIA3):
 - `DesktopInputLease`: session-wide mutex that serializes physical input
   across Winsight processes. The outermost lease also enforces the
   yield-to-user policy and records its injection window in the input ledger
-  (see UserActivity).
+  (see UserActivity). A `backgroundOnly` action takes the lease without input:
+  same mutex and same refusal of a locked session, but no yield check and no
+  injection window, because it sends nothing.
 - `ElementStateReader`: builds `ElementState` snapshots from located
   elements (the UI-level oracle behind `get_element_state`).
 - `AssertionEvaluator`: pure operator evaluation (equals/contains/greater_than/
@@ -389,6 +391,7 @@ low-level hook (which endpoint products flag). `WINSIGHT_INPUT_HOOK=1` adds one.
 - `UserActivityPolicy`: reads `WINSIGHT_YIELD_TO_USER_MS`; screen-changing
   tools, `run_steps` steps and the outermost input lease fail with
   `user_active` while a human input is more recent than the threshold.
+  `backgroundOnly` actions are exempt.
 
 Known limits: a person's input made during a Winsight injection is masked by
 it, and input injected by another tool counts as human.
@@ -455,6 +458,11 @@ Logging is forced to stderr: stdout is reserved for the MCP protocol.
 - Each tool call constructs and disposes its own `UIA3Automation` instance.
   This keeps tools stateless and avoids COM apartment surprises across
   parallel MCP requests.
+- `UiaClient.Create` is the only place that creates one, with `AutoSetFocus` off.
+  On a WPF window, the first client of the process that reaches the window decides
+  whether pattern calls focus their target, so one client with the default setting,
+  even a read-only one, would make later background actions move the focus.
+  Ordinary actions call `UiaClient.FocusBeforePattern` just before the pattern call.
 - CLRMD's `DataTarget` is similarly scoped per call. Attach is non-suspending
   (`suspend: false`) to avoid GC interaction issues on .NET 9 / .NET 10.
 
@@ -545,7 +553,7 @@ persisted to disk. Repairable high-level failures share the same data shape:
 | Type/field not found in heap              | `OperationResult.Failure(...)`                        |
 | Architecture / elevation mismatch         | CLRMD attach throws; ToolSafety wraps it as `OperationResult.Failure(message)` and the host stays up |
 | Any other unhandled exception in a tool   | ToolSafety wraps it as `OperationResult.Failure(message)`, stderr-logs the full stack, returns to caller |
-| A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS` | `user_active: ...`, nothing is sent |
+| A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS`, and the action is not `backgroundOnly` | `user_active: ...`, nothing is sent |
 | The foreground moved between `run_steps` steps | The batch stops with `foreground_changed` and `foregroundChanged: true` |
 | The pointer moved during a settle         | `cursor_moved: ...`, the press, wheel or hold is not sent |
 | Clipboard tool without `WINSIGHT_ALLOW_CLIPBOARD` | `clipboard_disabled: ...` |

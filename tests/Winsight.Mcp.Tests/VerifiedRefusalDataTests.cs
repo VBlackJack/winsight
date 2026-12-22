@@ -44,8 +44,15 @@ public sealed class VerifiedRefusalDataTests
                 [new WindowDescriptor(processId, 42, "App", "app", true, 0, 0, 800, 600)], [button], false, "uia");
         }
 
-        public OperationResult Act(SceneElement node, SceneAction action, IReadOnlyList<SceneElement> additional, Action beforeDispatch) =>
-            OperationResult.Failure("the refusal must come before the dispatch");
+        public OperationResult Act(SceneElement node, SceneAction action, IReadOnlyList<SceneElement> additional, Action beforeDispatch)
+        {
+            if (!action.BackgroundOnly)
+            {
+                return OperationResult.Failure("the refusal must come before the dispatch");
+            }
+            beforeDispatch();
+            return OperationResult.Ok();
+        }
     }
 
     [Theory]
@@ -77,6 +84,27 @@ public sealed class VerifiedRefusalDataTests
 
         AssertRefusal(json, locked ? "error" : "message", locked);
         reads().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_background_action_is_dispatched_while_a_person_is_active()
+    {
+        (SceneStore store, Func<int> reads) = Arrange(locked: false);
+        SceneStore.Entry entry = VerifiedSceneTool.Capture(store, Environment.ProcessId, title: null);
+        SceneAction request = new(entry.Id, "e1", "activate", Expectation(), TimeoutMs: 1, BackgroundOnly: true);
+        VerifiedBatchStep step = new(new ElementLocator(Name: ButtonName), "activate", Expectation(), TimeoutMs: 1);
+
+        string single = await VerifiedSceneTool.Execute(store, request, TestContext.Current.CancellationToken);
+        string batch = await VerifiedBatchTool.RunVerifiedSteps(
+            store, new SessionTarget(), [step], processId: Environment.ProcessId, backgroundOnly: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        // Only the dispatch matters here: the fake desktop has no window to confirm the result on.
+        using JsonDocument one = JsonDocument.Parse(single);
+        one.RootElement.GetProperty("dispatched").GetBoolean().Should().BeTrue(single);
+        using JsonDocument steps = JsonDocument.Parse(batch);
+        steps.RootElement.GetProperty("results")[0].GetProperty("dispatched").GetBoolean().Should().BeTrue(batch);
+        reads().Should().Be(0);
     }
 
     private static SceneExpectation Expectation() => new("exists", Locator: new ElementLocator(Name: ButtonName));

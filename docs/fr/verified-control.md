@@ -234,11 +234,14 @@ ne garantit pas toutes les exécutions futures.
   boîtes Windows `#32770` (Ouvrir/Enregistrer), saisit le chemin, valide et
   vérifie la fermeture.
 - **Exécution en arrière-plan (`backgroundOnly=true`)** : sur `act_verified` et
-  `run_verified_steps`, restreint l'exécution aux patterns UIA sans vol de focus
-  ni souris (`Invoke`, `Toggle`, `SetValue`, `Select`, `Expand`, `Collapse`,
-  `Scroll`). Ne lève pas le refus réglé par `WINSIGHT_YIELD_TO_USER_MS`: tant
-  qu'une personne est active, une action native répond `blocked` avec `user_active`
-  dans son message.
+  `run_verified_steps`, restreint l'exécution aux patterns UIA qui n'envoient ni
+  souris ni clavier et laissent le focus où il est (`Invoke`, `Toggle`,
+  `SetValue`, `Select`, `Expand`, `Collapse`, `Scroll`). Ces actions s'exécutent
+  même quand une personne est active: elles ne sont pas soumises à
+  `WINSIGHT_YIELD_TO_USER_MS`. Une session verrouillée les refuse toujours.
+  L'application peut encore réagir d'elle-même, par exemple en ouvrant une boîte de
+  dialogue ou, quand `select_item` ouvre une liste déroulante WPF ou qu'un onglet
+  WinForms change, en déplaçant le focus dans sa fenêtre: éviter celle dans laquelle la personne travaille.
 - **Cibles nommées multi-apps (`set_target` + `switch_target`)** : associer des
   alias courts à plusieurs processus dans une session et basculer sans manipuler
   de PIDs bruts.

@@ -50,7 +50,7 @@ public static class VerifiedBatchTool
         int? processId = null,
         [Description("Validate all steps without dispatching any input.")]
         bool dryRun = false,
-        [Description("Only allow background-safe UIA patterns (no focus/mouse/keyboard stealing); bypasses user_active yield checks.")]
+        [Description("Only allow background-safe UIA patterns (no focus/mouse/keyboard stealing); runs while a person is active, never while the session is locked.")]
         bool backgroundOnly = false,
         IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)

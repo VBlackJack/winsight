@@ -375,6 +375,8 @@ instantané de `get_user_activity` et `waitedMs` la durée totale d'attente. En
 cas d'expiration, l'appel échoue avec `timed_out` et les mêmes données. Après
 un refus `user_active`, appelez `wait_for_user_idle` avec un vrai délai (par
 exemple `idleMs=3000, timeoutMs=30000`), puis `observe_scene`, puis agissez.
+Une action `act_verified` qui n'a besoin ni de souris, ni de clavier, ni du focus
+peut s'exécuter entre-temps avec [`backgroundOnly=true`](verified-control.md).
 
 L'annulation et [le plafond d'appel](#annulation-et-plafond-dappel)
 s'appliquent.
@@ -1185,7 +1187,8 @@ correspondance.
 | `Tab`                         | Sélection de l'élément d'onglet                 |
 | tout autre type               | Recherche d'un descendant SelectionItem         |
 
-Si l'élément est introuvable, l'erreur liste les noms des éléments disponibles.
+Si l'élément est introuvable, l'erreur liste les noms des éléments disponibles et
+la liste `ComboBox` ouverte est refermée.
 
 **Renvoie**: un `OperationResult` dont `data.selectedName` est le nom complet
 de l'élément sélectionné.
@@ -2431,7 +2434,7 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `inputHookWarning` | `get_user_activity` (`diagnostics`) | Présent quand `WINSIGHT_INPUT_HOOK=1` n'a pas pu s'installer, s'est bloqué ou a été retiré silencieusement par Windows (`LowLevelHooksTimeout`), accompagné de `inputHookActive=false`. |
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Filtre anti-jiggler optionnel (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, `15` px par défaut, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, `25`% par défaut): les petits déplacements souris réguliers ne réinitialisent pas `humanIdleMs` et la période apprise est conservée après les interruptions Winsight ou humaines. Un échantillonneur léger en arrière-plan (`WINSIGHT_ACTIVITY_SAMPLE_MS`, `250` ms par défaut, `0` désactive) alimente le détecteur et `recentInputs` entre les appels d'outils. |
 | `session_locked` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Refuse les entrées UI tant que `sessionLocked` vaut `true`; les outils en lecture seule restent disponibles. Quand un outil est refusé avant d'agir, `data` vaut `{ code, source }`. |
-| `user_active` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Une personne a utilisé le bureau plus récemment que `WINSIGHT_YIELD_TO_USER_MS`. Quand un outil est refusé avant d'agir, `data` vaut `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` valant `wait_for_user_idle`. |
+| `user_active` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Une personne a utilisé le bureau plus récemment que `WINSIGHT_YIELD_TO_USER_MS`. Les actions `backgroundOnly=true` en sont exemptées. Quand un outil est refusé avant d'agir, `data` vaut `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` valant `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Présent lorsqu'un lanceur relais ou alias d'exécution quitte avec le code `0` et passe la main à une nouvelle fenêtre de premier niveau dans un autre processus. |
 | `handoff_unconfirmed` | `launch_app` | Le processus démarré a quitté avec le code `0` et aucune nouvelle fenêtre n'a pu être rattachée à l'application. Ne relancez pas : choisissez un processus de `candidates` avec `set_target`. |
 

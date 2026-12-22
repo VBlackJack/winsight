@@ -21,22 +21,59 @@ namespace Winsight.Core.Modules.UiAutomation;
 /// Cross-process arbitration within the interactive Windows session; sync and
 /// reentrant. The outermost lease also enforces the yield-to-user policy and
 /// records its injection window in the session input ledger, so every
-/// Winsight process can tell its own input from a human's.
+/// Winsight process can tell its own input from a human's. A lease taken by
+/// <see cref="AcquireWithoutInput"/> does neither, because its holder sends nothing.
 /// </summary>
 public sealed class DesktopInputLease : IDisposable
 {
     private const int DefaultWaitMs = 1000;
     [ThreadStatic] private static int _depth;
+    [ThreadStatic] private static bool _withoutInput;
     private readonly Mutex? _mutex;
+    private readonly Action? _endInjection;
     private bool _disposed;
 
-    private DesktopInputLease(Mutex? mutex) => _mutex = mutex;
+    private DesktopInputLease(Mutex? mutex, Action? endInjection = null)
+    {
+        _mutex = mutex;
+        _endInjection = endInjection;
+    }
 
-    public static DesktopInputLease Acquire(int timeoutMs = DefaultWaitMs)
+    /// <summary>The desktop state a lease depends on; replaced in tests.</summary>
+    internal sealed record Services(Func<string?> CheckSessionLocked, Func<string?> BeginInjection, Action EndInjection)
+    {
+        // Sample before marking the injection, so the input that preceded it
+        // is recorded as human even when the yield policy is off.
+        public static readonly Services Default = new(
+            UserActivityPolicy.CheckSessionLocked,
+            () => UserActivityMonitor.BeginSessionInjection(
+                humanIdleMs => UserActivityPolicy.CheckYield(UserActivityPolicy.YieldToUserMs, () => humanIdleMs)),
+            () => InputLedger.MarkInjectionEnd(UserActivityMonitor.TickNow()));
+    }
+
+    /// <summary>Lease for an action that may send mouse or keyboard input.</summary>
+    public static DesktopInputLease Acquire(int timeoutMs = DefaultWaitMs) =>
+        Acquire(timeoutMs, sendsInput: true, Services.Default);
+
+    /// <summary>
+    /// Lease for an action that sends no mouse or keyboard input. It still excludes
+    /// other Winsight processes and refuses a locked session, but a person using the
+    /// desktop does not stop it. It leaves the input ledger alone: an injection
+    /// window would make the person's own input read as Winsight's.
+    /// </summary>
+    public static DesktopInputLease AcquireWithoutInput(int timeoutMs = DefaultWaitMs) =>
+        Acquire(timeoutMs, sendsInput: false, Services.Default);
+
+    internal static DesktopInputLease Acquire(int timeoutMs, bool sendsInput, Services services)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(timeoutMs);
         if (_depth > 0)
         {
+            if (sendsInput && _withoutInput)
+            {
+                // The outer lease never checked whether a person is active.
+                throw new InvalidOperationException("Input cannot be sent under a desktop lease taken without input.");
+            }
             _depth++;
             return new DesktopInputLease(null);
         }
@@ -55,13 +92,10 @@ public sealed class DesktopInputLease : IDisposable
         try
         {
             // Refuse immediately when the Windows desktop session is locked.
-            refusal = UserActivityPolicy.CheckSessionLocked();
-            if (refusal is null)
+            refusal = services.CheckSessionLocked();
+            if (refusal is null && sendsInput)
             {
-                // Sample before marking the injection, so the input that preceded it
-                // is recorded as human even when the yield policy is off.
-                refusal = UserActivityMonitor.BeginSessionInjection(
-                    humanIdleMs => UserActivityPolicy.CheckYield(UserActivityPolicy.YieldToUserMs, () => humanIdleMs));
+                refusal = services.BeginInjection();
             }
         }
         catch
@@ -77,7 +111,8 @@ public sealed class DesktopInputLease : IDisposable
             throw new InvalidOperationException(refusal);
         }
         _depth = 1;
-        return new DesktopInputLease(mutex);
+        _withoutInput = !sendsInput;
+        return new DesktopInputLease(mutex, sendsInput ? services.EndInjection : null);
     }
 
     public void Dispose()
@@ -87,7 +122,8 @@ public sealed class DesktopInputLease : IDisposable
         _depth--;
         if (_mutex is not null)
         {
-            InputLedger.MarkInjectionEnd(UserActivityMonitor.TickNow());
+            _withoutInput = false;
+            _endInjection?.Invoke();
             _mutex.ReleaseMutex();
             _mutex.Dispose();
         }

@@ -73,7 +73,7 @@ public sealed class ElementWaiter
         Regex? namePattern = condition == WaitCondition.NameMatches ? NamePattern(expectedValue!) : null;
         WaitExpectation expectation = new(expectedValue, namePattern, expectedCount, childControlType);
 
-        using UIA3Automation? automation = _probe is null ? new UIA3Automation() : null;
+        using UIA3Automation? automation = _probe is null ? UiaClient.Create() : null;
         Stopwatch stopwatch = Stopwatch.StartNew();
         ElementStateStabilityTracker stabilityTracker = new();
         bool walkCompleted = false;
