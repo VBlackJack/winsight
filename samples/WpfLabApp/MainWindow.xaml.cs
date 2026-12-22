@@ -186,6 +186,9 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnContextItemClick(object sender, RoutedEventArgs e) =>
+        DropStatus.Text = "Context item chosen";
+
     private void AppendLog(string line)
     {
         KeyLog.Items.Insert(0, line);

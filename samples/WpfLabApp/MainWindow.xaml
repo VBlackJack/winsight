@@ -48,7 +48,15 @@
             <StackPanel DockPanel.Dock="Top">
                 <TextBlock x:Name="SizeLabel" Text="Size: 0x0" AutomationProperties.AutomationId="SizeLabel" />
                 <TextBlock x:Name="TabOrder" Text="" AutomationProperties.AutomationId="TabOrder" />
-                <TextBlock x:Name="DropStatus" Text="No drop yet" AutomationProperties.AutomationId="DropStatus" />
+                <TextBlock x:Name="DropStatus" Text="No drop yet" AutomationProperties.AutomationId="DropStatus">
+                    <TextBlock.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Choose me"
+                                      AutomationProperties.AutomationId="LabContextItem"
+                                      Click="OnContextItemClick" />
+                        </ContextMenu>
+                    </TextBlock.ContextMenu>
+                </TextBlock>
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
                     <Button x:Name="HelpButton"
                             Content="Help"
