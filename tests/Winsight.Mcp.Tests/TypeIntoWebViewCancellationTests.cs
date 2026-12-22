@@ -31,6 +31,7 @@ public sealed class TypeIntoWebViewCancellationTests
     [Fact]
     public async Task A_cancellation_while_typing_stops_the_tool()
     {
+        UnlockedSession.Require();
         using CancellationTokenSource caller = new();
         await using FakeCdpEndpoint endpoint = FakeCdpEndpoint.Start(_ => caller.Cancel());
 
@@ -43,6 +44,7 @@ public sealed class TypeIntoWebViewCancellationTests
     [Fact]
     public async Task A_call_already_cancelled_does_not_connect()
     {
+        UnlockedSession.Require();
         using CancellationTokenSource caller = new();
         await caller.CancelAsync();
         await using FakeCdpEndpoint endpoint = FakeCdpEndpoint.Start();

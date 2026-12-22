@@ -38,6 +38,7 @@ public sealed class LaunchedProcessChannelTests
     [Fact]
     public async Task A_launched_application_neither_writes_on_the_channel_nor_keeps_it_open()
     {
+        UnlockedSession.Require();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ProcessStartInfo startInfo = new(Path.Combine(AppContext.BaseDirectory, ServerExecutable))
         {
