@@ -54,10 +54,11 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Pasting with `type_keys` no longer loses the clipboard or reports a failure after the paste was sent when a clipboard call fails, leaves alone what a person copied meanwhile (`restored: "skipped"`), restores nothing when the write never reached the clipboard (`restored: "untouched"`), and cancels a clipboard write that timed out before starting.
 - `select_file_dialog` never types a path into another window, and no longer takes a message box for the file dialog.
 - `run_steps`, `replay_steps`, `click_and_wait` and the wait tools stop acting and waiting when the client cancels the request, instead of carrying on.
-- A waiting step of `run_steps` no longer outlives `maxDurationMs`, and a failed reference capture no longer loses the results of the steps already run.
+- A waiting step of `run_steps`, `hover` included, no longer outlives `maxDurationMs`, and a failed reference capture no longer loses the results of the steps already run.
 - `wait_for_element` with `not_exists` and `wait_any` with `element_not_exists` no longer succeed when the search was ambiguous, out of range, or could not read part of the window. `wait_any` refuses an empty locator.
 - `click_and_wait` and `run_steps` check the arguments of a wait before clicking or waiting.
 - A window that closes during a search no longer makes the search fail.
+- A search by `descendantText` reads the subtree only of elements the other criteria accept and has no text limit, so it finds a text deep in a long list, and `not_exists` can succeed on a large window.
 - `type_keys` and `send_key_chord` refuse with `focus_unknown` when the focused element cannot be read, instead of skipping the WebView2 check. The value of a password field, or of a field whose password flag cannot be read, is never returned.
 - The visual click recipe no longer asks `click_point` for a dry run it does not have.
 - A screenshot no longer overwrites an existing file that is not a PNG (`output_path_not_overwritten`), and a failed write leaves the existing file intact.
