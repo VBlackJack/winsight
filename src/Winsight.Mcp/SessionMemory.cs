@@ -79,7 +79,8 @@ public sealed record LastBatch(
     int? InterruptedAtIndex,
     string? TracePath,
     IReadOnlyList<LastBatchStep> Steps,
-    int OmittedSteps);
+    int OmittedSteps,
+    int? CurrentIndex = null);
 
 public sealed record SessionMemorySnapshot(
     int? TargetProcessId,
@@ -125,12 +126,25 @@ public sealed class SessionMemory
     }
 
     /// <summary>
+    /// Publish what a running batch has done so far, so that it can be read even
+    /// if the batch never returns. <paramref name="currentIndex"/> is the step
+    /// whose input may already have been sent.
+    /// </summary>
+    public void ReportProgress(long id, int completed, IReadOnlyList<LastBatchStep> steps, int? currentIndex) =>
+        Publish(id, new BatchOutcomeReport(BatchOutcome.Running, completed, null, null, null, steps), currentIndex);
+
+    /// <summary>
     /// Publish how a batch ended, unless a batch that started later already holds
     /// the entry. May be called again for the same batch, to add its trace path.
     /// </summary>
     public void EndBatch(long id, BatchOutcomeReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
+        Publish(id, report, currentIndex: null);
+    }
+
+    private void Publish(long id, BatchOutcomeReport report, int? currentIndex)
+    {
         LastBatchStep[] kept = report.Steps
             .TakeLast(MaxBatchSteps)
             .Select(step => step with { Action = Cut(step.Action)!, Label = Cut(step.Label) })
@@ -147,13 +161,14 @@ public sealed class SessionMemory
             _lastBatch = _lastBatch with
             {
                 Outcome = report.Outcome,
-                FinishedAtUtc = DateTime.UtcNow,
+                FinishedAtUtc = report.Outcome == BatchOutcome.Running ? null : DateTime.UtcNow,
                 Completed = report.Completed,
                 FailedAtIndex = report.FailedAtIndex,
                 InterruptedAtIndex = report.InterruptedAtIndex,
                 TracePath = report.TracePath,
                 Steps = kept,
                 OmittedSteps = report.Steps.Count - kept.Length,
+                CurrentIndex = currentIndex,
             };
         }
     }

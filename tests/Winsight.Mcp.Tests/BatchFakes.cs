@@ -29,9 +29,12 @@ internal sealed class ScriptedWaits : IStepWaits
     /// <summary>The outcome of the nth wait step, counted from 1.</summary>
     public Func<int, CancellationToken, OperationResult> Script { get; set; } = (_, _) => OperationResult.Ok();
 
+    /// <summary>Called on each foreground read, which happens outside any step.</summary>
+    public Action OnForegroundRead { get; set; } = () => { };
+
     public StepRunner Runner() =>
         new(new ActionInvoker(), new ElementWaiter(), new ElementStateReader(), new WindowCapture(),
-            new NoForeground(), this, () => null, () => null);
+            new NoForeground(this), this, () => null, () => null);
 
     public OperationResult Element(
         int processId, BatchStep step, ElementLocator locator, WaitCondition condition, int? maxWaitMs,
@@ -55,9 +58,13 @@ internal sealed class ScriptedWaits : IStepWaits
         int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow) =>
         throw new NotSupportedException();
 
-    private sealed class NoForeground : IForegroundReader
+    private sealed class NoForeground(ScriptedWaits owner) : IForegroundReader
     {
-        public ForegroundSample Read() => default;
+        public ForegroundSample Read()
+        {
+            owner.OnForegroundRead();
+            return default;
+        }
 
         public bool Exists(long handle) => true;
     }

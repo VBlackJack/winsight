@@ -90,6 +90,32 @@ public sealed class VerifiedBatchJournalTests
     [Theory]
     [InlineData(BatchTool)]
     [InlineData(ProfileTool)]
+    public async Task A_running_batch_shows_the_steps_done_and_the_one_in_progress(string tool)
+    {
+        (SceneStore store, FakeSceneDriver driver) = Arrange();
+        LastBatch? during = null;
+        driver.OnAct = act =>
+        {
+            if (act == 2)
+            {
+                during = Last(store);
+            }
+        };
+
+        await RunAsync(tool, store, [Holds, Holds], TestContext.Current.CancellationToken);
+
+        during!.Outcome.Should().Be(BatchOutcome.Running);
+        during.FinishedAtUtc.Should().BeNull();
+        during.Completed.Should().Be(1);
+        during.Steps.Should().ContainSingle();
+        during.CurrentIndex.Should().Be(1);
+        Last(store).Steps.Should().HaveCount(2);
+        Last(store).CurrentIndex.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(BatchTool)]
+    [InlineData(ProfileTool)]
     public async Task An_unverified_step_is_remembered_with_its_status(string tool)
     {
         (SceneStore store, _) = Arrange();

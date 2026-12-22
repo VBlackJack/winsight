@@ -15,17 +15,18 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Orchestration;
 using Winsight.Mcp.Serialization;
 
 namespace Winsight.Mcp.Tools;
 
 /// <summary>
-/// Writes one batch into the session memory, so that a caller who cancelled or
-/// lost the answer can learn which steps ran. Only actions, labels and failure
+/// Writes one batch into the session memory step by step, so that a caller who
+/// cancelled or lost the answer can learn which steps ran. Only actions, labels and failure
 /// codes get there. Disposing a batch that reported no end records it as
 /// cancelled or failed.
 /// </summary>
-internal sealed partial class BatchJournal : IDisposable
+internal sealed partial class BatchJournal : IStepObserver, IDisposable
 {
     private readonly SessionMemory _memory;
     private readonly CancellationToken _cancellationToken;
@@ -33,6 +34,7 @@ internal sealed partial class BatchJournal : IDisposable
     private readonly List<LastBatchStep> _steps = new();
     private BatchOutcomeReport? _report;
     private int? _inProgress;
+    private int _completed;
 
     private BatchJournal(SessionMemory memory, long id, CancellationToken cancellationToken)
     {
@@ -45,14 +47,17 @@ internal sealed partial class BatchJournal : IDisposable
         SessionMemory memory, string toolName, int? processId, int total, CancellationToken cancellationToken) =>
         new(memory, memory.BeginBatch(toolName, processId, total), cancellationToken);
 
-    /// <summary>Name the step now running, for a way out that reports nothing else.</summary>
-    public void Start(int index) => _inProgress = index;
-
-    public void Add(int index, string action, bool success, string? code)
+    /// <summary>Publish the step now running.</summary>
+    public void Starting(int index)
     {
-        _steps.Add(new LastBatchStep(index, action, null, success, code));
-        _inProgress = null;
+        _inProgress = index;
+        Publish();
     }
+
+    public void Finished(StepResult result) => Append(Entry(result));
+
+    public void Add(int index, string action, bool success, string? code) =>
+        Append(new LastBatchStep(index, action, null, success, code));
 
     /// <summary>End on a step that could not run.</summary>
     public void Block(int index, string action, string code)
@@ -75,9 +80,10 @@ internal sealed partial class BatchJournal : IDisposable
     /// <summary>Record a <see cref="BatchResult"/>, complete or partial.</summary>
     public void Record(BatchResult result, int? interruptedAtIndex = null)
     {
-        _steps.AddRange(result.Steps.Select(step => new LastBatchStep(
-            step.Index, step.Action, step.Label, step.Success,
-            step.Success ? null : CodeOf(step.Data, step.Error))));
+        // The result is complete: it replaces what was published step by step.
+        _steps.Clear();
+        _steps.AddRange(result.Steps.Select(Entry));
+        _completed = result.Completed;
         string outcome = result switch
         {
             { Cancelled: true } => BatchOutcome.Cancelled,
@@ -137,10 +143,23 @@ internal sealed partial class BatchJournal : IDisposable
         return prefix.Success ? prefix.Groups[1].Value : null;
     }
 
+    private static LastBatchStep Entry(StepResult step) => new(
+        step.Index, step.Action, step.Label, step.Success, step.Success ? null : CodeOf(step.Data, step.Error));
+
+    private void Append(LastBatchStep step)
+    {
+        _steps.Add(step);
+        _completed += step.Success ? 1 : 0;
+        _inProgress = null;
+        Publish();
+    }
+
+    private void Publish() => _memory.ReportProgress(_id, _completed, _steps, _inProgress);
+
     private void End(string outcome, int? failedAtIndex, int? interruptedAtIndex)
     {
         _report = new BatchOutcomeReport(
-            outcome, _steps.Count(step => step.Success), failedAtIndex, interruptedAtIndex, null, _steps);
+            outcome, _completed, failedAtIndex, interruptedAtIndex, null, _steps);
         _memory.EndBatch(_id, _report);
     }
 

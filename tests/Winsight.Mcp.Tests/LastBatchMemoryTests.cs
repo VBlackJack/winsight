@@ -30,6 +30,54 @@ public sealed class LastBatchMemoryTests
         new(outcome, steps.Length, null, null, null, steps);
 
     [Fact]
+    public void Progress_is_published_while_the_batch_still_runs()
+    {
+        SessionMemory memory = new();
+        long id = memory.BeginBatch(Tool, 4, 3);
+
+        memory.ReportProgress(id, 1, [Step(0)], 1);
+
+        LastBatch batch = memory.Snapshot(null).LastBatch!;
+        batch.Outcome.Should().Be(BatchOutcome.Running);
+        batch.FinishedAtUtc.Should().BeNull();
+        batch.Completed.Should().Be(1);
+        batch.CurrentIndex.Should().Be(1);
+        batch.Steps.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Progress_is_bounded_like_the_final_record()
+    {
+        SessionMemory memory = new();
+        string text = new('a', SessionMemory.MaxBatchTextLength + 5);
+        LastBatchStep[] steps = Enumerable.Range(0, SessionMemory.MaxBatchSteps + 3)
+            .Select(i => Step(i, text, text))
+            .ToArray();
+
+        memory.ReportProgress(memory.BeginBatch(Tool, 4, 100), steps.Length, steps, null);
+
+        LastBatch batch = memory.Snapshot(null).LastBatch!;
+        batch.Steps.Should().HaveCount(SessionMemory.MaxBatchSteps);
+        batch.OmittedSteps.Should().Be(3);
+        batch.Steps[0].Label.Should().HaveLength(SessionMemory.MaxBatchTextLength);
+    }
+
+    [Fact]
+    public void Progress_of_an_older_or_cleared_batch_is_refused()
+    {
+        SessionMemory memory = new();
+        long older = memory.BeginBatch("run_steps", 4, 2);
+        long newer = memory.BeginBatch("replay_steps", 4, 2);
+
+        memory.ReportProgress(older, 1, [Step(0)], null);
+
+        memory.Snapshot(null).LastBatch!.Steps.Should().BeEmpty();
+        memory.Clear();
+        memory.ReportProgress(newer, 1, [Step(0)], null);
+        memory.Snapshot(null).LastBatch.Should().BeNull();
+    }
+
+    [Fact]
     public void A_running_batch_is_visible()
     {
         SessionMemory memory = new();

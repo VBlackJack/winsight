@@ -70,7 +70,7 @@ public static class ApplicationProfileTool
             {
                 ProfileStep step = profile.Steps[stepIndex];
                 cancellationToken.ThrowIfCancellationRequested();
-                journal.Start(stepIndex);
+                journal.Starting(stepIndex);
                 progress?.Report(new ProgressNotificationValue
                 {
                     Progress = stepIndex,

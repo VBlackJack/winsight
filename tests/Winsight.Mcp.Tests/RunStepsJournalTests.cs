@@ -150,6 +150,94 @@ public sealed class RunStepsJournalTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void A_running_batch_shows_the_steps_done_and_the_one_in_progress(bool replayed)
+    {
+        using TraceDirectory traces = new();
+        SessionMemory memory = new();
+        LastBatch? during = null;
+        ScriptedWaits waits = new()
+        {
+            Script = (number, _) =>
+            {
+                if (number == 2)
+                {
+                    during = Last(memory);
+                }
+                return OperationResult.Ok();
+            },
+        };
+
+        if (replayed)
+        {
+            string json = Run(new ScriptedWaits(), new SessionMemory(), TestContext.Current.CancellationToken, traceRun: true);
+            using JsonDocument recorded = JsonDocument.Parse(json);
+            RunStepsTool.ReplaySteps(
+                waits.Runner(), new DiagnosticsObserver(), new SessionTarget(),
+                recorded.RootElement.GetProperty("tracePath").GetString()!, dryRun: false,
+                cancellationToken: TestContext.Current.CancellationToken, memory: memory);
+        }
+        else
+        {
+            Run(waits, memory, TestContext.Current.CancellationToken);
+        }
+
+        during!.Outcome.Should().Be(BatchOutcome.Running);
+        during.FinishedAtUtc.Should().BeNull();
+        during.Completed.Should().Be(1);
+        during.Steps.Should().ContainSingle().Which.Index.Should().Be(0);
+        during.CurrentIndex.Should().Be(1);
+        Last(memory).Steps.Select(s => s.Index).Should().Equal(0, 1);
+        Last(memory).CurrentIndex.Should().BeNull();
+    }
+
+    [Fact]
+    public void An_exception_that_leaves_the_runner_keeps_the_steps_that_ran()
+    {
+        SessionMemory memory = new();
+        int reads = 0;
+        // The first read is the baseline; the second comes before the click, which never runs.
+        ScriptedWaits waits = new()
+        {
+            OnForegroundRead = () =>
+            {
+                if (++reads == 2)
+                {
+                    throw new InvalidOperationException("no foreground");
+                }
+            },
+        };
+        BatchStep click = new("click", ProcessId: SystemProcessId, AutomationId: "X");
+
+        Run(waits, memory, TestContext.Current.CancellationToken, [Wait, click]);
+
+        LastBatch batch = Last(memory);
+        batch.Outcome.Should().Be(BatchOutcome.Failed);
+        batch.Completed.Should().Be(1);
+        batch.Steps.Should().ContainSingle();
+        batch.CurrentIndex.Should().BeNull();
+    }
+
+    [Fact]
+    public void Clearing_the_memory_during_a_batch_keeps_it_cleared()
+    {
+        SessionMemory memory = new();
+        ScriptedWaits waits = new()
+        {
+            Script = (_, _) =>
+            {
+                memory.Clear();
+                return OperationResult.Ok();
+            },
+        };
+
+        Run(waits, memory, TestContext.Current.CancellationToken);
+
+        memory.Snapshot(null).LastBatch.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void A_cancelled_batch_is_remembered(bool captureExceptions)
     {
         SessionMemory memory = new();

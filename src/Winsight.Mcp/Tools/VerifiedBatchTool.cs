@@ -121,7 +121,7 @@ public static class VerifiedBatchTool
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 VerifiedBatchStep step = steps[i];
-                journal.Start(i);
+                journal.Starting(i);
                 progress?.Report(new ProgressNotificationValue
                 {
                     Progress = i,

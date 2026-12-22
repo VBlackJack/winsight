@@ -259,6 +259,7 @@ public static class RunStepsTool
                     budgetMs,
                     effectiveDryRun,
                     stopOnForegroundChange,
+                    journal,
                     cancellationToken);
                 journal?.Record(run);
                 return run;
