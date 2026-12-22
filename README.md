@@ -16,8 +16,9 @@ development, going beyond what UI Automation alone can do.
 wizard. Select **Codex, Claude Desktop, Claude Code, and/or Gemini CLI**, then
 restart them. No terminal command or .NET installation is needed. The clients
 themselves must already be installed. When updating, setup closes any running
-Winsight servers itself, so files in use no longer block it; restart the client
-applications that started them afterwards.
+Winsight servers itself; restart the client applications that started them
+afterwards. If setup still reports a file in use, close those applications and
+choose **Try again**.
 See the [installation guide](docs/installation.html).
 
 For the portable Windows x64 build, download `winsight-0.8.0-win-x64.zip` and

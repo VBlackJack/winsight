@@ -9,6 +9,7 @@ Robustness release. Applications started by Winsight no longer touch its protoco
 - **The journal of the last batch**: `memory.lastBatch` in `get_agent_state` tells how the last `run_steps`, `replay_steps`, `run_verified_steps` or `run_app_profile` ended, or that it is still running, which steps ran, and which one was interrupted. It is kept when the client cancelled the call or stopped waiting, so read it before running a batch again: the input of the interrupted step may already have been sent. For each step it keeps the action, your label and a failure code, never a message, a value or typed text. `get_session_memory` and `winsight://state` show it too.
 - **Emoji in web pages**: `type_into_webview` turned emoji and other characters outside the basic multilingual plane into replacement characters. They now arrive whole, in a text field as in an xterm.js terminal.
 - **Cancelling stops the typing**: `type_into_webview` stops when the client cancels, and releases the key it was pressing. If the page no longer answers, it gives up within about a second.
+- **An installer that says what it does**: the welcome page, which warns that an update closes running Winsight servers, was never displayed. It is now, and the message about a locked file says what to do.
 - **Half a character is refused by name**: an argument holding half of an emoji made every tool answer with a bare protocol error. The call is now refused with `invalid_arguments` and a sentence that says why.
 
 The full list is in the [changelog](https://github.com/VBlackJack/winsight/blob/v0.8.0/CHANGELOG.md).
@@ -37,7 +38,8 @@ After updating, restart **every** MCP client application: a server that is alrea
 - Typing emoji was checked in a headless Edge, in a text field and in xterm.js, not in an installed application that embeds WebView2.
 - Detection was not checked against a WebView2 application running as administrator.
 - Only the batch started last is kept, with its last 50 steps, until `clear_session_memory` or the end of the server. Dry runs and batches refused before their first step are not recorded: check `startedAtUtc`.
-- The installer's close-on-update behaviour is unchanged since v0.6.0, and was still not checked by updating a machine with running servers.
+- If an application starts its Winsight server again while setup is replacing files, setup stops on a locked file and says so. Close the application and choose Try again: the update then completes.
+- Uninstalling while servers are running cleans the client configurations but leaves the files in use behind, and the servers keep running. Close the client applications first.
 - The limits listed in the [v0.7.0 notes](https://github.com/VBlackJack/winsight/blob/v0.8.0/docs/release-notes-v0.7.0.md#known-limits) still apply.
 
 ## Install
@@ -53,6 +55,7 @@ For the portable archive, download `winsight-0.8.0-win-x64.zip` and `SHA256SUMS.
 - End-to-end tests on a Windows CI runner: 92 passed on live windows, 1 skipped (the vision-grounding test, without a model).
 - MCP smoke check: 71 tools derived from the sources and discovered.
 - NuGet audit: no known vulnerable package.
+- Installer, in a Windows 11 virtual machine: update from v0.4.0 through the wizard with 28 servers running, and again with 6 clients that restart their server at once. Installed files, client configurations and the installed server were checked.
 
 ---
 

@@ -29,6 +29,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `type_into_webview` kept typing after the client had cancelled the call.
 - `run_verified_steps` and `run_app_profile` treated a cancellation during a step as a failed step and reported `stopped`, after a new observation of the window for `run_verified_steps`.
 
+- The installer never displayed its welcome page, which warns that an update closes running servers. Its message about a file that cannot be replaced now says to close the applications that use Winsight and try again, and its French texts have their accents.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added
