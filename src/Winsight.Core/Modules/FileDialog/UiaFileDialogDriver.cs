@@ -110,15 +110,19 @@ internal sealed class UiaFileDialogDriver : IFileDialogDriver, IDisposable
         SafeUiaProperties.Read(() =>
         {
             AutomationElement element = Element(control);
+            Rectangle bounds = element.BoundingRectangle;
             if (!element.TryGetClickablePoint(out Point point))
             {
-                Rectangle bounds = element.BoundingRectangle;
                 point = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
             }
-            return PointerDispatch.Click(
-                point,
-                ClickStyle.Primary,
-                revalidate: () => IsForeground(windowHandle) ? null : TextTyper.ForegroundChangedCode) is null;
+            // Being in the foreground does not stop a topmost window from covering the button.
+            long hostRoot = ElementPointer.HostRoot(Automation, element);
+            return PointerDispatch.Guarded(
+                () => ElementPointer.Refusal(bounds.Width, bounds.Height, point, hostRoot, windowHandle),
+                recheck => PointerDispatch.Click(
+                    point,
+                    ClickStyle.Primary,
+                    revalidate: () => recheck() ?? (IsForeground(windowHandle) ? null : TextTyper.ForegroundChangedCode))) is null;
         }, false);
 
     public void Dispose() => _automation?.Dispose();
