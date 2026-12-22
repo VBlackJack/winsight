@@ -35,6 +35,10 @@ internal static class WindowFocus
     private const int FocusTimeoutMs = 1000;
     private const int FocusPollIntervalMs = 25;
     private const int RestoreTimeoutMs = 2000;
+    private const int ForegroundProbeTimeoutMs = 500;
+    // Windows calls a window hung after five seconds without reading its messages;
+    // a target merely busy after the previous action is waited for.
+    private const int TargetProbeTimeoutMs = 5000;
     private const string TargetNotRespondingCode = "target_not_responding";
     private const string WindowNotRestoredCode = "window_not_restored";
 
@@ -90,7 +94,7 @@ internal static class WindowFocus
 
         // The calls below are synchronous and made while input queues are attached:
         // against a hung window they would block without limit, lease held.
-        if (!backend.IsResponding(windowHandle))
+        if (!backend.IsResponding(windowHandle, TargetProbeTimeoutMs))
         {
             return WindowFocusResult.Failure(
                 $"{TargetNotRespondingCode}: window 0x{windowHandle.ToInt64():x} (\"{windowTitle}\", process " +
@@ -123,7 +127,7 @@ internal static class WindowFocus
         bool attachedForeground = foregroundThread != 0 &&
             foregroundThread != currentThread &&
             foregroundThread != targetThread &&
-            backend.IsResponding(initialForeground) &&
+            backend.IsResponding(initialForeground, ForegroundProbeTimeoutMs) &&
             backend.Attach(currentThread, foregroundThread, attach: true);
         bool setForegroundRequested;
         try

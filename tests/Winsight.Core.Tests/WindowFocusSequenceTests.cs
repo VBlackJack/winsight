@@ -72,6 +72,17 @@ public sealed class WindowFocusSequenceTests
     }
 
     [Fact]
+    public void A_target_busy_for_a_second_is_waited_for()
+    {
+        FakeFocus backend = new() { BusyMs = 1000 };
+
+        WindowFocusResult result = WindowFocus.FocusWindow(Target, "lab", 42, backend);
+
+        result.Success.Should().BeTrue(result.Error);
+        backend.Probes.Should().Equal((Target, 5000), (Other, 500));
+    }
+
+    [Fact]
     public void A_hung_foreground_window_is_not_attached_to()
     {
         FakeFocus backend = new() { Hung = Other };
@@ -95,7 +106,16 @@ public sealed class WindowFocusSequenceTests
 
         public uint ThreadOf(IntPtr window) => window == Target ? TargetThread : OtherThread;
 
-        public bool IsResponding(IntPtr window) => window != Hung;
+        public List<(IntPtr Window, int TimeoutMs)> Probes { get; } = new();
+
+        /// <summary>How long the target stays busy before it answers again.</summary>
+        public int BusyMs { get; init; }
+
+        public bool IsResponding(IntPtr window, int timeoutMs)
+        {
+            Probes.Add((window, timeoutMs));
+            return window != Hung && timeoutMs >= (window == Target ? BusyMs : 0);
+        }
 
         public bool IsIconic(IntPtr window)
         {

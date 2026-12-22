@@ -27,7 +27,7 @@ internal interface IWindowFocusBackend
     uint ThreadOf(IntPtr window);
 
     /// <summary>False when the thread owning the window does not answer messages.</summary>
-    bool IsResponding(IntPtr window);
+    bool IsResponding(IntPtr window, int timeoutMs);
 
     bool IsIconic(IntPtr window);
 
@@ -51,7 +51,6 @@ internal sealed class NativeWindowFocusBackend : IWindowFocusBackend
     private const int ShowRestore = 9;
     private const uint WmNull = 0;
     private const uint AbortIfHung = 0x0002;
-    private const uint HungProbeTimeoutMs = 500;
     private const int ErrorAccessDenied = 5;
 
     public uint CurrentThreadId => NativeMethods.GetCurrentThreadId();
@@ -61,9 +60,9 @@ internal sealed class NativeWindowFocusBackend : IWindowFocusBackend
     public uint ThreadOf(IntPtr window) => NativeMethods.GetWindowThreadProcessId(window, out _);
 
     // UIPI denies the probe to a window of higher integrity, which says nothing about a hang.
-    public bool IsResponding(IntPtr window) =>
+    public bool IsResponding(IntPtr window, int timeoutMs) =>
         NativeMethods.SendMessageTimeout(
-            window, WmNull, IntPtr.Zero, IntPtr.Zero, AbortIfHung, HungProbeTimeoutMs, out _) != IntPtr.Zero ||
+            window, WmNull, IntPtr.Zero, IntPtr.Zero, AbortIfHung, (uint)timeoutMs, out _) != IntPtr.Zero ||
         Marshal.GetLastWin32Error() == ErrorAccessDenied;
 
     public bool IsIconic(IntPtr window) => NativeMethods.IsIconic(window);
