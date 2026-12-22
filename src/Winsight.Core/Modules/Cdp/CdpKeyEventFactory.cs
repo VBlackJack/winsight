@@ -24,7 +24,7 @@ namespace Winsight.Core.Modules.Cdp;
 public static class CdpKeyEventFactory
 {
     private const string KeyDown = "keyDown";
-    private const string KeyUp = "keyUp";
+    internal const string KeyUp = "keyUp";
 
     // Not an Input.dispatchKeyEvent type: the client sends Input.insertText for it.
     internal const string InsertText = "insertText";

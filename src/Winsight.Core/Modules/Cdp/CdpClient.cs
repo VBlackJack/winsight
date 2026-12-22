@@ -123,14 +123,22 @@ public sealed class CdpClient : IAsyncDisposable
             await FocusAsync(focusSelector, cancellationToken).ConfigureAwait(false);
         }
 
+        // The commands below ignore the caller's token and are bounded by the command
+        // timeout: cancelling a pending exchange aborts the socket, with a key maybe down.
         foreach (CdpKeyEvent keyEvent in sequence)
         {
+            // A release is never skipped: the page would see the key held down.
+            if (keyEvent.EventType != CdpKeyEventFactory.KeyUp)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             if (keyEvent.EventType == CdpKeyEventFactory.InsertText)
             {
                 Dictionary<string, object?> insertion = new() { ["text"] = keyEvent.Text };
                 using JsonDocument inserted = await SendCommandAsync(
-                    InsertTextMethod, insertion, cancellationToken).ConfigureAwait(false);
-                await Task.Delay(CdpDefaults.InterKeyDelayMs, cancellationToken).ConfigureAwait(false);
+                    InsertTextMethod, insertion, CancellationToken.None).ConfigureAwait(false);
+                await Task.Delay(CdpDefaults.InterKeyDelayMs, CancellationToken.None).ConfigureAwait(false);
                 continue;
             }
 
@@ -154,8 +162,8 @@ public sealed class CdpClient : IAsyncDisposable
                 parameters["nativeVirtualKeyCode"] = virtualKeyCode;
             }
             using JsonDocument response = await SendCommandAsync(
-                DispatchKeyEventMethod, parameters, cancellationToken).ConfigureAwait(false);
-            await Task.Delay(CdpDefaults.InterKeyDelayMs, cancellationToken).ConfigureAwait(false);
+                DispatchKeyEventMethod, parameters, CancellationToken.None).ConfigureAwait(false);
+            await Task.Delay(CdpDefaults.InterKeyDelayMs, CancellationToken.None).ConfigureAwait(false);
         }
         return sequence.Count;
     }
