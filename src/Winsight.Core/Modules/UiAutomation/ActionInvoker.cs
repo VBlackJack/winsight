@@ -153,13 +153,13 @@ public sealed partial class ActionInvoker
 
             long hostRoot = ElementPointer.HostRoot(automation, element);
             long typingWindow = hostRoot != 0 ? hostRoot : search.Match!.WindowHandle.ToInt64();
-            bool StillTargeted() => WindowGeometry.SharesRootOwner(GetForegroundWindow(), typingWindow);
+            bool StillTargeted() => WindowGeometry.ForegroundTakesKeys(GetForegroundWindow(), typingWindow);
             element.Focus();
             // Keys go to whatever owns the keyboard: never type into the application the person is using.
             if (!KeyboardFallback.WaitForTarget(StillTargeted, Thread.Sleep))
             {
                 return ForegroundLost(
-                    "the element's window did not come to the foreground, so nothing was typed. " +
+                    "the element's window is not in the foreground, so nothing was typed. " +
                     "Pass focusWindow=true to raise it.",
                     0,
                     text.Length);
@@ -501,7 +501,9 @@ public sealed partial class ActionInvoker
         System.Drawing.Point point = bounds.IsEmpty ? default : ClickablePoint(element);
         long hostRoot = ElementPointer.HostRoot(automation, element);
         return PointerDispatch.Guarded(
-            () => ElementPointer.Refusal(bounds.Width, bounds.Height, point, hostRoot, matchedWindow.ToInt64()),
+            () => ElementPointer.Refusal(
+                bounds.Width, bounds.Height, point, hostRoot, matchedWindow.ToInt64(),
+                () => ElementPointer.PointReaches(automation, element, point)),
             revalidate => PointerDispatch.Click(point, style, revalidate: revalidate, integrity: integrity))
             ?? OperationResult.Ok();
     }

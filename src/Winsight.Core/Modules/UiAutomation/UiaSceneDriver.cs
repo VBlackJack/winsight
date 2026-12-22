@@ -157,8 +157,8 @@ public sealed class UiaSceneDriver : ISceneDriver
         }
         if (action.Action is "drag_to" or "right_click" or "double_click")
         {
-            if (PointRefusal(automation, node, element) is { } refused) return refused;
-            if (action.Action == "drag_to" && PointRefusal(automation, additional[0], extras[0]) is { } dropRefused) return dropRefused;
+            if (PointCheck(automation, node, element)() is { } refused) return refused;
+            if (action.Action == "drag_to" && PointCheck(automation, additional[0], extras[0])() is { } dropRefused) return dropRefused;
         }
         FlaUI.Core.WindowsAPI.VirtualKeyShort[]? parsedChord = null;
         if (action.Action == "key_chord")
@@ -204,8 +204,10 @@ public sealed class UiaSceneDriver : ISceneDriver
                     moves.Add(new Point(from.X + (to.X - from.X) * i / DragSteps, from.Y + (to.Y - from.Y) * i / DragSteps));
                 }
                 DragTiming timing = new(DragSettleMs, HoldMs: 0, DragStepDelayMs, DragSettleMs);
+                Func<OperationResult?> pressCheck = PointCheck(automation, node, element);
+                Func<OperationResult?> dropCheck = PointCheck(automation, additional[0], extras[0]);
                 if (PointerDispatch.Guarded(
-                    () => PointRefusal(automation, node, element) ?? PointRefusal(automation, additional[0], extras[0]),
+                    () => pressCheck() ?? dropCheck(),
                     revalidate => PointerDispatch.Drag(from, moves, timing, revalidate)) is { } dragRefused)
                 {
                     return dragRefused;
@@ -246,17 +248,24 @@ public sealed class UiaSceneDriver : ISceneDriver
 
     private static Point Center(SceneElement node) => new(node.Bounds.Left + node.Bounds.Width / 2, node.Bounds.Top + node.Bounds.Height / 2);
 
-    private static OperationResult? PointRefusal(UIA3Automation automation, SceneElement node, AutomationElement element) =>
-        WindowGeometry.TryValidate(node.Window, out string? error)
+    // The host window is read once, here: walking the ancestors takes long, and
+    // the returned check runs again between the settle and the press.
+    private static Func<OperationResult?> PointCheck(
+        UIA3Automation automation, SceneElement node, AutomationElement element)
+    {
+        long hostRoot = ElementPointer.HostRoot(automation, element);
+        Point center = Center(node);
+        return () => WindowGeometry.TryValidate(node.Window, out string? error)
             ? ElementPointer.Refusal(
-                node.Bounds.Width, node.Bounds.Height, Center(node),
-                ElementPointer.HostRoot(automation, element), node.Window.Handle)
+                node.Bounds.Width, node.Bounds.Height, center, hostRoot, node.Window.Handle,
+                () => ElementPointer.PointReaches(automation, element, center))
             : OperationResult.Failure(error!);
+    }
 
     private static OperationResult? ClickNode(
         UIA3Automation automation, SceneElement node, AutomationElement element, ClickStyle style) =>
         PointerDispatch.Guarded(
-            () => PointRefusal(automation, node, element),
+            PointCheck(automation, node, element),
             revalidate => PointerDispatch.Click(Center(node), style, revalidate: revalidate));
 
     private static string? Clip(string? value) => value?.Length > MaximumText ? value[..MaximumText] : value;

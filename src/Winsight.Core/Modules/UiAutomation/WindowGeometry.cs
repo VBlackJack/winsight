@@ -29,7 +29,6 @@ namespace Winsight.Core.Modules.UiAutomation;
 public static class WindowGeometry
 {
     private const uint RootAncestor = 2;
-    private const uint RootOwnerAncestor = 3;
     private const uint OwnerRelation = 4;
 
     private const string ModalDialogAdvice =
@@ -109,20 +108,18 @@ public static class WindowGeometry
     /// see <see cref="PointRecipientPolicy.AcceptsForElement"/>.
     /// </summary>
     internal static OperationResult? CheckElementRecipient(
-        long hostRoot, long matchedWindow, int x, int y, string advice)
+        long hostRoot, long matchedWindow, int x, int y, string advice, Func<bool> pointIsElement, string context = "")
     {
         PointRecipient recipient = ReadRecipient(x, y);
         long matchedRoot = RootOf(matchedWindow);
-        bool enabled = IsWindowEnabled(new IntPtr(hostRoot != 0 ? hostRoot : matchedRoot));
-        bool Accepts(bool elementWindowEnabled) => PointRecipientPolicy.AcceptsForElement(
-            recipient.Root, hostRoot, matchedRoot, elementWindowEnabled,
-            window => GetWindow(new IntPtr(window), OwnerRelation).ToInt64());
-        if (Accepts(enabled))
+        if (PointRecipientPolicy.AcceptsForElement(recipient.Root, hostRoot, matchedRoot, OwnerOf, pointIsElement))
         {
             return null;
         }
-        // Refused only because the element's window is disabled: the cover is its modal dialog.
-        return Occluded(recipient, !enabled && Accepts(true) ? ModalDialogAdvice : advice, string.Empty);
+        // A disabled window behind one linked to it has a modal dialog in front.
+        bool modalDialog = !IsWindowEnabled(new IntPtr(hostRoot != 0 ? hostRoot : matchedRoot)) &&
+            PointRecipientPolicy.IsOwnerLinked(recipient.Root, hostRoot, matchedRoot, OwnerOf);
+        return Occluded(recipient, modalDialog ? ModalDialogAdvice : advice, context);
     }
 
     /// <summary>Refusal for a window-relative point that does not lie inside the window.</summary>
@@ -135,16 +132,11 @@ public static class WindowGeometry
     internal static long RootOf(long window) =>
         window == 0 ? 0 : GetAncestor(new IntPtr(window), RootAncestor).ToInt64();
 
-    /// <summary>Whether two windows belong to one owner family (a window, its popups and its dialogs).</summary>
-    internal static bool SharesRootOwner(IntPtr first, long second)
-    {
-        if (first == IntPtr.Zero || second == 0)
-        {
-            return false;
-        }
-        IntPtr owner = GetAncestor(first, RootOwnerAncestor);
-        return owner != IntPtr.Zero && owner == GetAncestor(new IntPtr(second), RootOwnerAncestor);
-    }
+    /// <summary>Whether keys reach the element's window; see <see cref="PointRecipientPolicy.ForegroundTakesKeys"/>.</summary>
+    internal static bool ForegroundTakesKeys(IntPtr foreground, long elementRoot) =>
+        PointRecipientPolicy.ForegroundTakesKeys(RootOf(foreground.ToInt64()), elementRoot, OwnerOf);
+
+    private static long OwnerOf(long window) => GetWindow(new IntPtr(window), OwnerRelation).ToInt64();
 
     // The covering window's title is left out: it belongs to another application.
     private static OperationResult Occluded(PointRecipient recipient, string advice, string context)

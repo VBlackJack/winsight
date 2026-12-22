@@ -50,23 +50,50 @@ internal static class ElementPointer
     }
 
     /// <summary>
+    /// Whether UI Automation's element at <paramref name="point"/> is
+    /// <paramref name="target"/> or one of its descendants.
+    /// </summary>
+    internal static bool PointReaches(UIA3Automation automation, AutomationElement target, Point point)
+    {
+        int[] wanted = SafeUiaProperties.GetRuntimeId(target);
+        if (wanted.Length == 0)
+        {
+            return false;
+        }
+        ITreeWalker walker = automation.TreeWalkerFactory.GetRawViewWalker();
+        AutomationElement? current = SafeUiaProperties.Read<AutomationElement?>(() => automation.FromPoint(point));
+        for (int depth = 0; current is not null && depth < MaxAncestorDepth; depth++)
+        {
+            if (SafeUiaProperties.GetRuntimeId(current).AsSpan().SequenceEqual(wanted))
+            {
+                return true;
+            }
+            AutomationElement child = current;
+            current = SafeUiaProperties.Read<AutomationElement?>(() => walker.GetParent(child));
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Null when a click at <paramref name="point"/> reaches the element with
     /// these bounds, else why it must not be sent.
     /// </summary>
     internal static OperationResult? Refusal(
-        int boundsWidth, int boundsHeight, Point point, long hostRoot, long matchedWindow)
+        int boundsWidth, int boundsHeight, Point point, long hostRoot, long matchedWindow,
+        Func<bool> pointIsElement, string context = "")
     {
         if (boundsWidth <= 0 || boundsHeight <= 0)
         {
-            return Refuse(NoBoundsCode, "the element has empty bounds, so there is no point to click.");
+            return Refuse(NoBoundsCode, context + "the element has empty bounds, so there is no point to click.");
         }
         if (!PointRecipientPolicy.IsOnDesktop(point.X, point.Y, VirtualDesktopCoordinates.QueryCurrent()))
         {
             return Refuse(OffDesktopCode, string.Create(
                 CultureInfo.InvariantCulture,
-                $"the element's point ({point.X}, {point.Y}) lies outside the virtual desktop."));
+                $"{context}the element's point ({point.X}, {point.Y}) lies outside the virtual desktop."));
         }
-        return WindowGeometry.CheckElementRecipient(hostRoot, matchedWindow, point.X, point.Y, OcclusionAdvice);
+        return WindowGeometry.CheckElementRecipient(
+            hostRoot, matchedWindow, point.X, point.Y, OcclusionAdvice, pointIsElement, context);
     }
 
     private static OperationResult Refuse(string code, string detail) =>

@@ -59,32 +59,49 @@ public static class PointRecipientPolicy
     }
 
     /// <summary>
-    /// True when input aimed at an element reaches it: the root window under the
-    /// point is the root that hosts the element or the matched window of the
-    /// search, or is linked to one of them by the owner chain (a menu, popup or
-    /// dialog of that window, or the window that owns it). Every other window,
-    /// of the same process or not, is occlusion. A window reached only through
-    /// the owner chain is also occlusion when the element's window is disabled:
-    /// that is a modal dialog in front of it, not a menu or popup of it.
+    /// True when input aimed at an element reaches it. The root window under the
+    /// point is the one that hosts the element (the matched window of the search
+    /// when the host is unknown). A window merely linked to it by the owner chain
+    /// can be a popup UI Automation lists under the element's window, or a
+    /// drop-down, menu or dialog covering the element: only what UI Automation
+    /// reports at the point tells them apart. Every other window is occlusion.
     /// </summary>
     /// <param name="recipientRoot">Root window under the point.</param>
     /// <param name="hostRoot">Root window that really hosts the element; 0 when unknown.</param>
     /// <param name="matchedWindow">Root of the window the search matched; 0 when unknown.</param>
-    /// <param name="elementWindowEnabled">Whether the host root, or the matched window when it is unknown, is enabled.</param>
     /// <param name="ownerOf">Owner of a window, 0 when it has none.</param>
-    public static bool AcceptsForElement(long recipientRoot, long hostRoot, long matchedWindow, bool elementWindowEnabled, Func<long, long> ownerOf)
+    /// <param name="pointIsElement">Whether the element at the point is the target or inside it; asked only when needed.</param>
+    public static bool AcceptsForElement(
+        long recipientRoot, long hostRoot, long matchedWindow, Func<long, long> ownerOf, Func<bool> pointIsElement)
     {
         ArgumentNullException.ThrowIfNull(ownerOf);
+        ArgumentNullException.ThrowIfNull(pointIsElement);
         if (recipientRoot == 0)
         {
             return false;
         }
-        if (recipientRoot == hostRoot || recipientRoot == matchedWindow)
+        if (recipientRoot == (hostRoot != 0 ? hostRoot : matchedWindow))
         {
             return true;
         }
-        return elementWindowEnabled &&
-            (IsLinked(recipientRoot, hostRoot, ownerOf) || IsLinked(recipientRoot, matchedWindow, ownerOf));
+        return IsOwnerLinked(recipientRoot, hostRoot, matchedWindow, ownerOf) && pointIsElement();
+    }
+
+    /// <summary>True when the window is one of the two, or linked to one by the owner chain.</summary>
+    public static bool IsOwnerLinked(long window, long hostRoot, long matchedWindow, Func<long, long> ownerOf) =>
+        IsLinked(window, hostRoot, ownerOf) || IsLinked(window, matchedWindow, ownerOf);
+
+    /// <summary>
+    /// True when keys sent while <paramref name="foregroundRoot"/> is in front
+    /// reach an element of <paramref name="elementRoot"/>: that window itself, or
+    /// its owner staying in front of a non-activating popup. A window the element's
+    /// window owns, such as a dialog opened while typing, is not the target.
+    /// </summary>
+    public static bool ForegroundTakesKeys(long foregroundRoot, long elementRoot, Func<long, long> ownerOf)
+    {
+        ArgumentNullException.ThrowIfNull(ownerOf);
+        return foregroundRoot != 0 && elementRoot != 0 &&
+            (foregroundRoot == elementRoot || IsOwnedBy(elementRoot, foregroundRoot, ownerOf));
     }
 
     /// <summary>True when the screen point lies on the virtual desktop.</summary>
