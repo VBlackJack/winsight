@@ -93,7 +93,8 @@ public sealed class StepRunner
     /// <paramref name="stopOnError"/> says. A waiting step is shortened to what
     /// remains of <paramref name="maxDurationMs"/>. Once
     /// <paramref name="cancellationToken"/> fires, no further step starts and
-    /// <see cref="OperationCanceledException"/> is thrown; input already sent stays.
+    /// <see cref="BatchCanceledException"/> is thrown with the journal of what
+    /// ran; input already sent stays.
     /// </summary>
     public BatchResult Run(
         IReadOnlyList<BatchStep> steps,
@@ -118,6 +119,7 @@ public sealed class StepRunner
         ForegroundSample baseline = guardForeground ? _foreground.Read() : default;
         Bitmap? reference = null;
         Stopwatch stopwatch = Stopwatch.StartNew();
+        int? inProgress = null;
         try
         {
 
@@ -161,7 +163,9 @@ public sealed class StepRunner
                         ? (int)Math.Max(1, limit - stopwatch.ElapsedMilliseconds)
                         : null,
                     cancellationToken);
+                inProgress = i;
                 OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference, context);
+                inProgress = null;
                 if (context.Cut is { } cut && ReportCut(cut, outcome) is { } reported)
                 {
                     outcome = reported;
@@ -190,16 +194,21 @@ public sealed class StepRunner
             }
 
         }
+        catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new BatchCanceledException(
+                Journal() with { Success = false, Cancelled = true }, inProgress, ex, cancellationToken);
+        }
         finally
         {
             reference?.Dispose();
         }
 
-        int completed = results.Count(r => r.Success);
-        bool success = failedAtIndex is null && !timedOut;
-        return new BatchResult(
-            success, completed, steps.Count, failedAtIndex, results, Exceptions: null, TimedOut: timedOut,
-            ForegroundChanged: foregroundChanged);
+        return Journal();
+
+        BatchResult Journal() => new(
+            failedAtIndex is null && !timedOut, results.Count(r => r.Success), steps.Count, failedAtIndex, results,
+            Exceptions: null, TimedOut: timedOut, ForegroundChanged: foregroundChanged);
     }
 
     private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId, CancellationToken cancellationToken)
