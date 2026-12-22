@@ -67,7 +67,18 @@ internal static class TraceRecorder
         });
     }
 
-    private static void RecordToolResultCore(string toolName, TimeSpan elapsed, string payload, bool isError)
+    /// <summary>The line of a call the client gave up on: it has no result.</summary>
+    public static void RecordCancelledCall(string toolName, TimeSpan elapsed)
+    {
+        BestEffort(() =>
+        {
+            RecordToolResultCore(toolName, elapsed, string.Empty, isError: false, cancelled: true);
+            return true;
+        });
+    }
+
+    private static void RecordToolResultCore(
+        string toolName, TimeSpan elapsed, string payload, bool isError, bool? cancelled = null)
     {
         string? directory = ResolveDirectory(create: true);
         if (directory is null)
@@ -77,14 +88,15 @@ internal static class TraceRecorder
 
         AppendJsonLine(
             Path.Combine(directory, $"winsight-{DateTime.UtcNow:yyyyMMdd}.jsonl"),
-            BuildToolEntry(toolName, elapsed, payload, isError));
+            BuildToolEntry(toolName, elapsed, payload, isError, cancelled));
     }
 
     /// <summary>
     /// The trace line for one tool call: outcome and payload size, never the
     /// payload itself, so clipboard text and captured values stay out of traces.
     /// </summary>
-    internal static object BuildToolEntry(string toolName, TimeSpan elapsed, string payload, bool isError)
+    internal static object BuildToolEntry(
+        string toolName, TimeSpan elapsed, string payload, bool isError, bool? cancelled = null)
     {
         (bool? success, string? error) = TryReadOperationResult(payload);
         return new
@@ -96,6 +108,7 @@ internal static class TraceRecorder
             success,
             error,
             payloadBytes = Encoding.UTF8.GetByteCount(payload),
+            cancelled,
         };
     }
 

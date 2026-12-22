@@ -58,6 +58,11 @@ internal static class ToolSafety
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result, isError: true);
             return result;
         }
+        catch (Exception ex) when (IsAbandoned(ex, cancellationToken))
+        {
+            TraceRecorder.RecordCancelledCall(toolName, stopwatch.Elapsed);
+            throw;
+        }
     }
 
     /// <summary>
@@ -81,6 +86,11 @@ internal static class ToolSafety
             string result = FailureJson(ex);
             TraceRecorder.RecordToolResult(toolName, stopwatch.Elapsed, result, isError: true);
             return result;
+        }
+        catch (Exception ex) when (IsAbandoned(ex, cancellationToken))
+        {
+            TraceRecorder.RecordCancelledCall(toolName, stopwatch.Elapsed);
+            throw;
         }
     }
 
