@@ -14,6 +14,7 @@
 
 using System.Buffers;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ModelContextProtocol;
 
 namespace Winsight.Mcp.Contract;
@@ -22,6 +23,7 @@ internal enum ContractIssueKind
 {
     UnknownArgument,
     InvalidArgument,
+    BrokenText,
 }
 
 /// <summary>
@@ -165,7 +167,16 @@ internal static class ArgumentContract
                 return JsonSerializer.SerializeToElement(text == "true");
             }
 
-            if ((types.Contains(ArrayType) || types.Contains(ObjectType)) && TryParse(text, out JsonElement parsed) &&
+            JsonElement parsed = default;
+            bool isJson = (types.Contains(ArrayType) || types.Contains(ObjectType)) && TryParse(text, out parsed);
+            // A list sent as text hides its own strings from the first pass.
+            if (isJson && FindHalfSurrogate(JsonNode.Parse(text), path) is { } broken)
+            {
+                Issues.Add(new ContractIssue(ContractIssueKind.BrokenText, broken, []));
+                return value;
+            }
+
+            if (isJson &&
                 ((parsed.ValueKind == JsonValueKind.Array && types.Contains(ArrayType)) ||
                  (parsed.ValueKind == JsonValueKind.Object && types.Contains(ObjectType))))
             {
@@ -352,6 +363,57 @@ internal static class ArgumentContract
             }
 
             return schema;
+        }
+    }
+
+    /// <summary>
+    /// Where a string or a member name holds half a surrogate pair, or null. The
+    /// parser accepts the escape; only decoding or rewriting it throws.
+    /// </summary>
+    internal static string? FindHalfSurrogate(JsonNode? node, string path)
+    {
+        // Rewriting is the test: it decodes every string, and unlike a walk it
+        // accepts a repeated member name.
+        if (node is null || CanBeRewritten(node))
+        {
+            return null;
+        }
+
+        try
+        {
+            IEnumerable<(string Path, JsonNode? Node)> children = node switch
+            {
+                JsonObject members => members.Select(member => (Child(path, Shorten(member.Key)), member.Value)),
+                JsonArray elements => elements.Select((element, index) => ($"{path}[{index}]", element)),
+                _ => [],
+            };
+            foreach ((string childPath, JsonNode? child) in children)
+            {
+                if (FindHalfSurrogate(child, childPath) is { } found)
+                {
+                    return found;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            // A broken member name cannot be quoted: the object that holds it is named.
+        }
+
+        return path;
+    }
+
+    private static bool CanBeRewritten(JsonNode node)
+    {
+        try
+        {
+            using Utf8JsonWriter writer = new(Stream.Null);
+            node.WriteTo(writer);
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
         }
     }
 
