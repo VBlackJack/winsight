@@ -31,6 +31,7 @@ public sealed record SessionLockRefusal(string Message, string Source);
 /// <see cref="YieldToUserVariable"/> holds a positive number of milliseconds,
 /// every action that changes the screen fails with <c>user_active</c> while the
 /// last human input is more recent than that. Unset, zero or invalid disables it.
+/// Background-only actions send no input and are exempt.
 /// </summary>
 public static class UserActivityPolicy
 {

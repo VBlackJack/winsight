@@ -19,7 +19,8 @@ qu'un fichier n'a pas pu être remplacé, une application a relancé Winsight : 
 <h2>Partager la souris et le clavier</h2>
 <p>La case <strong>Me laisser la souris et le clavier</strong> n'est pas cochée par défaut. Cochée,
 elle fait patienter Winsight : toute action qui modifie l'écran est refusée tant que vous avez
-utilisé la souris ou le clavier dans les 3 dernières secondes. Un délai plus long déjà réglé dans
+utilisé la souris ou le clavier dans les 3 dernières secondes. Seules passent les actions en
+arrière-plan, qui ne touchent ni la souris, ni le clavier, ni le focus. Un délai plus long déjà réglé dans
 une application est conservé. Décocher la case plus tard ne retire pas le réglage : supprimez
 <code>WINSIGHT_YIELD_TO_USER_MS</code> dans les réglages MCP de l'application.</p>
 <h2>Votre première demande</h2>
@@ -49,6 +50,6 @@ Reopen your applications afterwards to use the new version. To uninstall, close 
 applications first, otherwise some files stay on disk, then use Windows Settings.</p>
 <p lang="en">The optional, unchecked task <strong>Let me keep the mouse and keyboard</strong> makes Winsight
 refuse screen-changing actions while you have used the mouse or keyboard in the last 3 seconds.
-A longer delay already configured in a client is kept. Unchecking it later does not remove the
+Only background actions still run: they touch neither the mouse, the keyboard nor the focus. A longer delay already configured in a client is kept. Unchecking it later does not remove the
 setting: delete <code>WINSIGHT_YIELD_TO_USER_MS</code> from the client's MCP settings.</p>
 </html>

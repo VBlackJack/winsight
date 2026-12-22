@@ -15,6 +15,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
@@ -86,6 +87,15 @@ public sealed partial class ActionInvoker
         }
     }
 
+    /// <summary>
+    /// True for a drop-down list that FlaUI closes with a real click: an editable
+    /// WinForms one. The framework's own lists never offer <c>select_item</c> to the
+    /// scene driver, but a third-party control may.
+    /// </summary>
+    internal static bool ClosesByClick(AutomationElement container) =>
+        container.Properties.ControlType.ValueOrDefault == FlaUIControlType.ComboBox &&
+        container.FrameworkType == FrameworkType.WinForms &&
+        container.AsComboBox().IsEditable;
 
     internal static OperationResult SelectPinnedItem(AutomationElement container, string itemName) =>
         SelectIn(container, ItemNameMatcher.Exact(itemName));
@@ -107,8 +117,17 @@ public sealed partial class ActionInvoker
             ComboBoxItem? selected = comboBox.Select(exact);
             if (selected is null)
             {
-                return OperationResult.Failure(
-                    $"Item \"{exact}\" not found in ComboBox. Available items: {DescribeItems(comboBox.Items.Select(i => i.Text))}");
+                string available = DescribeItems(comboBox.Items.Select(i => i.Text));
+                try
+                {
+                    comboBox.Collapse();
+                }
+                catch (Exception ex) when (ex is NullReferenceException || SafeUiaProperties.IsIgnorableUiaException(ex))
+                {
+                    // Best effort: FlaUI expects an open button that some WinForms lists lack,
+                    // and the caller needs the available items more than a closed list.
+                }
+                return OperationResult.Failure($"Item \"{exact}\" not found in ComboBox. Available items: {available}");
             }
             // Collapse the dropdown so the popup does not linger over the UI.
             comboBox.Collapse();

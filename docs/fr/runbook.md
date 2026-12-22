@@ -50,7 +50,9 @@ L'écran peut être utilisé par une personne ou par une autre session d'agent.
    quand quelqu'un prend le premier plan.
 4. Définissez `WINSIGHT_YIELD_TO_USER_MS` (par exemple `5000`) dans
    l'environnement du serveur pour que tout outil qui modifie l'écran échoue
-   avec `user_active` tant qu'une personne est active.
+   avec `user_active` tant qu'une personne est active. Seules les actions
+   `backgroundOnly=true` s'exécutent encore: elles n'envoient ni souris ni clavier
+   et laissent le focus où il est.
 5. Si des entrées fantômes réinitialisent `humanIdleMs`, activez
    `WINSIGHT_INPUT_HOOK=1` dans l'environnement serveur pour séparer les
    entrées matérielles des injections tierces (`other_injected`) via

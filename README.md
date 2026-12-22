@@ -464,7 +464,7 @@ Optional guardrails:
 | `WINSIGHT_ALLOWED_EXECUTABLES` | Comma/semicolon allowlist for `launch_app` executable paths |
 | `WINSIGHT_DRY_RUN` | `1`/`true`/`yes` blocks mutating tools and `run_steps` screenshot writes, returning what would have run |
 | `WINSIGHT_ALLOW_CLIPBOARD` | `1`/`true`/`yes` enables the clipboard tools and `type_keys mode=paste`; off by default because the clipboard may hold secrets |
-| `WINSIGHT_YIELD_TO_USER_MS` | Milliseconds: every screen-changing action fails with `user_active` while a human input is more recent than this. Unset or `0` disables it |
+| `WINSIGHT_YIELD_TO_USER_MS` | Milliseconds: every screen-changing action fails with `user_active` while a human input is more recent than this, except `backgroundOnly` actions, which send no input. Unset or `0` disables it |
 | `WINSIGHT_MAX_CALL_MS` | Milliseconds, 1000 or more: waiting tools answer with `call_capped` at this limit, and `run_steps` uses it as its default budget, so that a client with a request timeout still gets an answer. Unset or `0` disables it |
 | `WINSIGHT_TRACE` / `WINSIGHT_TRACE_DIR` | Write tool JSONL traces and `run_steps` replay artifacts |
 

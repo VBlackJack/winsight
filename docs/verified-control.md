@@ -206,11 +206,12 @@ only to the completed run; it does not guarantee all future runs.
 - **Standard file dialog fast-path (`select_file_dialog`)**: targets open Windows
   `#32770` Open/Save dialogs, enters the path, clicks confirm and verifies closure.
 - **Background-safe execution (`backgroundOnly=true`)**: on `act_verified` and
-  `run_verified_steps`, restricts execution to UIA patterns that never steal
-  focus or pointer input (`Invoke`, `Toggle`, `SetValue`, `Select`, `Expand`,
-  `Collapse`, `Scroll`). It does not lift the refusal set by
-  `WINSIGHT_YIELD_TO_USER_MS`: while a person is active, a native action answers
-  `blocked` with `user_active` in its message.
+  `run_verified_steps`, restricts execution to UIA patterns that send no mouse or
+  keyboard input and leave the focus where it is (`Invoke`, `Toggle`, `SetValue`,
+  `Select`, `Expand`, `Collapse`, `Scroll`). These actions run even while a person
+  is active: they are not subject to `WINSIGHT_YIELD_TO_USER_MS`. A locked session
+  still refuses them. The application may still react on its own, for example by
+  opening a dialog, so avoid the application the person is working in.
 - **Named multi-app targets (`set_target` + `switch_target`)**: bind short
   aliases to multiple processes in a session and switch between them without
   passing raw PIDs.

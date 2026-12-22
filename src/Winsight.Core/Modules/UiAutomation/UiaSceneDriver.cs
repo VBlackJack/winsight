@@ -19,6 +19,7 @@ using System.Security.Cryptography;
 using System.Text;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Patterns;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 
@@ -32,6 +33,13 @@ public sealed class UiaSceneDriver : ISceneDriver
     // Let the target process the pointer around the press and the release, and each step of the path.
     private const int DragSettleMs = 100;
     private const int DragStepDelayMs = 120;
+
+    /// <summary>Actions made of UIA pattern calls only, allowed with <see cref="SceneAction.BackgroundOnly"/>.</summary>
+    internal static readonly IReadOnlySet<string> BackgroundActions = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "activate", "set_value", "select", "select_many", "select_item", "expand", "collapse", "scroll", "scroll_into_view",
+    };
+
     private readonly WindowDiscovery _discovery;
 
     public UiaSceneDriver(WindowDiscovery? discovery = null)
@@ -132,11 +140,26 @@ public sealed class UiaSceneDriver : ISceneDriver
             ParentIdentity: parentIdentity);
     }
 
-    /// <summary>Validation and dispatch share the desktop lease. The callback precedes any mutation.</summary>
+    /// <summary>
+    /// Validation and dispatch share the desktop lease. The callback precedes any mutation.
+    /// A background-only action runs while a person uses the desktop, so every path
+    /// that needs the pointer, the keyboard or the focus is refused before the callback.
+    /// </summary>
     public OperationResult Act(SceneElement node, SceneAction action, IReadOnlyList<SceneElement> additional, Action beforeDispatch)
     {
-        using DesktopInputLease lease = DesktopInputLease.Acquire();
+        if (action.BackgroundOnly && !BackgroundActions.Contains(action.Action))
+        {
+            return OperationResult.Failure($"backgroundOnly: '{action.Action}' requires foreground focus or pointer input.");
+        }
+        using DesktopInputLease lease = action.BackgroundOnly
+            ? DesktopInputLease.AcquireWithoutInput()
+            : DesktopInputLease.Acquire();
         using UIA3Automation automation = new();
+        if (action.BackgroundOnly)
+        {
+            // UI Automation focuses the target before most pattern calls unless told not to.
+            automation.NativeAutomation2.AutoSetFocus = 0;
+        }
         AutomationElement? element = Resolve(automation, node);
         if (element is null) return OperationResult.Failure("stale: target identity, state, or geometry changed.");
         List<AutomationElement> extras = new();
@@ -150,10 +173,16 @@ public sealed class UiaSceneDriver : ISceneDriver
         if (!node.Visible && action.Action != "scroll_into_view") return OperationResult.Failure("Target is offscreen; scroll_into_view then observe again.");
         if (action.Action == "drag_to" && additional.Count != 1) return OperationResult.Failure("drag_to requires one destination reference.");
         if (action.Action == "select_many" && extras.Any(e => !e.Patterns.SelectionItem.IsSupported)) return OperationResult.Failure("SelectionItem is required on every target.");
-        if (action.BackgroundOnly && action.Action == "activate" &&
-            !element.Patterns.Invoke.IsSupported && !element.Patterns.Toggle.IsSupported)
+        // Read once: a pattern that vanished after the check would fall back to a click.
+        IInvokePattern? invoke = action.Action == "activate" ? element.Patterns.Invoke.PatternOrDefault : null;
+        ITogglePattern? toggle = action.Action == "activate" && invoke is null ? element.Patterns.Toggle.PatternOrDefault : null;
+        if (action.BackgroundOnly && action.Action == "activate" && invoke is null && toggle is null)
         {
             return OperationResult.Failure("backgroundOnly: target does not support UIA Invoke or Toggle pattern (would require pointer click).");
+        }
+        if (action.BackgroundOnly && action.Action == "select_item" && ActionInvoker.ClosesByClick(element))
+        {
+            return OperationResult.Failure("backgroundOnly: this drop-down list closes with a pointer click.");
         }
         if (action.Action is "drag_to" or "right_click" or "double_click")
         {
@@ -171,8 +200,8 @@ public sealed class UiaSceneDriver : ISceneDriver
         switch (action.Action)
         {
             case "activate":
-                if (element.Patterns.Invoke.PatternOrDefault is { } invoke) invoke.Invoke();
-                else if (element.Patterns.Toggle.PatternOrDefault is { } toggle) toggle.Toggle();
+                if (invoke is not null) invoke.Invoke();
+                else if (toggle is not null) toggle.Toggle();
                 else if (ClickNode(automation, node, element, ClickStyle.Primary) is { } refused) return refused;
                 break;
             case "set_value": element.Patterns.Value.Pattern.SetValue(action.Text!); break;
