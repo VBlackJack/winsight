@@ -19,6 +19,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.VisualRegression;
 using Winsight.Mcp.Serialization;
 
@@ -97,13 +98,20 @@ public static class WaitAnyTool
 
                 Stopwatch stopwatch = Stopwatch.StartNew();
                 long lastProgressMs = 0;
+                // element_not_exists branches whose walk has not completed once.
+                HashSet<int> unwalked = new(Enumerable.Range(0, conditions.Length)
+                    .Where(i => conditions[i].Kind == "element_not_exists"));
                 do
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     for (int i = 0; i < conditions.Length; i++)
                     {
-                        (bool matched, object? evidence) = EvaluateBranch(
+                        (bool matched, object? evidence, bool complete) = EvaluateBranch(
                             store.Services, pid, conditions[i], visualBaselines.GetValueOrDefault(i));
+                        if (complete)
+                        {
+                            unwalked.Remove(i);
+                        }
                         if (matched)
                         {
                             progress?.Report(new ProgressNotificationValue
@@ -140,7 +148,11 @@ public static class WaitAnyTool
                 } while (stopwatch.ElapsedMilliseconds < timeoutMs);
 
                 return Serialize(OperationResult.FailureWith(
-                    $"timed_out: none of the {conditions.Length} conditions held within {timeoutMs} ms.",
+                    $"timed_out: none of the {conditions.Length} conditions held within {timeoutMs} ms." +
+                    (unwalked.Count == 0
+                        ? string.Empty
+                        : $" The UI Automation walk never completed for branch(es) {string.Join(", ", unwalked)}, " +
+                          "so absence could not be established."),
                     new { matched = false, elapsedMs = stopwatch.ElapsedMilliseconds, branchCount = conditions.Length }));
             }
             finally
@@ -157,8 +169,12 @@ public static class WaitAnyTool
         if (branch is null || string.IsNullOrWhiteSpace(branch.Kind)) return "kind is required.";
         return branch.Kind switch
         {
-            "element_exists" or "element_not_exists" => branch.Locator is null ? "locator is required." : null,
-            "value_contains" => branch.Locator is null || string.IsNullOrEmpty(branch.ExpectedText) ? "locator and expectedText are required." : null,
+            "element_exists" or "element_not_exists" => branch.Locator is null || branch.Locator.IsEmpty
+                ? "a non-empty locator is required."
+                : null,
+            "value_contains" => branch.Locator is null || branch.Locator.IsEmpty || string.IsNullOrEmpty(branch.ExpectedText)
+                ? "a non-empty locator and expectedText are required."
+                : null,
             "window_open" or "window_closed" => string.IsNullOrWhiteSpace(branch.WindowTitle) ? "windowTitle is required." : null,
             "ocr_contains" => string.IsNullOrWhiteSpace(branch.ExpectedText) ? "expectedText is required." : null,
             "visual_change" => null,
@@ -166,7 +182,7 @@ public static class WaitAnyTool
         };
     }
 
-    private static (bool Matched, object? Evidence) EvaluateBranch(
+    private static (bool Matched, object? Evidence, bool Complete) EvaluateBranch(
         SceneServices services,
         int pid,
         WaitAnyBranch branch,
@@ -177,48 +193,48 @@ public static class WaitAnyTool
             case "element_exists":
                 {
                     OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
-                    return (read.Success, read.Data);
+                    return (read.Success, read.Data, true);
                 }
             case "element_not_exists":
                 {
-                    OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
-                    return (!read.Success, read.Error);
+                    ElementProbe probe = services.ElementState.Probe(pid, branch.Locator!, branch.WindowTitle);
+                    return (probe.ProvesAbsence, probe.Result.Error, probe.Complete);
                 }
             case "value_contains":
                 {
                     OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
-                    if (!read.Success || read.Data is not ElementState state) return (false, null);
+                    if (!read.Success || read.Data is not ElementState state) return (false, null, true);
                     bool hit = (state.Value?.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase) ?? false) ||
                                state.Name.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase);
-                    return (hit, state);
+                    return (hit, state, true);
                 }
             case "window_open":
                 {
                     IReadOnlyList<WindowDescriptor> windows = services.Windows.List(pid);
                     WindowDescriptor? found = windows.FirstOrDefault(w => w.Title.Contains(branch.WindowTitle!, StringComparison.OrdinalIgnoreCase));
-                    return (found is not null, found);
+                    return (found is not null, found, true);
                 }
             case "window_closed":
                 {
                     IReadOnlyList<WindowDescriptor> windows = services.Windows.List(pid);
                     bool stillOpen = windows.Any(w => w.Title.Contains(branch.WindowTitle!, StringComparison.OrdinalIgnoreCase));
-                    return (!stillOpen, windows);
+                    return (!stillOpen, windows, true);
                 }
             case "ocr_contains":
                 {
                     OperationResult ocr = services.Ocr.Read(pid, branch.WindowTitle);
-                    if (!ocr.Success || ocr.Data is not VisualTextResult text) return (false, null);
-                    return (text.Text.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase), text);
+                    if (!ocr.Success || ocr.Data is not VisualTextResult text) return (false, null, true);
+                    return (text.Text.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase), text, true);
                 }
             case "visual_change":
                 {
-                    if (visualBaseline is null) return (false, null);
+                    if (visualBaseline is null) return (false, null, true);
                     using CapturedFrame current = services.Capture.CaptureFrame(pid, branch.WindowTitle);
                     VisualDiffResult diff = services.VisualDiffer.Compare(visualBaseline.Bitmap, current.Bitmap, VisualDiffOptions.FromEnvironment());
-                    return (!diff.Passed, new { diff.Ssim, diff.LocalSsimMin, diff.PixelDiffRatio });
+                    return (!diff.Passed, new { diff.Ssim, diff.LocalSsimMin, diff.PixelDiffRatio }, true);
                 }
             default:
-                return (false, null);
+                return (false, null, true);
         }
     }
 

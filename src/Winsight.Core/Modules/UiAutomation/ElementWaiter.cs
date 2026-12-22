@@ -28,6 +28,15 @@ namespace Winsight.Core.Modules.UiAutomation;
 /// </summary>
 public sealed class ElementWaiter
 {
+    private readonly Func<ElementLocator, WaitCondition, PollResult>? _probe;
+
+    public ElementWaiter()
+    {
+    }
+
+    /// <summary>Replaces the live UIA walk by a scripted one in tests.</summary>
+    internal ElementWaiter(Func<ElementLocator, WaitCondition, PollResult> probe) => _probe = probe;
+
     /// <summary>
     /// Wait until <paramref name="condition"/> holds for the locator.
     /// Null timeout/poll interval fall back to <see cref="UiaDefaults"/>.
@@ -109,14 +118,15 @@ public sealed class ElementWaiter
             }
         }
 
-        using UIA3Automation automation = new();
+        using UIA3Automation? automation = _probe is null ? new UIA3Automation() : null;
         Stopwatch stopwatch = Stopwatch.StartNew();
         ElementStateStabilityTracker stabilityTracker = new();
+        bool walkCompleted = false;
 
         while (true)
         {
-            PollResult poll = EvaluateOnce(
-                automation,
+            PollResult poll = _probe?.Invoke(locator, condition) ?? EvaluateOnce(
+                automation!,
                 processId,
                 locator,
                 condition,
@@ -126,6 +136,7 @@ public sealed class ElementWaiter
             {
                 return OperationResult.FailureWith(poll.StrictError, poll.Candidates);
             }
+            walkCompleted |= poll.Complete;
             if (condition == WaitCondition.StableFor)
             {
                 if (stabilityTracker.Observe(poll.State, stopwatch.ElapsedMilliseconds, stableForMs!.Value))
@@ -134,7 +145,8 @@ public sealed class ElementWaiter
                         condition.ToString(), ConditionMet: true, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State));
                 }
             }
-            else if (poll.ConditionMet)
+            // A walk that lost a branch cannot prove that nothing matches.
+            else if (poll.ConditionMet && (poll.Complete || condition != WaitCondition.NotExists))
             {
                 return OperationResult.OkWith(new WaitOutcome(
                     condition.ToString(), ConditionMet: true, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State,
@@ -144,7 +156,10 @@ public sealed class ElementWaiter
             {
                 return OperationResult.FailureWith(
                     $"Condition '{condition}' not met for locator {locator} in process {processId} " +
-                    $"after {stopwatch.ElapsedMilliseconds} ms ({poll.MatchCount} match(es) on last poll).{poll.Health}",
+                    $"after {stopwatch.ElapsedMilliseconds} ms ({poll.MatchCount} match(es) on last poll).{poll.Health}" +
+                    (walkCompleted || condition != WaitCondition.NotExists
+                        ? string.Empty
+                        : " The UI Automation walk never completed, so absence could not be established."),
                     new WaitOutcome(
                         condition.ToString(), ConditionMet: false, stopwatch.ElapsedMilliseconds, poll.MatchCount, poll.State,
                         poll.ChildCount));
@@ -153,14 +168,15 @@ public sealed class ElementWaiter
         }
     }
 
-    private sealed record PollResult(
+    internal sealed record PollResult(
         bool ConditionMet,
         int MatchCount,
         ElementState? State,
         string? StrictError = null,
         IReadOnlyList<ElementCandidate>? Candidates = null,
         int? ChildCount = null,
-        string Health = "");
+        string Health = "",
+        bool Complete = true);
 
     private sealed record WaitExpectation(
         string? Text,
@@ -178,19 +194,22 @@ public sealed class ElementWaiter
     {
         WalkHealth health = new();
         List<ElementMatch> matches;
+        ElementLookupStatus status;
         try
         {
             IReadOnlyList<WindowRoot> windows =
                 ElementFinder.ResolveWindows(automation, processId, windowTitle, health);
             matches = ElementFinder.CollectMatches(windows, locator, health);
+            status = ElementProbe.Classify(windows.Count, matches.Count, locator.Index);
         }
         catch (Exception ex) when (UiaFailures.IsTransient(ex))
         {
             // The UI mutated mid-walk (window closing, popup tearing down).
             // Treat as an unmet condition and let the next poll retry.
             health.Drop(ex);
-            return new PollResult(ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe());
+            return new PollResult(ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe(), Complete: false);
         }
+        int totalMatches = matches.Count;
 
         if (locator.Index is int index)
         {
@@ -207,7 +226,12 @@ public sealed class ElementWaiter
                     : new PollResult(false, 0, null, Health: health.Describe());
 
             case WaitCondition.NotExists:
-                return new PollResult(matches.Count == 0, matches.Count, null, Health: health.Describe());
+                return new PollResult(
+                    status is ElementLookupStatus.None or ElementLookupStatus.WindowNotFound,
+                    totalMatches,
+                    null,
+                    Health: health.Describe(),
+                    Complete: health.Complete);
 
             case WaitCondition.Enabled:
             case WaitCondition.Visible:

@@ -28,15 +28,18 @@ public sealed class ElementStateReader
     /// Locate a single element (strict) and return its
     /// <see cref="ElementState"/> snapshot wrapped in an OperationResult.
     /// </summary>
-    public OperationResult Read(int processId, ElementLocator locator, string? windowTitle = null)
+    public OperationResult Read(int processId, ElementLocator locator, string? windowTitle = null) =>
+        Probe(processId, locator, windowTitle).Result;
+
+    /// <summary><see cref="Read"/> with what the lookup established, to decide absence.</summary>
+    public ElementProbe Probe(int processId, ElementLocator locator, string? windowTitle = null)
     {
         using UIA3Automation automation = new();
         ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
-        if (!search.Found)
-        {
-            return OperationResult.FailureWith(search.Error!, search.Candidates);
-        }
-        return OperationResult.OkWith(BuildState(search.Match!));
+        OperationResult result = search.Found
+            ? OperationResult.OkWith(BuildState(search.Match!))
+            : OperationResult.FailureWith(search.Error!, search.Candidates);
+        return new ElementProbe(result, search.Status, search.Complete);
     }
 
     /// <summary>

@@ -45,17 +45,23 @@ internal sealed record WindowRoot(
 internal sealed record ElementSearchResult(
     ElementMatch? Match,
     string? Error,
-    IReadOnlyList<ElementCandidate>? Candidates)
+    IReadOnlyList<ElementCandidate>? Candidates,
+    ElementLookupStatus Status = ElementLookupStatus.None,
+    bool Complete = false)
 {
     public bool Found => Match is not null;
 
     public AutomationElement? Element => Match?.Element;
 
-    public static ElementSearchResult Success(ElementMatch match) =>
-        new(match, null, null);
+    public static ElementSearchResult Success(ElementMatch match, bool complete) =>
+        new(match, null, null, ElementLookupStatus.Found, complete);
 
-    public static ElementSearchResult Failure(string error, IReadOnlyList<ElementCandidate>? candidates = null) =>
-        new(null, error, candidates);
+    public static ElementSearchResult Failure(
+        string error,
+        IReadOnlyList<ElementCandidate>? candidates = null,
+        ElementLookupStatus status = ElementLookupStatus.None,
+        bool complete = false) =>
+        new(null, error, candidates, status, complete);
 }
 
 /// <summary>
@@ -196,12 +202,16 @@ internal static class ElementFinder
         IReadOnlyList<WindowRoot> windows = ResolveWindows(automation, processId, windowTitle, health);
         if (windows.Count == 0)
         {
-            return ElementSearchResult.Failure(BuildNoWindowError(processId, windowTitle) + health.Describe());
+            return ElementSearchResult.Failure(
+                BuildNoWindowError(processId, windowTitle) + health.Describe(),
+                status: ElementLookupStatus.WindowNotFound,
+                complete: health.Complete);
         }
 
         List<ElementMatch> matches = CollectMatches(windows, locator, health);
 
-        if (matches.Count == 0)
+        ElementLookupStatus status = ElementProbe.Classify(windows.Count, matches.Count, locator.Index);
+        if (status == ElementLookupStatus.None)
         {
             List<ElementCandidate> suggestions = CollectNearMisses(windows, locator);
             string suffix = suggestions.Count > 0
@@ -209,30 +219,32 @@ internal static class ElementFinder
                 : string.Empty;
             return ElementSearchResult.Failure(
                 $"Element not found for locator {locator} in process {processId}.{suffix}{health.Describe()}",
-                suggestions.Count > 0 ? suggestions : null);
+                suggestions.Count > 0 ? suggestions : null,
+                status,
+                health.Complete);
         }
 
-        if (locator.Index is int index)
+        if (status == ElementLookupStatus.IndexOutOfRange)
         {
-            if (index < 0 || index >= matches.Count)
-            {
-                return ElementSearchResult.Failure(
-                    $"Locator index {index} is out of range: {matches.Count} element(s) matched. " +
-                    $"Candidates: {DescribeCandidates(Cap(matches))}",
-                    Cap(matches));
-            }
-            return ElementSearchResult.Success(matches[index]);
+            return ElementSearchResult.Failure(
+                $"Locator index {locator.Index} is out of range: {matches.Count} element(s) matched. " +
+                $"Candidates: {DescribeCandidates(Cap(matches))}",
+                Cap(matches),
+                status,
+                health.Complete);
         }
 
-        if (matches.Count > 1)
+        if (status == ElementLookupStatus.Ambiguous)
         {
             return ElementSearchResult.Failure(
                 $"Locator {locator} matched {matches.Count} elements in process {processId}. " +
                 $"Add 'index' (0-based) or narrow the locator. Candidates: {DescribeCandidates(Cap(matches))}",
-                Cap(matches));
+                Cap(matches),
+                status,
+                health.Complete);
         }
 
-        return ElementSearchResult.Success(matches[0]);
+        return ElementSearchResult.Success(matches[locator.Index ?? 0], health.Complete);
     }
 
     private static string BuildNoWindowError(int processId, string? windowTitle)
