@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Diagnostics;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -35,6 +37,8 @@ namespace Winsight.Mcp.Tests;
 public sealed class StopSwitchBaselineToolTests : IDisposable
 {
     private const string BaselineKey = "stopped.png";
+    private const int PictureRetryMs = 100;
+    private static readonly TimeSpan PictureBound = TimeSpan.FromSeconds(10);
 
     private readonly GuardrailScope _scope = new();
     private readonly OffScreenWindow _window;
@@ -84,15 +88,47 @@ public sealed class StopSwitchBaselineToolTests : IDisposable
     // A byte after the end of the image keeps it readable and tells the saved file from a new capture of the window.
     private byte[] CreateBaseline()
     {
-        // The first picture of a window nothing has pictured yet can come back empty: it is replaced by a second one.
-        Compare(updateBaseline: false);
-        CallToolResult created = Compare(updateBaseline: true);
-        created.IsError.Should().NotBe(true, Json(created).ToString());
+        SavePictureOfTheWindow();
         using (FileStream file = new(BaselinePath, FileMode.Append))
         {
             file.WriteByte(0);
         }
         return File.ReadAllBytes(BaselinePath);
+    }
+
+    // The first pictures of a window nothing has pictured yet can come back empty, a single colour.
+    private void SavePictureOfTheWindow()
+    {
+        Stopwatch elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            CallToolResult saved = Compare(updateBaseline: true);
+            saved.IsError.Should().NotBe(true, Json(saved).ToString());
+            if (!IsSingleColour(BaselinePath))
+            {
+                return;
+            }
+            elapsed.Elapsed.Should().BeLessThan(
+                PictureBound, "the capture of the test window should show its title, not a single colour");
+            Thread.Sleep(PictureRetryMs);
+        }
+    }
+
+    private static bool IsSingleColour(string path)
+    {
+        using Bitmap image = new(path);
+        int first = image.GetPixel(0, 0).ToArgb();
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                if (image.GetPixel(x, y).ToArgb() != first)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     // The window is named to the capture: a system overlay can be the main window of the test process.

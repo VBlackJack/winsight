@@ -142,7 +142,9 @@ public static class CaptureScreenshotTool
                 };
             }
             // A saved image, a visual baseline for one, is not replaced while the person has stopped Winsight.
-            if (!string.IsNullOrWhiteSpace(outputPath) && File.Exists(outputPath) &&
+            // Under the baseline directory even a new file is refused: a later comparison would trust it.
+            if (!string.IsNullOrWhiteSpace(outputPath) &&
+                (File.Exists(outputPath) || CompareVisualBaselineTool.IsUnderBaselineDirectory(outputPath)) &&
                 CompareVisualBaselineTool.RefuseWhenStopped() is { } stopRefusal)
             {
                 return stopRefusal;

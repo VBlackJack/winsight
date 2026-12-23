@@ -123,9 +123,33 @@ public sealed class StopSwitchSavedFileTests : IDisposable
     [Fact]
     public void A_stop_does_not_refuse_a_capture_to_a_new_path()
     {
+        _scope.Set(CompareVisualBaselineTool.BaselineDirectoryVariable, Path.Combine(_scope.Directory, "baselines"));
         _scope.Stop.Set();
 
         CallToolResult result = Capture(Path.Combine(_scope.Directory, "new.png"));
+
+        ErrorOf(result).Should().Contain($"process {NoWindowProcessId}");
+    }
+
+    [Fact]
+    public void A_stop_refuses_a_capture_to_a_new_path_under_the_baseline_directory()
+    {
+        string baselines = Path.Combine(_scope.Directory, "baselines");
+        _scope.Set(CompareVisualBaselineTool.BaselineDirectoryVariable, baselines);
+        _scope.Stop.Set();
+
+        CallToolResult result = Capture(Path.Combine(_scope.Directory, "BASELINES", "new.png"));
+
+        AssertStopRefusal(result);
+    }
+
+    [Fact]
+    public void A_stop_does_not_refuse_a_capture_beside_the_baseline_directory_under_the_same_prefix()
+    {
+        _scope.Set(CompareVisualBaselineTool.BaselineDirectoryVariable, Path.Combine(_scope.Directory, "baselines"));
+        _scope.Stop.Set();
+
+        CallToolResult result = Capture(Path.Combine(_scope.Directory, "baselines-other", "new.png"));
 
         ErrorOf(result).Should().Contain($"process {NoWindowProcessId}");
     }

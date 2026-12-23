@@ -218,6 +218,14 @@ public static class CompareVisualBaselineTool
         return Path.Combine(localAppData, DefaultBaselineSubdirectory);
     }
 
+    /// <summary>Whether the path is inside the baseline directory, whether or not the file exists.</summary>
+    internal static bool IsUnderBaselineDirectory(string path) =>
+        IsInside(Path.GetFullPath(ResolveBaselineDirectory()), Path.GetFullPath(path));
+
+    private static bool IsInside(string directory, string path) => path.StartsWith(
+        directory.EndsWith(Path.DirectorySeparatorChar) ? directory : directory + Path.DirectorySeparatorChar,
+        StringComparison.OrdinalIgnoreCase);
+
     internal static string ResolveBaselinePath(string baselineKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baselineKey);
@@ -242,11 +250,7 @@ public static class CompareVisualBaselineTool
 
         string baselineDirectory = Path.GetFullPath(ResolveBaselineDirectory());
         string baselinePath = Path.GetFullPath(Path.Combine(baselineDirectory, normalizedKey));
-        string directoryWithSeparator = baselineDirectory.EndsWith(Path.DirectorySeparatorChar)
-            ? baselineDirectory
-            : baselineDirectory + Path.DirectorySeparatorChar;
-
-        if (!baselinePath.StartsWith(directoryWithSeparator, StringComparison.OrdinalIgnoreCase))
+        if (!IsInside(baselineDirectory, baselinePath))
         {
             throw new ArgumentException(
                 "baselineKey must stay inside WINSIGHT_VISUAL_BASELINE_DIR.",

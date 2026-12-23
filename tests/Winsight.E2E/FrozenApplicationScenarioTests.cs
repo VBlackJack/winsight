@@ -14,12 +14,15 @@
 
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using FlaUI.Core.Definitions;
 using FluentAssertions;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
+using Winsight.Mcp;
+using Winsight.Mcp.Tools;
 using Xunit;
 
 namespace Winsight.E2E;
@@ -34,6 +37,7 @@ public class FrozenApplicationScenarioTests(FrozenApplicationFixture fixture)
 {
     private const int AbsenceTimeoutMs = 1000;
     private const string AbsentElementId = "NoSuchElement";
+    private const string Goal = "click increment";
 
     [Fact]
     public void The_first_walk_freezes_the_sample()
@@ -140,11 +144,67 @@ public class FrozenApplicationScenarioTests(FrozenApplicationFixture fixture)
     }
 
     [Fact]
+    public void Observe_says_its_elements_are_incomplete()
+    {
+        string answer = fixture.Run(() => AgentExperienceTool.Observe(
+            new WindowDiscovery(), new AffordanceScanner(), new WindowCapture(), new SessionTarget(),
+            new SessionMemory(), processId: fixture.ProcessId));
+
+        ShouldSayItsScanWasCut(answer);
+    }
+
+    [Fact]
+    public void Plan_steps_says_it_planned_from_an_incomplete_list()
+    {
+        string answer = fixture.Run(() => AgentExperienceTool.PlanSteps(
+            new AffordanceScanner(), new SessionTarget(), new SessionMemory(), Goal,
+            processId: fixture.ProcessId));
+
+        ShouldSayItsScanWasCut(answer);
+    }
+
+    [Fact]
+    public void Repair_locator_says_it_searched_an_incomplete_list()
+    {
+        string answer = fixture.Run(() => AgentExperienceTool.RepairLocator(
+            new AffordanceScanner(), new SessionTarget(), new SessionMemory(), "increment",
+            processId: fixture.ProcessId));
+
+        ShouldSayItsScanWasCut(answer);
+    }
+
+    [Fact]
+    public void Acting_on_an_element_observed_before_the_freeze_sends_nothing()
+    {
+        SceneAction action = new(
+            fixture.ObservationBeforeFreeze, fixture.IncrementRef, "activate",
+            new SceneExpectation("name", "Count: 1", new ElementLocator(AutomationId: "CountLabel")),
+            BackgroundOnly: true);
+
+        using JsonDocument answer = JsonDocument.Parse(fixture.Run(
+            () => VerifiedSceneTool.Act(fixture.Scenes, action).GetAwaiter().GetResult()));
+
+        JsonElement result = answer.RootElement;
+        result.GetProperty("status").GetString().Should().Be("blocked", result.ToString());
+        result.GetProperty("dispatched").GetBoolean().Should().BeFalse();
+        result.GetProperty("message").GetString().Should().StartWith(TargetNotRespondingException.Code + ":");
+    }
+
+    [Fact]
     public void The_tree_inspection_fails_in_time()
     {
         Action inspect = () => fixture.Run(() => new UiTreeInspector().Inspect(fixture.ProcessId));
 
         inspect.Should().Throw<TargetNotRespondingException>();
+    }
+
+    private static void ShouldSayItsScanWasCut(string answer)
+    {
+        using JsonDocument document = JsonDocument.Parse(answer);
+        JsonElement data = document.RootElement.GetProperty("data");
+
+        data.GetProperty("truncated").GetBoolean().Should().BeTrue(answer);
+        data.GetProperty("truncationReason").GetString().Should().Be(TraversalTruncationReasons.ComError);
     }
 }
 
@@ -157,6 +217,7 @@ public sealed class FrozenApplicationFixture : IDisposable
     private const string MainWindowTitle = "Winsight Sample - Counter";
     private const string FreezingWindowTitle = "Winsight Sample - Freezes when read";
     private const string ReadyElementId = "CountLabel";
+    private const string ActedElementId = "IncrementButton";
     private const int MaximumElements = 500;
     private const int WindowPollMs = 100;
     private const int ProbeTimeoutMs = 1000;
@@ -185,6 +246,7 @@ public sealed class FrozenApplicationFixture : IDisposable
                 _process.Id, new ElementLocator(AutomationId: ReadyElementId), WaitCondition.Exists,
                 windowTitle: MainWindowTitle);
             ready.Success.Should().BeTrue(ready.Error);
+            (ObservationBeforeFreeze, IncrementRef) = ObserveMainWindow();
             IntPtr freezing = WaitForFreezingWindow();
             Answers(freezing, (int)WindowBound.TotalMilliseconds)
                 .Should().BeTrue("nothing has read the name of its button yet");
@@ -215,6 +277,13 @@ public sealed class FrozenApplicationFixture : IDisposable
     }
 
     public int ProcessId => _process.Id;
+
+    public SceneStore Scenes { get; } = new();
+
+    /// <summary>An observation of the main window alone, taken while the sample still answered.</summary>
+    public string ObservationBeforeFreeze { get; }
+
+    public string IncrementRef { get; }
 
     /// <summary>Null when the walk did not return within its bound.</summary>
     public SceneCapture? FirstWalk { get; }
@@ -248,6 +317,17 @@ public sealed class FrozenApplicationFixture : IDisposable
         {
             Directory.Delete(_outputDirectory, recursive: true);
         }
+    }
+
+    // The title keeps the walk out of the window that freezes when read.
+    private (string Observation, string Ref) ObserveMainWindow()
+    {
+        using JsonDocument observed = JsonDocument.Parse(VerifiedSceneTool.Observe(
+            Scenes, new SessionTarget(), _process.Id, MainWindowTitle));
+        string observation = observed.RootElement.GetProperty("data").GetProperty("id").GetString()!;
+        SceneElement button = Scenes.Get(observation)!.Capture.Elements
+            .Single(element => element.Locator.AutomationId == ActedElementId);
+        return (observation, button.Ref);
     }
 
     // A faulted task has ended too: its exception is read by the caller.
