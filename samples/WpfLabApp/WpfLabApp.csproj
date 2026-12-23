@@ -4,10 +4,17 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Winsight.Samples.WpfLab</RootNamespace>
     <AssemblyName>WpfLabApp</AssemblyName>
     <ApplicationIcon />
     <Description>WPF target that reproduces the input paths of a production shell: a low-level keyboard hook reading GetAsyncKeyState, OLE drag and drop between tabs and a tree, time-stamped tree item names, a tooltip distinct from its HelpText, and a raw Win32 pointer probe that resolves hover once per frame like an immediate-mode GPU UI.</Description>
   </PropertyGroup>
+
+  <!-- WinForms hosts the MDI fixture only; its global usings would make WPF type names ambiguous. -->
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
 
 </Project>

@@ -42,6 +42,7 @@ public partial class MainWindow : Window
     private const string ToolWindowArgument = "--covering-tool-window";
     private const string ToolWindowTitle = "Winsight Lab - Tool window";
     private const string LongListsArgument = "--long-lists";
+    private const string MdiArgument = "--mdi";
     private const int PointerProbeWidth = 480;
     private const int PointerProbeHeight = 320;
     private static readonly TimeSpan ClockInterval = TimeSpan.FromSeconds(1);
@@ -97,6 +98,7 @@ public partial class MainWindow : Window
     {
         ShowCoveringToolWindow();
         ShowLongListsWindow();
+        ShowMdiWindows();
         if (!Environment.GetCommandLineArgs().Contains(PointerProbeArgument, StringComparer.OrdinalIgnoreCase) ||
             !NativeMethods.GetWindowRect(new WindowInteropHelper(this).Handle, out NativeRect frame))
         {
@@ -132,6 +134,14 @@ public partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains(LongListsArgument, StringComparer.OrdinalIgnoreCase))
         {
             new LongListsWindow { Owner = this }.Show();
+        }
+    }
+
+    private static void ShowMdiWindows()
+    {
+        if (Environment.GetCommandLineArgs().Contains(MdiArgument, StringComparer.OrdinalIgnoreCase))
+        {
+            MdiLabWindows.Show();
         }
     }
 

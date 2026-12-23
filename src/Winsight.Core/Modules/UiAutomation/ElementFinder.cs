@@ -289,7 +289,8 @@ internal static class ElementFinder
                 }
 
                 AutomationElement current = queue.Dequeue();
-                if (!health.TryRead(() => ReadSnapshot(current), out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
+                if (!health.TryRead(() => IsForeignWindow(current, window.Handle), out bool foreign) || foreign ||
+                    !health.TryRead(() => ReadSnapshot(current), out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
                 {
                     continue;
                 }
@@ -323,7 +324,8 @@ internal static class ElementFinder
 
     private static bool IsForeignWindow(AutomationElement element, IntPtr windowHandle) =>
         element.Properties.ControlType.ValueOrDefault == FlaUI.Core.Definitions.ControlType.Window &&
-        element.Properties.NativeWindowHandle.ValueOrDefault != windowHandle;
+        NestedWindowRule.IsSeparateRoot(
+            element.Properties.NativeWindowHandle.ValueOrDefault.ToInt64(), windowHandle.ToInt64(), WindowGeometry.RootOf);
 
     private static (string AutomationId, string Name, string ClassName, string ControlType) ReadSnapshot(
         AutomationElement element) =>
@@ -332,7 +334,7 @@ internal static class ElementFinder
             element.Properties.ClassName.ValueOrDefault ?? string.Empty,
             element.Properties.ControlType.ValueOrDefault.ToString());
 
-    private static string? FindDescendantText(AutomationElement element, string wanted, WalkHealth health) =>
+    internal static string? FindDescendantText(AutomationElement element, string wanted, WalkHealth health) =>
         DescendantTextSearch.Find(
             element,
             current => SafeChildren(current, health),

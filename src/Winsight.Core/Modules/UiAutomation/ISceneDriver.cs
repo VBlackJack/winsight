@@ -28,4 +28,27 @@ public interface ISceneDriver
         TimeProvider? timeProvider = null);
 
     OperationResult Act(SceneElement node, SceneAction action, IReadOnlyList<SceneElement> additional, Action beforeDispatch);
+
+    /// <summary>
+    /// Every element matching the locator, searched up to the traversal limit
+    /// instead of one page; the locator index is ignored. This default filters a
+    /// capture, so it cannot match a class name or a descendant text.
+    /// </summary>
+    SceneCapture CaptureMatching(int processId, string? title, ElementLocator target, TimeSpan? timeBudget = null)
+    {
+        SceneCapture all = Capture(processId, title, UiaDefaults.MaxTraversalNodes, timeBudget);
+        return all with
+        {
+            Elements = all.Elements
+                .Where(e => LocatorMatcher.Matches(
+                    target, e.Locator.AutomationId, e.Locator.Name ?? e.Name, className: null, e.Role))
+                .ToList(),
+        };
+    }
+
+    /// <summary>
+    /// The current state of an observed element, found again by its identity in
+    /// its window, with its text uncut. Null when it is gone or the driver cannot tell.
+    /// </summary>
+    ElementState? ReadPinned(int processId, SceneElement element) => null;
 }
