@@ -79,6 +79,16 @@ public sealed class FramePopupAndClickTests : IDisposable
         _waits.Should().BeGreaterThan(0);
     }
 
+    [Fact]
+    public void An_unread_window_is_told_to_be_restored_when_it_is_minimized()
+    {
+        ToolAccessPolicy.WindowClassOf = _ => FrameHostProcesses.FrameWindowClass;
+
+        OperationResult? refused = ToolAccessPolicy.RaisedWindowRefusal(FramePid, Window);
+
+        refused!.Error.Should().Contain($"manage_window(action=\"restore\", windowHandle={Window})");
+    }
+
     [Theory]
     [InlineData(true, ToolAccessPolicy.PolicyDeniedCode)]
     [InlineData(false, ToolAccessPolicy.FrameContentUnknownCode)]

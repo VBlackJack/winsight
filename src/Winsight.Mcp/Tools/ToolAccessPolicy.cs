@@ -223,7 +223,9 @@ internal static partial class ToolAccessPolicy
             return AgentFailure.Repairable(
                 FrameContentUnknownCode,
                 $"{FrameContentUnknownCode}: the application shown by this window of process {processId} " +
-                $"could not be read after {FrameContentTimeoutMs} ms, so nothing was sent. Observe, then retry.",
+                $"could not be read after {FrameContentTimeoutMs} ms, so nothing was sent. If the window is minimized, " +
+                $"call manage_window(action=\"restore\", windowHandle={windowHandle}) first, then retry; " +
+                "otherwise observe, then retry.",
                 cause: FrameContentCause,
                 suggestedTool: "observe_scene");
         }
