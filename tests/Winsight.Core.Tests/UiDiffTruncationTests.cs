@@ -49,6 +49,49 @@ public sealed class UiDiffTruncationTests
         change.Verdict.Should().Be(UiDiffer.VerdictInconclusive);
     }
 
+    [Fact]
+    public void An_element_of_a_window_that_opened_is_added_although_the_before_side_was_truncated()
+    {
+        UiChange change = UiDiffer.Diff(Snapshot(true), Snapshot(false, Button("Save")) with { Windows = [App(1)] });
+
+        change.ElementsAdded.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void An_element_of_a_window_that_closed_is_removed_although_the_after_side_was_truncated()
+    {
+        UiChange change = UiDiffer.Diff(Snapshot(false, Button("Save")) with { Windows = [App(1)] }, Snapshot(true));
+
+        change.ElementsRemoved.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void A_new_window_under_a_title_already_there_does_not_add_to_a_truncated_side()
+    {
+        UiChange change = UiDiffer.Diff(
+            Snapshot(true) with { Windows = [App(1)] },
+            Snapshot(false, Button("Save")) with { Windows = [App(1), App(2)] });
+
+        change.ElementsAdded.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Elements_that_share_a_key_are_not_compared_with_a_truncated_side(
+        bool beforeTruncated, bool afterTruncated)
+    {
+        UiSnapshot before = Snapshot(beforeTruncated, Button("Sync") with { ToggleState = "Off" }, Button("Sync"));
+        UiSnapshot after = Snapshot(afterTruncated, Button("Sync") with { ToggleState = "On" });
+
+        UiChange change = UiDiffer.Diff(before, after);
+
+        change.ElementsChanged.Should().BeEmpty();
+    }
+
+    private static WindowDescriptor App(long handle) =>
+        new(1, handle, "App", "app", IsForeground: false, 0, 0, 10, 10);
+
     private static UiInteractable Button(string name) => new(
         "Button", name, name, null, null, null, true, true, 0, 0, 10, 10, "App", name);
 

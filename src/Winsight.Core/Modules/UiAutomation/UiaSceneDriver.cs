@@ -98,14 +98,27 @@ public sealed class UiaSceneDriver : ISceneDriver
             () => nodes.Count >= maximum,
             budget,
             health);
-        // A silent window is the reason to give, even when waiting for it also used up the time.
+        return Captured(windows, nodes, budget, health) with
+        {
+            SurfaceHint = health.NotResponding is null ? null : TargetNotRespondingException.SceneHint,
+        };
+    }
+
+    /// <summary>What a finished walk captured.</summary>
+    internal static SceneCapture Captured(
+        IReadOnlyList<WindowDescriptor> windows,
+        IReadOnlyList<SceneElement> elements,
+        TraversalBudget budget,
+        WalkHealth health)
+    {
+        // A silent window is the reason to give, even when waiting for it also used up the time. It also
+        // stops the walk: what it holds cannot be compared with another walk that only lost branches.
         bool silent = health.NotResponding is not null;
         return new SceneCapture(
-            windows, nodes, budget.IsTruncated, "uia",
-            SurfaceHint: silent ? TargetNotRespondingException.SceneHint : null,
+            windows, elements, budget.IsTruncated, "uia",
             TruncationReason: silent ? TraversalTruncationReasons.ComError : budget.TruncationReason)
         {
-            Gaps = budget.Gaps,
+            Gaps = budget.Gaps | (silent ? SceneGaps.Stopped : SceneGaps.None),
         };
     }
 
@@ -133,14 +146,7 @@ public sealed class UiaSceneDriver : ISceneDriver
             },
             budget,
             health);
-        return new SceneCapture(
-            windows, matches, budget.IsTruncated, "uia",
-            TruncationReason: health.NotResponding is null
-                ? budget.TruncationReason
-                : TraversalTruncationReasons.ComError)
-        {
-            Gaps = budget.Gaps,
-        };
+        return Captured(windows, matches, budget, health);
     }
 
     public ElementState? ReadPinned(int processId, SceneElement element)
@@ -279,7 +285,7 @@ public sealed class UiaSceneDriver : ISceneDriver
             }
             catch (TargetNotRespondingException ex)
             {
-                health.DropSilent(ex, probes.ThreadOf(handle));
+                health.DropSilent(ex, handle, probes);
                 budget.MarkTruncated(TraversalTruncationReasons.ComError);
             }
             if (budget.TruncationReason is TraversalTruncationReasons.TimeBudget or TraversalTruncationReasons.NodeLimit) break;
@@ -459,7 +465,10 @@ public sealed class UiaSceneDriver : ISceneDriver
                 element.Patterns.SelectionItem.Pattern.Select();
                 foreach (AutomationElement other in extras) { focus(other); other.Patterns.SelectionItem.Pattern.AddToSelection(); }
                 break;
-            case "select_item": return ActionInvoker.SelectPinnedItem(element, action.ItemName!, focus);
+            case "select_item":
+                return ActionInvoker.SelectPinnedItem(
+                    element, action.ItemName!, focus,
+                    () => new WindowReadGuard(new IntPtr(node.Window.Handle), node.Window.ProcessId));
             case "expand": focus(element); element.Patterns.ExpandCollapse.Pattern.Expand(); break;
             case "collapse": focus(element); element.Patterns.ExpandCollapse.Pattern.Collapse(); break;
             case "scroll_into_view": element.Patterns.ScrollItem.Pattern.ScrollIntoView(); break;

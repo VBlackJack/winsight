@@ -109,8 +109,9 @@ internal static class NativeWindowEnumerator
 
     /// <summary>
     /// The window <see cref="Process.MainWindowHandle"/> designates, when it is
-    /// among <paramref name="windows"/> and is not transient; otherwise the first
-    /// window that <see cref="PreferPrimary"/> puts in front.
+    /// among <paramref name="windows"/> and is not a transient overlay in front of
+    /// which another kind of window stands; otherwise the first window that
+    /// <see cref="PreferPrimary"/> puts in front.
     /// </summary>
     internal static List<(IntPtr Handle, string Title)> PreferMainWindow(
         int processId,
@@ -124,7 +125,7 @@ internal static class NativeWindowEnumerator
     {
         int index = ordered.FindIndex(w => w.Handle == main);
         // Windows may name a system input overlay as the main window: it is not what is meant.
-        if (index > 0 && !isTransient(main))
+        if (index > 0 && (!isTransient(main) || isTransient(ordered[0].Handle)))
         {
             (IntPtr Handle, string Title) mainWindow = ordered[index];
             ordered.RemoveAt(index);

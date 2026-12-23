@@ -23,6 +23,7 @@ using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Clipboard;
+using Winsight.Core.Modules.Diagnostics;
 using FlaUIControlType = FlaUI.Core.Definitions.ControlType;
 
 namespace Winsight.Core.Modules.UiAutomation;
@@ -80,7 +81,9 @@ public sealed partial class ActionInvoker
 
             try
             {
-                return SelectIn(container, matcher, UiaClient.FocusBeforePattern);
+                return SelectIn(
+                    container, matcher, UiaClient.FocusBeforePattern,
+                    () => new WindowReadGuard(search.Match!.WindowHandle, processId));
             }
             catch (COMException ex)
             {
@@ -103,19 +106,38 @@ public sealed partial class ActionInvoker
     /// <param name="container">The located container.</param>
     /// <param name="itemName">The exact name of the item.</param>
     /// <param name="focus">Called on the element that receives the pattern call, just before it; does nothing for a background-only action.</param>
+    /// <param name="watch">Opens the read guard of the window of the container, for the search of the item.</param>
     internal static OperationResult SelectPinnedItem(
-        AutomationElement container, string itemName, Action<AutomationElement> focus) =>
-        SelectIn(container, ItemNameMatcher.Exact(itemName), focus);
+        AutomationElement container, string itemName, Action<AutomationElement> focus, Func<WindowReadGuard> watch) =>
+        SelectIn(container, ItemNameMatcher.Exact(itemName), focus, watch);
 
     private static OperationResult SelectIn(
-        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus) =>
+        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus,
+        Func<WindowReadGuard> watch) =>
         container.Properties.ControlType.ValueOrDefault.ToString() switch
         {
             "ComboBox" => SelectInComboBox(container, matcher, focus),
-            "List" => SelectInListBox(container, matcher, focus),
+            "List" => SelectInListBox(container, matcher, focus, watch),
             "Tab" => SelectTabItem(container, matcher, focus),
-            _ => SelectDescendantItem(container, matcher, focus),
+            _ => Watched(watch, () => SelectDescendantItem(container, matcher, focus)),
         };
+
+    // The first silence ends the search: a window that does not answer is not one without the item.
+    private static OperationResult Watched(Func<WindowReadGuard> watch, Func<OperationResult> search)
+    {
+        try
+        {
+            using WindowReadGuard guard = watch();
+            return search();
+        }
+        catch (TargetNotRespondingException ex)
+        {
+            return OperationResult.Failure(ex.Message);
+        }
+    }
+
+    // The focus and the pattern call act: no read guard is open around them.
+    private static void Act(Action act) => WindowReadGuard.Suspend(act);
 
     private static OperationResult SelectInComboBox(
         AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus)
@@ -227,7 +249,8 @@ public sealed partial class ActionInvoker
     }
 
     private static OperationResult SelectInListBox(
-        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus)
+        AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus,
+        Func<WindowReadGuard> watch)
     {
         ListBox listBox = container.AsListBox();
         bool canHideItems = VirtualizedItems.CanHideItems(container);
@@ -235,7 +258,7 @@ public sealed partial class ActionInvoker
         {
             if (canHideItems)
             {
-                return SelectExactInVirtualizingList(container, exact, focus);
+                return Watched(watch, () => SelectExactInVirtualizingList(container, exact, focus));
             }
 
             // The displayed text first, then the accessible name, which can differ for a templated
@@ -279,7 +302,8 @@ public sealed partial class ActionInvoker
     {
         AutomationElement[] displayed = DisplayedListItems(container).ToArray();
         ListBoxItem? target = displayed.Select(e => e.AsListBoxItem())
-            .FirstOrDefault(i => string.Equals(i.Text, exact, StringComparison.Ordinal));
+            .FirstOrDefault(i => string.Equals(
+                WindowReadGuard.Watch(() => i.Text), exact, StringComparison.Ordinal));
         if (target is not null)
         {
             return Select(target);
@@ -294,8 +318,11 @@ public sealed partial class ActionInvoker
 
         OperationResult Select(ListBoxItem item)
         {
-            focus(item);
-            item.Select();
+            Act(() =>
+            {
+                focus(item);
+                item.Select();
+            });
             return OperationResult.OkWith(new SelectItemResult(exact));
         }
     }
@@ -322,7 +349,7 @@ public sealed partial class ActionInvoker
         }
         finally
         {
-            if (!selected) VirtualizedItems.RestoreScrollPosition(container, position);
+            if (!selected) Act(() => VirtualizedItems.RestoreScrollPosition(container, position));
         }
     }
 
@@ -373,12 +400,16 @@ public sealed partial class ActionInvoker
             AutomationElement current = queue.Dequeue();
             walked.Add(current);
             string? name = SafeReadName(current);
-            if (matcher.Matches(name) && current.Patterns.SelectionItem.PatternOrDefault is not null)
+            if (matcher.Matches(name) &&
+                WindowReadGuard.Watch(() => current.Patterns.SelectionItem.PatternOrDefault) is not null)
             {
                 if (matcher.ExactName is not null)
                 {
-                    focus(current);
-                    current.Patterns.SelectionItem.Pattern.Select();
+                    Act(() =>
+                    {
+                        focus(current);
+                        current.Patterns.SelectionItem.Pattern.Select();
+                    });
                     return OperationResult.OkWith(new SelectItemResult(name!));
                 }
                 matches.Add((current, name!));
@@ -390,8 +421,11 @@ public sealed partial class ActionInvoker
         }
         if (matches.Count == 1)
         {
-            focus(matches[0].Element);
-            matches[0].Element.Patterns.SelectionItem.Pattern.Select();
+            Act(() =>
+            {
+                focus(matches[0].Element);
+                matches[0].Element.Patterns.SelectionItem.Pattern.Select();
+            });
             return OperationResult.OkWith(new SelectItemResult(matches[0].Name));
         }
         if (matches.Count > 1)
@@ -464,8 +498,11 @@ public sealed partial class ActionInvoker
             {
                 return CouldNotBeDisplayed(exact, "the located container");
             }
-            focus(found.Item);
-            found.Item.Patterns.SelectionItem.Pattern.Select();
+            Act(() =>
+            {
+                focus(found.Item);
+                found.Item.Patterns.SelectionItem.Pattern.Select();
+            });
             return OperationResult.OkWith(new SelectItemResult(exact));
         }
         return null;
@@ -486,7 +523,7 @@ public sealed partial class ActionInvoker
             {
                 return (item, false);
             }
-            return item.Patterns.SelectionItem.PatternOrDefault is not null &&
+            return WindowReadGuard.Watch(() => item.Patterns.SelectionItem.PatternOrDefault) is not null &&
                 !VirtualizedItems.IsWithheld(item) &&
                 matcher.Matches(SafeUiaProperties.GetName(item))
                 ? (item, true)
@@ -545,7 +582,7 @@ public sealed partial class ActionInvoker
         {
             return CouldNotBeDisplayed(listedName, "the located container");
         }
-        if (element.Patterns.SelectionItem.PatternOrDefault is null)
+        if (WindowReadGuard.Watch(() => element.Patterns.SelectionItem.PatternOrDefault) is null)
         {
             return null;
         }
@@ -725,7 +762,7 @@ public sealed partial class ActionInvoker
                 $"Item \"{listedName}\" in {containerKind} shows \"{shown}\" once displayed, " +
                 $"so it is not an item {matcher.Description}.");
         }
-        select();
+        Act(select);
         return OperationResult.OkWith(new SelectItemResult(shown));
     }
 

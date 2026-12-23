@@ -50,6 +50,16 @@ internal sealed class WalkHealth
         _silentThreads.Add(thread);
     }
 
+    /// <summary>
+    /// A window whose read was not answered. Its thread is silent only when the window itself
+    /// does not answer now: the part that timed out may belong to another thread.
+    /// </summary>
+    public void DropSilent(TargetNotRespondingException exception, IntPtr window, WindowProbes probes)
+    {
+        if (probes.IsResponding(window, WindowReadGuard.ProbeTimeoutMs)) Drop(exception);
+        else DropSilent(exception, probes.ThreadOf(window));
+    }
+
     public bool IsOnSilentThread(IntPtr window, WindowProbes probes) =>
         _silentThreads.Count > 0 && _silentThreads.Contains(probes.ThreadOf(window));
 

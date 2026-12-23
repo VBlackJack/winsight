@@ -44,6 +44,12 @@ internal sealed class WindowReadGuard : IDisposable
 
     internal const int ProbeTimeoutMs = 250;
 
+    /// <summary>
+    /// The patience of a capture, for a window that has just returned a value or is about to be
+    /// read once: an application busy in bursts is not silent.
+    /// </summary>
+    internal const int BusyProbeTimeoutMs = 5000;
+
     private const string Consequence = "its content cannot be read";
 
     [ThreadStatic]
@@ -82,7 +88,8 @@ internal sealed class WindowReadGuard : IDisposable
         if (!timedOut)
         {
             if (Now - startedAt < SlowReadMs) return false;
-            if (_probes.IsResponding(_window, ProbeTimeoutMs)) return true;
+            int patienceMs = exception is null ? BusyProbeTimeoutMs : ProbeTimeoutMs;
+            if (_probes.IsResponding(_window, patienceMs)) return true;
         }
         // A window that closed is an ordinary failed read, not a silent one.
         if (!_probes.Exists(_window)) return false;
@@ -105,6 +112,24 @@ internal sealed class WindowReadGuard : IDisposable
         }
         After(started);
         return value;
+    }
+
+    /// <summary>A read watched by the current guard, when there is one.</summary>
+    public static T Watch<T>(Func<T> read) => _current is { } guard ? guard.Read(read) : read();
+
+    /// <summary>Runs a call that acts with no guard open, and opens it again after.</summary>
+    public static void Suspend(Action act)
+    {
+        WindowReadGuard? open = _current;
+        _current = null;
+        try
+        {
+            act();
+        }
+        finally
+        {
+            _current = open;
+        }
     }
 
     public void Dispose() => _current = _previous;

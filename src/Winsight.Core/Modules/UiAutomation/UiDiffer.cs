@@ -24,7 +24,9 @@ namespace Winsight.Core.Modules.UiAutomation;
 /// AutomationId, else control type + name, with duplicate occurrences
 /// disambiguated in order), and persisting elements are compared field by field.
 /// An element missing from a truncated side is not a change: nothing is reported
-/// removed when the later side is truncated, nor added when the earlier one is.
+/// removed when the later side is truncated, nor added when the earlier one is,
+/// unless its window did not exist on that side. With a truncated side, elements
+/// that share a key are not compared: their order no longer tells them apart.
 /// </summary>
 public static class UiDiffer
 {
@@ -49,18 +51,26 @@ public static class UiDiffer
         Dictionary<string, UiInteractable> beforeMap = KeyMap(before.Interactables);
         Dictionary<string, UiInteractable> afterMap = KeyMap(after.Interactables);
 
-        // What a truncated side did not reach may well be there.
+        // What a truncated side did not reach may well be there, but not in a window it did not have.
+        HashSet<string> newTitles = TitlesOnlyIn(windowsOpened, before.Windows);
+        HashSet<string> goneTitles = TitlesOnlyIn(windowsClosed, after.Windows);
         List<UiInteractable> added = afterMap
-            .Where(kv => !before.Truncated && !beforeMap.ContainsKey(kv.Key))
+            .Where(kv => (!before.Truncated || newTitles.Contains(kv.Value.WindowTitle)) &&
+                !beforeMap.ContainsKey(kv.Key))
             .Select(kv => kv.Value).ToList();
         List<UiInteractable> removed = beforeMap
-            .Where(kv => !after.Truncated && !afterMap.ContainsKey(kv.Key))
+            .Where(kv => (!after.Truncated || goneTitles.Contains(kv.Value.WindowTitle)) &&
+                !afterMap.ContainsKey(kv.Key))
             .Select(kv => kv.Value).ToList();
 
+        bool truncated = before.Truncated || after.Truncated;
+        HashSet<string> shared = truncated
+            ? SharedKeys(before.Interactables).Union(SharedKeys(after.Interactables)).ToHashSet(StringComparer.Ordinal)
+            : [];
         List<ElementChange> changed = new();
         foreach (KeyValuePair<string, UiInteractable> entry in afterMap)
         {
-            if (!beforeMap.TryGetValue(entry.Key, out UiInteractable? old))
+            if (!beforeMap.TryGetValue(entry.Key, out UiInteractable? old) || shared.Contains(BaseKey(entry.Value)))
             {
                 continue;
             }
@@ -75,7 +85,6 @@ public static class UiDiffer
 
         bool anyChange = windowsOpened.Count > 0 || windowsClosed.Count > 0 ||
             added.Count > 0 || removed.Count > 0 || changed.Count > 0;
-        bool truncated = before.Truncated || after.Truncated;
         return new UiChange(
             anyChange ? VerdictChanged : truncated ? VerdictInconclusive : VerdictNoChange,
             windowsOpened,
@@ -86,6 +95,14 @@ public static class UiDiffer
             truncated,
             after.TruncationReason ?? before.TruncationReason);
     }
+
+    private static HashSet<string> TitlesOnlyIn(
+        IEnumerable<WindowDescriptor> windows, IEnumerable<WindowDescriptor> otherSide) =>
+        windows.Select(w => w.Title).Except(otherSide.Select(w => w.Title), StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private static IEnumerable<string> SharedKeys(IEnumerable<UiInteractable> items) =>
+        items.GroupBy(BaseKey, StringComparer.Ordinal).Where(g => g.Skip(1).Any()).Select(g => g.Key);
 
     private static List<FieldChange> CompareFields(UiInteractable before, UiInteractable after)
     {

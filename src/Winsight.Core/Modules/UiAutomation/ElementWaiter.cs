@@ -252,7 +252,9 @@ public sealed class ElementWaiter
         // Exists reads the first of several matches; the other conditions need a unique one.
         int? picked = locator.Index ?? (matches.Count == 1 || condition == WaitCondition.Exists ? 0 : null);
         // No second limit is paid on a window already known to be silent.
-        if (ElementFinder.IsAnsweredBySilence(matches, locator.Index, picked, health, probes))
+        // A short probe: the next poll asks again.
+        if (ElementFinder.IsAnsweredBySilence(
+            matches, locator.Index, picked, health, probes, WindowReadGuard.ProbeTimeoutMs))
         {
             string advice = locator.Index is null ? string.Empty : $" {ElementFinder.IndexWhileSilent}";
             return new PollResult(

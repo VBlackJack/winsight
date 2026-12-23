@@ -39,7 +39,7 @@ internal static class VirtualizedItems
         {
             IItemContainerPattern pattern = container.Patterns.ItemContainer.Pattern;
             AutomationElement? item = null;
-            while ((item = pattern.FindItemByProperty(item, null, null)) is not null)
+            while ((item = WindowReadGuard.Watch(() => pattern.FindItemByProperty(item, null, null))) is not null)
             {
                 if (!budget.TryStep())
                 {
@@ -72,8 +72,8 @@ internal static class VirtualizedItems
     }
 
     public static AutomationElement? FindByName(AutomationElement container, string name) =>
-        container.Patterns.ItemContainer.Pattern.FindItemByProperty(
-            null, container.Automation.PropertyLibrary.Element.Name, name);
+        WindowReadGuard.Watch(() => container.Patterns.ItemContainer.Pattern.FindItemByProperty(
+            null, container.Automation.PropertyLibrary.Element.Name, name));
 
     // WPF offers the pattern for an item as long as it does not display it, even when the application created
     // the container itself and the item answers. An unreadable item counts as hidden.
@@ -96,7 +96,7 @@ internal static class VirtualizedItems
         }
 
         // WPF may have created the item since the check, which removes the pattern.
-        item.Patterns.VirtualizedItem.PatternOrDefault?.Realize();
+        WindowReadGuard.Suspend(() => item.Patterns.VirtualizedItem.PatternOrDefault?.Realize());
         // WPF can realize the item after the call has returned.
         Stopwatch waited = Stopwatch.StartNew();
         while (IsHidden(item))

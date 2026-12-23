@@ -40,6 +40,8 @@ public sealed class SilentWindowTests
     private const int UiaTimeout = unchecked((int)0x80131505);
     private const int UnspecifiedFailure = unchecked((int)0x80004005);
     private const int Process = 7;
+    private const int BusyForMs = 1000;
+    private const int ListControlTypeId = 50008;
 
     private sealed class Desktop
     {
@@ -51,8 +53,11 @@ public sealed class SilentWindowTests
 
         public Dictionary<IntPtr, uint> Threads { get; } = [];
 
+        /// <summary>How long a busy window takes to answer a probe.</summary>
+        public Dictionary<IntPtr, int> BusyMs { get; } = [];
+
         public WindowProbes Probes => new(
-            (window, _) => !Silent.Contains(window),
+            (window, timeoutMs) => !Silent.Contains(window) && BusyMs.GetValueOrDefault(window) <= timeoutMs,
             window => !Closed.Contains(window),
             window => Threads.GetValueOrDefault(window, (uint)window.ToInt64()),
             () => Clock);
@@ -115,6 +120,7 @@ public sealed class SilentWindowTests
         desktop.Threads[1] = 10;
         desktop.Threads[2] = 10;
         desktop.Threads[3] = 30;
+        desktop.Silent.Add(1);
         Node silent = new() { Name = static () => throw Timeout() };
         Node sameThread = new() { Name = static () => "same" };
         Node otherThread = new() { Name = static () => "other" };
@@ -256,6 +262,7 @@ public sealed class SilentWindowTests
         desktop.Threads[1] = 10;
         desktop.Threads[2] = 10;
         desktop.Threads[3] = 30;
+        desktop.Silent.Add(1);
         FakeElement silent = new(automation) { Silent = true };
         FakeElement sameThread = new(automation);
         FakeElement otherThread = new(automation);
@@ -518,7 +525,137 @@ public sealed class SilentWindowTests
     {
         List<(IntPtr Handle, string Title)> ordered = [(2, "app"), (1, "main")];
 
-        NativeWindowEnumerator.MoveToFront(ordered, 1, _ => transient)[0].Handle.Should().Be(new IntPtr(first));
+        NativeWindowEnumerator.MoveToFront(ordered, 1, window => transient && window == 1)[0].Handle.Should().Be(new IntPtr(first));
+    }
+
+    [Fact]
+    public void A_transient_main_window_goes_before_a_transient_overlay()
+    {
+        List<(IntPtr Handle, string Title)> ordered = [(2, "menu"), (1, "main")];
+
+        NativeWindowEnumerator.MoveToFront(ordered, 1, static _ => true)[0].Handle.Should().Be(new IntPtr(1));
+    }
+
+    [Fact]
+    public void A_slow_successful_read_from_a_busy_window_keeps_its_value()
+    {
+        Desktop desktop = new();
+        desktop.BusyMs[1] = BusyForMs;
+        Node root = new() { Name = () => { desktop.Clock += WindowReadGuard.SlowReadMs; return "slow"; } };
+
+        (List<string> names, _, WalkHealth health) = Walk(desktop, (root, 1));
+
+        names.Should().Equal("slowslow");
+        health.NotResponding.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_one_shot_lookup_waits_for_a_busy_window_on_a_silent_thread()
+    {
+        using UIA3Automation automation = new();
+        Desktop desktop = TwoThreads();
+        desktop.BusyMs[1] = BusyForMs;
+
+        ElementSearchResult result = Find(desktop, index: null, Match(automation, 1));
+
+        result.Match.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void A_polling_wait_asks_a_busy_window_on_a_silent_thread_only_briefly()
+    {
+        using UIA3Automation automation = new();
+        Desktop desktop = TwoThreads();
+        desktop.BusyMs[1] = BusyForMs;
+
+        ElementWaiter.PollResult poll = Poll(
+            desktop, SilentFirstThread(desktop), WaitCondition.Exists, null, Match(automation, 1));
+
+        poll.ConditionMet.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_timeout_inside_a_window_that_answers_keeps_the_other_windows_of_its_thread()
+    {
+        Node hungPart = new() { Name = static () => throw Timeout() };
+        Node sameThread = new() { Name = static () => "same" };
+
+        (List<string> names, TraversalBudget budget, _) = Walk(TwoThreads(), (hungPart, 1), (sameThread, 2));
+
+        names.Should().Equal("samesame");
+        budget.TruncationReason.Should().Be(TraversalTruncationReasons.ComError);
+    }
+
+    [Fact]
+    public void A_lookup_searches_the_thread_of_a_window_that_answers_after_a_timeout()
+    {
+        using UIA3Automation automation = new();
+        FakeElement hungPart = new(automation) { Silent = true };
+
+        List<ElementMatch> matches = ElementFinder.CollectMatches(
+            [Root(hungPart, 1), Root(new FakeElement(automation), 2)],
+            new ElementLocator(Name: "File"), new WalkHealth(), TwoThreads().Probes);
+
+        matches.Should().ContainSingle().Which.WindowHandle.Should().Be(new IntPtr(2));
+    }
+
+    [Fact]
+    public void A_capture_after_a_silence_is_stopped_and_not_only_short_of_branches()
+    {
+        TraversalBudget budget = new(TimeSpan.FromMinutes(1));
+        budget.MarkTruncated(TraversalTruncationReasons.ComError);
+
+        SceneCapture capture = UiaSceneDriver.Captured([], [], budget, SilentFirstThread(TwoThreads()));
+
+        capture.Gaps.Should().Be(SceneGaps.FailedReads | SceneGaps.Stopped);
+    }
+
+    [Fact]
+    public void Selecting_an_item_ends_at_the_first_silence()
+    {
+        using UIA3Automation automation = new();
+        FakeElement silent = new(automation) { Silent = true };
+        FakeElement container = new(automation)
+        {
+            Nested = [new AutomationElement(silent), new AutomationElement(silent)],
+        };
+
+        OperationResult result = Select(container, static _ => { });
+
+        result.Error.Should().StartWith(TargetNotRespondingException.Code);
+        silent.Reads.Should().Be(1);
+    }
+
+    [Fact]
+    public void Selecting_in_a_virtualizing_list_ends_at_the_first_silence()
+    {
+        using UIA3Automation automation = new();
+        FakeElement silent = new(automation) { Silent = true };
+        FakeElement list = new(automation)
+        {
+            ControlTypeId = ListControlTypeId,
+            Framework = "WPF",
+            HoldsItems = true,
+            Nested = [new AutomationElement(silent)],
+        };
+
+        OperationResult result = Select(list, static _ => { });
+
+        result.Error.Should().StartWith(TargetNotRespondingException.Code);
+    }
+
+    [Fact]
+    public void The_focus_and_the_selection_are_made_with_no_read_guard_open()
+    {
+        using UIA3Automation automation = new();
+        List<WindowReadGuard?> open = [];
+        FakeElement item = new(automation) { OnSelect = () => open.Add(WindowReadGuard.Current) };
+        FakeElement container = new(automation) { Nested = [new AutomationElement(item)] };
+
+        OperationResult result = Select(container, _ => open.Add(WindowReadGuard.Current));
+
+        result.Success.Should().BeTrue();
+        open.Should().HaveCount(2).And.OnlyContain(guard => guard == null);
     }
 
     [Fact]
@@ -547,6 +684,11 @@ public sealed class SilentWindowTests
             new TargetNotRespondingException(1, Process, "its content cannot be read"), desktop.Probes.ThreadOf(1));
         return health;
     }
+
+    private static OperationResult Select(FakeElement container, Action<AutomationElement> focus) =>
+        ActionInvoker.SelectPinnedItem(
+            new AutomationElement(container), "File", focus,
+            () => new WindowReadGuard(1, Process, probes: new Desktop().Probes));
 
     private static ElementMatch Match(AutomationBase automation, long handle) =>
         Match(new FakeElement(automation), handle);
@@ -587,6 +729,15 @@ public sealed class SilentWindowTests
 
         public int[]? FakeRuntimeId { get; init; }
 
+        public int ControlTypeId { get; init; } = 50000;
+
+        public string? Framework { get; init; }
+
+        public bool HoldsItems { get; init; }
+
+        /// <summary>Set for an element that can be selected.</summary>
+        public Action? OnSelect { get; init; }
+
         protected override object InternalGetPropertyValue(int propertyId, bool cached, bool useDefaultIfNotSupported)
         {
             Reads++;
@@ -594,7 +745,8 @@ public sealed class SilentWindowTests
             if (Silent) throw Timeout();
             if (FakeRuntimeId is not null && propertyId == Automation.PropertyLibrary.Element.RuntimeId.Id) return FakeRuntimeId;
             if (propertyId == Automation.PropertyLibrary.Element.Name.Id) return "File";
-            if (propertyId == Automation.PropertyLibrary.Element.ControlType.Id) return 50000;
+            if (propertyId == Automation.PropertyLibrary.Element.ControlType.Id) return ControlTypeId;
+            if (Framework is not null && propertyId == Automation.PropertyLibrary.Element.FrameworkId.Id) return Framework;
             return Automation.NotSupportedValue;
         }
 
@@ -690,7 +842,9 @@ public sealed class SilentWindowTests
         protected override IAutomationPattern<IGridItemPattern> InitializeGridItemPattern() => Unsupported<IGridItemPattern>();
         protected override IAutomationPattern<IGridPattern> InitializeGridPattern() => Unsupported<IGridPattern>();
         protected override IAutomationPattern<IInvokePattern> InitializeInvokePattern() => Unsupported<IInvokePattern>();
-        protected override IAutomationPattern<IItemContainerPattern> InitializeItemContainerPattern() => Unsupported<IItemContainerPattern>();
+        protected override IAutomationPattern<IItemContainerPattern> InitializeItemContainerPattern() => HoldsItems
+            ? new SupportedPattern<IItemContainerPattern>(new NoItems())
+            : Unsupported<IItemContainerPattern>();
         protected override IAutomationPattern<ILegacyIAccessiblePattern> InitializeLegacyIAccessiblePattern() => Unsupported<ILegacyIAccessiblePattern>();
         protected override IAutomationPattern<IMultipleViewPattern> InitializeMultipleViewPattern() => Unsupported<IMultipleViewPattern>();
         protected override IAutomationPattern<IObjectModelPattern> InitializeObjectModelPattern() => Unsupported<IObjectModelPattern>();
@@ -698,7 +852,9 @@ public sealed class SilentWindowTests
         protected override IAutomationPattern<IScrollItemPattern> InitializeScrollItemPattern() => Unsupported<IScrollItemPattern>();
         protected override IAutomationPattern<IScrollPattern> InitializeScrollPattern() => Unsupported<IScrollPattern>();
         protected override IAutomationPattern<ISelection2Pattern> InitializeSelection2Pattern() => Unsupported<ISelection2Pattern>();
-        protected override IAutomationPattern<ISelectionItemPattern> InitializeSelectionItemPattern() => Unsupported<ISelectionItemPattern>();
+        protected override IAutomationPattern<ISelectionItemPattern> InitializeSelectionItemPattern() => OnSelect is { } select
+            ? new SupportedPattern<ISelectionItemPattern>(new Selectable(select))
+            : Unsupported<ISelectionItemPattern>();
         protected override IAutomationPattern<ISelectionPattern> InitializeSelectionPattern() => Unsupported<ISelectionPattern>();
         protected override IAutomationPattern<ISpreadsheetItemPattern> InitializeSpreadsheetItemPattern() => Unsupported<ISpreadsheetItemPattern>();
         protected override IAutomationPattern<ISpreadsheetPattern> InitializeSpreadsheetPattern() => Unsupported<ISpreadsheetPattern>();
@@ -716,6 +872,35 @@ public sealed class SilentWindowTests
         protected override IAutomationPattern<IValuePattern> InitializeValuePattern() => Unsupported<IValuePattern>();
         protected override IAutomationPattern<IVirtualizedItemPattern> InitializeVirtualizedItemPattern() => Unsupported<IVirtualizedItemPattern>();
         protected override IAutomationPattern<IWindowPattern> InitializeWindowPattern() => Unsupported<IWindowPattern>();
+
+        private sealed class SupportedPattern<T>(T pattern) : IAutomationPattern<T> where T : IPattern
+        {
+            public bool IsSupported => true;
+            public T Pattern => pattern;
+            public T PatternOrDefault => pattern;
+            public bool TryGetPattern(out T found)
+            {
+                found = pattern;
+                return true;
+            }
+        }
+
+        private sealed class NoItems : IItemContainerPattern
+        {
+            public AutomationElement FindItemByProperty(AutomationElement? startAfter, PropertyId? property, object? value) =>
+                null!;
+        }
+
+        private sealed class Selectable(Action select) : ISelectionItemPattern
+        {
+            public ISelectionItemPatternEventIds EventIds => null!;
+            public ISelectionItemPatternPropertyIds PropertyIds => null!;
+            public AutomationProperty<bool> IsSelected => null!;
+            public AutomationProperty<AutomationElement> SelectionContainer => null!;
+            public void AddToSelection() { }
+            public void RemoveFromSelection() { }
+            public void Select() => select();
+        }
 
 #nullable disable
         private sealed class UnsupportedAutomationPattern<T>(PatternId patternId) : IAutomationPattern<T> where T : IPattern

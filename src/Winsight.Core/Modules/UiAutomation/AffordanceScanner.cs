@@ -145,7 +145,7 @@ public sealed class AffordanceScanner
             }
             catch (TargetNotRespondingException ex)
             {
-                health.DropSilent(ex, WindowProbes.Native.ThreadOf(handle));
+                health.DropSilent(ex, handle, WindowProbes.Native);
             }
             if (budget.IsTruncated)
             {

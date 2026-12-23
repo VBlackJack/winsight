@@ -269,7 +269,7 @@ public sealed partial class ActionInvoker
     {
         try
         {
-            return element.Properties.Name.ValueOrDefault;
+            return WindowReadGuard.Watch(() => element.Properties.Name.ValueOrDefault);
         }
         catch (COMException)
         {
@@ -305,7 +305,7 @@ public sealed partial class ActionInvoker
     {
         try
         {
-            return element.FindAllChildren();
+            return WindowReadGuard.Watch(element.FindAllChildren);
         }
         catch (COMException)
         {

@@ -107,7 +107,7 @@ internal static class ElementFinder
             }
             catch (TargetNotRespondingException ex)
             {
-                health.DropSilent(ex, WindowProbes.Native.ThreadOf(handle));
+                health.DropSilent(ex, handle, WindowProbes.Native);
             }
             catch (Exception ex) when (UiaFailures.IsTransient(ex))
             {
@@ -226,7 +226,7 @@ internal static class ElementFinder
             catch (TargetNotRespondingException ex)
             {
                 // What was read before the window fell silent stays.
-                health.DropSilent(ex, probes.ThreadOf(window.Handle));
+                health.DropSilent(ex, window.Handle, probes);
             }
         }
         return matches;
@@ -265,7 +265,8 @@ internal static class ElementFinder
         WindowProbes probes)
     {
         // Before any other answer: a silent window was neither missing nor searched, and is not read again.
-        if (IsAnsweredBySilence(matches, locator.Index, matches.Count == 1 ? 0 : null, health, probes))
+        if (IsAnsweredBySilence(
+            matches, locator.Index, matches.Count == 1 ? 0 : null, health, probes, WindowReadGuard.BusyProbeTimeoutMs))
         {
             string advice = locator.Index is null ? string.Empty : $" {IndexWhileSilent}";
             return ElementSearchResult.Failure(
@@ -326,13 +327,14 @@ internal static class ElementFinder
         int? index,
         int? picked,
         WalkHealth health,
-        WindowProbes probes) =>
+        WindowProbes probes,
+        int probeTimeoutMs) =>
         health.NotResponding is not null &&
         (index is not null ||
             matches.Count == 0 ||
             (picked is int only &&
                 health.IsOnSilentThread(matches[only].WindowHandle, probes) &&
-                !probes.IsResponding(matches[only].WindowHandle, WindowReadGuard.ProbeTimeoutMs)));
+                !probes.IsResponding(matches[only].WindowHandle, probeTimeoutMs)));
 
     private static string BuildNoWindowError(int processId, string? windowTitle)
     {
@@ -405,7 +407,7 @@ internal static class ElementFinder
             }
             catch (TargetNotRespondingException ex)
             {
-                health.DropSilent(ex, WindowProbes.Native.ThreadOf(window.Handle));
+                health.DropSilent(ex, window.Handle, WindowProbes.Native);
             }
         }
         return nearMisses;
