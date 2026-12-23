@@ -76,6 +76,9 @@ internal static class SafeUiaProperties
     public static bool GetIsEnabled(AutomationElement element, bool fallback = false) =>
         Read(() => ReadProperty(element.Properties.IsEnabled, fallback), fallback);
 
+    public static bool GetIsControlElement(AutomationElement element, bool fallback = true) =>
+        Read(() => ReadProperty(element.Properties.IsControlElement, fallback), fallback);
+
     public static bool GetIsOffscreen(AutomationElement element, bool fallback = false) =>
         Read(() => ReadProperty(element.Properties.IsOffscreen, fallback), fallback);
 

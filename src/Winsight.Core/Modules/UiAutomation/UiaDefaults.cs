@@ -58,6 +58,18 @@ public static class UiaDefaults
     /// <summary>Hard cap for a single UIA breadth-first walk.</summary>
     public const int MaxTraversalNodes = 10_000;
 
+    /// <summary>Time limit for a select_item search among items a container has not displayed yet.</summary>
+    public const int HiddenItemSearchLimitMs = 5_000;
+
+    /// <summary>How long a realized item may take to stop being virtualized.</summary>
+    public const int RealizeTimeoutMs = 500;
+
+    /// <summary>Delay between two checks of a realized item.</summary>
+    public const int RealizePollIntervalMs = 10;
+
+    /// <summary>Maximum number of item names listed in a select_item failure.</summary>
+    public const int MaxListedItemNames = 50;
+
     /// <summary>Upper bound for describe_ui output.</summary>
     public const int MaxDescribeResults = 1_000;
 

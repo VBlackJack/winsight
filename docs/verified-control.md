@@ -65,13 +65,16 @@ vertical scrolling, scrolling an item into view, right/double click and drag.
 `scroll` uses `text: "up"` or `"down"`; `drag_to` uses one `destination`
 reference from the same observation; `select_many` uses `targets` references.
 Multi-selection and drag are sequential operations, not transactions. A partial
-failure is unconfirmed; no rollback is invented. For virtualized lists, scroll
-into view and observe again. Tables and menus use their exposed UIA elements;
-there is no universal table API. For the standard Windows file dialogs, use
-`select_file_dialog`.
+failure is unconfirmed; no rollback is invented. In a virtualized WPF list,
+`select_item` on the container finds an item that is not displayed yet; for the
+other actions and the other frameworks, scroll into view and observe again.
+Tables and menus use their exposed UIA elements; there is no universal table API.
+For the standard Windows file dialogs, use `select_file_dialog`.
 
 Native predicates: `exists`, `absent`, `name`, `value`, `selected`, `toggle`,
 `focused`, `visible`, `selected_item`, `window_open`, `window_closed`, `managed`.
+`selected_item` compares the accessible name of the selected item, which can differ
+from the text it displays.
 Element predicates require exact `AutomationId` or `Name`; optional `ControlType`
 can narrow them. Indexed, partial, class-name and descendant-text locators are refused.
 Window predicates use an exact title. Absence is never verified from a truncated

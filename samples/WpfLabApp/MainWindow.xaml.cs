@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     private const string PointerProbeArgument = "--pointer-probe";
     private const string ToolWindowArgument = "--covering-tool-window";
     private const string ToolWindowTitle = "Winsight Lab - Tool window";
+    private const string LongListsArgument = "--long-lists";
     private const int PointerProbeWidth = 480;
     private const int PointerProbeHeight = 320;
     private static readonly TimeSpan ClockInterval = TimeSpan.FromSeconds(1);
@@ -95,6 +96,7 @@ public partial class MainWindow : Window
     private void OnContentRendered(object? sender, EventArgs e)
     {
         ShowCoveringToolWindow();
+        ShowLongListsWindow();
         if (!Environment.GetCommandLineArgs().Contains(PointerProbeArgument, StringComparer.OrdinalIgnoreCase) ||
             !NativeMethods.GetWindowRect(new WindowInteropHelper(this).Handle, out NativeRect frame))
         {
@@ -123,6 +125,14 @@ public partial class MainWindow : Window
             Height = ActualHeight,
         };
         tool.Show();
+    }
+
+    private void ShowLongListsWindow()
+    {
+        if (Environment.GetCommandLineArgs().Contains(LongListsArgument, StringComparer.OrdinalIgnoreCase))
+        {
+            new LongListsWindow { Owner = this }.Show();
+        }
     }
 
     private void OnProbeWheel(int vertical, int horizontal) =>
