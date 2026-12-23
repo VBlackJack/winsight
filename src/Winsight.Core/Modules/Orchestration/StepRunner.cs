@@ -182,6 +182,30 @@ public sealed class StepRunner
                     break;
                 }
 
+                // A visual-change wait must compare against the screen before the
+                // action that precedes it, or a fast change happens before its reference.
+                // A window that does not answer gives no such picture: the action is not sent.
+                // Taken ahead of the foreground check, because waiting for it can take long.
+                OperationResult? unpictured = null;
+                if (screenStep && !dryRun && i + 1 < steps.Count &&
+                    Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
+                {
+                    reference?.Dispose();
+                    reference = null;
+                    int? remainingMs = maxDurationMs is int total
+                        ? (int)Math.Max(0, total - stopwatch.ElapsedMilliseconds)
+                        : null;
+                    try
+                    {
+                        reference = TryCaptureReference(
+                            steps[i + 1], defaultProcessId, new StepContext(remainingMs, cancellationToken));
+                    }
+                    catch (TargetNotRespondingException ex)
+                    {
+                        unpictured = ReferenceRefusal(step, ex);
+                    }
+                }
+
                 if (guardForeground && screenStep)
                 {
                     ForegroundSample current = _foreground.Read();
@@ -194,25 +218,6 @@ public sealed class StepRunner
                         failedAtIndex ??= i;
                         foregroundChanged = true;
                         break;
-                    }
-                }
-
-                // A visual-change wait must compare against the screen before the
-                // action that precedes it, or a fast change happens before its reference.
-                // A window that does not answer gives no such picture: the action is not sent.
-                OperationResult? unpictured = null;
-                if (screenStep && !dryRun && i + 1 < steps.Count &&
-                    Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
-                {
-                    reference?.Dispose();
-                    reference = null;
-                    try
-                    {
-                        reference = TryCaptureReference(steps[i + 1], defaultProcessId, cancellationToken);
-                    }
-                    catch (TargetNotRespondingException ex)
-                    {
-                        unpictured = ReferenceRefusal(step, ex);
                     }
                 }
 
@@ -293,18 +298,26 @@ public sealed class StepRunner
         }
     }
 
-    private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId, CancellationToken cancellationToken)
+    private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId, StepContext context)
     {
         if ((wait.ProcessId ?? defaultProcessId) is not int processId)
         {
             return null;
         }
+        // The picture has the patience of the wait it serves. Invalid options are refused
+        // by the wait itself and earn no patience here.
+        VisualWaitOptions options = VisualOptions(wait);
+        options = options.Validate() is null ? FitToBudget(options, context) : new VisualWaitOptions(TimeoutMs: 0);
         try
         {
-            return _waits.CaptureReference(processId, wait);
+            return VisualWaiter.Grab(
+                () => _waits.CaptureReference(processId, wait),
+                options,
+                new StopwatchClock(context.Token),
+                context.Token);
         }
         catch (Exception ex) when (ex is not TargetNotRespondingException &&
-            !IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
+            !IsFatal(ex) && !IsAbandoned(ex, context.Token))
         {
             // GDI+ fails with several exception types, none of which may cost the
             // journal. The wait captures its own reference when it runs.

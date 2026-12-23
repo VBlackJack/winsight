@@ -23,6 +23,8 @@ namespace Winsight.Core.Modules.UiAutomation;
 /// are matched by handle, actionable elements by a stable key (window + unique
 /// AutomationId, else control type + name, with duplicate occurrences
 /// disambiguated in order), and persisting elements are compared field by field.
+/// An element missing from a truncated side is not a change: nothing is reported
+/// removed when the later side is truncated, nor added when the earlier one is.
 /// </summary>
 public static class UiDiffer
 {
@@ -47,11 +49,12 @@ public static class UiDiffer
         Dictionary<string, UiInteractable> beforeMap = KeyMap(before.Interactables);
         Dictionary<string, UiInteractable> afterMap = KeyMap(after.Interactables);
 
+        // What a truncated side did not reach may well be there.
         List<UiInteractable> added = afterMap
-            .Where(kv => !beforeMap.ContainsKey(kv.Key))
+            .Where(kv => !before.Truncated && !beforeMap.ContainsKey(kv.Key))
             .Select(kv => kv.Value).ToList();
         List<UiInteractable> removed = beforeMap
-            .Where(kv => !afterMap.ContainsKey(kv.Key))
+            .Where(kv => !after.Truncated && !afterMap.ContainsKey(kv.Key))
             .Select(kv => kv.Value).ToList();
 
         List<ElementChange> changed = new();

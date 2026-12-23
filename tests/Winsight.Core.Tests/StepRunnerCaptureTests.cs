@@ -12,11 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Diagnostics;
+using System.Drawing;
 using System.Text.Json;
 using FluentAssertions;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.Diagnostics;
+using Winsight.Core.Modules.Orchestration;
+using Winsight.Core.Modules.UiAutomation;
+using Winsight.Core.Modules.VisualRegression;
 using Xunit;
 
 namespace Winsight.Core.Tests;
@@ -148,16 +153,106 @@ public sealed class StepRunnerCaptureTests
         _waits.Calls.Should().Equal("wait");
     }
 
+    [Fact]
+    public void A_window_that_answers_at_the_second_try_lets_the_action_go()
+    {
+        int tries = 0;
+        _waits.Reference = () => ++tries == 1 ? throw Silent() : new Bitmap(1, 1);
+
+        BatchResult batch = RunBeforeVisualWait();
+
+        batch.Success.Should().BeTrue(batch.Steps[^1].Error);
+        tries.Should().Be(2);
+        _waits.Calls.Should().Equal("wait", "hover_point", "wait_visual_change");
+    }
+
+    [Fact]
+    public void A_picture_is_asked_for_again_until_the_time_of_its_wait_is_over()
+    {
+        int tries = 0;
+        _waits.Reference = () =>
+        {
+            tries++;
+            throw Silent();
+        };
+
+        BatchResult batch = RunBeforeVisualWait(waitTimeoutMs: 100);
+
+        batch.Success.Should().BeFalse();
+        tries.Should().BeGreaterThan(1);
+        _waits.Calls.Should().Equal("wait");
+    }
+
+    [Fact]
+    public void The_batch_budget_bounds_the_patience_for_a_picture()
+    {
+        _waits.Reference = () => throw Silent();
+        Stopwatch elapsed = Stopwatch.StartNew();
+
+        BatchResult batch = RunBeforeVisualWait(VisualWaitOptions.MaxTimeoutMs, maxDurationMs: 200);
+
+        elapsed.ElapsedMilliseconds.Should().BeLessThan(VisualWaitOptions.DefaultTimeoutMs);
+        batch.Success.Should().BeFalse();
+        _waits.Calls.Should().NotContain("hover_point");
+    }
+
+    [Fact]
+    public void Cancelling_ends_the_wait_for_a_picture()
+    {
+        using CancellationTokenSource cancellation = new();
+        int tries = 0;
+        _waits.Reference = () =>
+        {
+            tries++;
+            cancellation.Cancel();
+            throw Silent();
+        };
+
+        Action run = () => RunBeforeVisualWait(cancellationToken: cancellation.Token);
+
+        run.Should().Throw<BatchCanceledException>();
+        tries.Should().Be(1);
+        _waits.Calls.Should().Equal("wait");
+    }
+
+    [Fact]
+    public void A_foreground_taken_while_waiting_for_a_picture_stops_the_action()
+    {
+        MovingForeground foreground = new();
+        _waits.Reference = () =>
+        {
+            foreground.Current = new ForegroundSample(2, ProcessId + 2);
+            return new Bitmap(1, 1);
+        };
+        StepRunner runner = new(
+            new ActionInvoker(), new ElementWaiter(), new ElementStateReader(), new WindowCapture(), foreground,
+            _waits, () => null, () => null);
+
+        BatchResult batch = runner.Run(
+            [
+                new BatchStep("hover_point", ProcessId: ProcessId, X: 10, Y: 10),
+                new BatchStep("wait_visual_change", ProcessId: ProcessId),
+            ],
+            defaultProcessId: null, stopOnError: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        batch.ForegroundChanged.Should().BeTrue();
+        _waits.Calls.Should().BeEmpty();
+    }
+
+    private static TargetNotRespondingException Silent() => new(Handle, ProcessId, "it cannot be captured");
+
     // A wait, then an action whose effect a visual wait is to observe.
-    private BatchResult RunBeforeVisualWait() =>
+    private BatchResult RunBeforeVisualWait(
+        int? waitTimeoutMs = null, int? maxDurationMs = null, CancellationToken? cancellationToken = null) =>
         FakeStepWaits.Runner(_waits).Run(
             [
                 new BatchStep("wait", ProcessId: ProcessId, AutomationId: "a", Condition: "exists"),
                 new BatchStep("hover_point", ProcessId: ProcessId, X: 10, Y: 10),
-                new BatchStep("wait_visual_change", ProcessId: ProcessId),
+                new BatchStep(
+                    "wait_visual_change", ProcessId: ProcessId, TimeoutMs: waitTimeoutMs, PollIntervalMs: 20),
             ],
-            defaultProcessId: null, stopOnError: true,
-            cancellationToken: TestContext.Current.CancellationToken);
+            defaultProcessId: null, stopOnError: true, maxDurationMs: maxDurationMs,
+            cancellationToken: cancellationToken ?? TestContext.Current.CancellationToken);
 
     private static BatchStep Point(string action, string captureId) => new(
         action, ProcessId: ProcessId, X: 100, Y: 50, Delta: action == "scroll_point" ? 1 : null,
@@ -180,6 +275,15 @@ public sealed class StepRunnerCaptureTests
             new WindowIdentity(ProcessId, Handle, new WindowBounds(100, 50, 800, 600)),
             Scale: 0.5, Region: new WindowRegion(0, 0, 800, 600)));
         return (store, id);
+    }
+
+    private sealed class MovingForeground : IForegroundReader
+    {
+        public ForegroundSample Current { get; set; } = new(1, ProcessId + 1);
+
+        public ForegroundSample Read() => Current;
+
+        public bool Exists(long handle) => true;
     }
 
     private sealed class FakeProbe : ICaptureWindowProbe

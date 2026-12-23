@@ -58,6 +58,21 @@ public static class WaitAnyTool
         int? processId = null,
         IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)
+        => WaitForAny(
+            store, target, conditions, store.Services.ElementState.Probe, timeoutMs, pollIntervalMs,
+            processId, progress, cancellationToken);
+
+    /// <summary>The wait itself, with the element lookup replaceable by tests.</summary>
+    internal static Task<string> WaitForAny(
+        SceneStore store,
+        SessionTarget target,
+        WaitAnyBranch[] conditions,
+        Func<int, ElementLocator, string?, ElementProbe> probeElement,
+        int timeoutMs = DefaultTimeoutMs,
+        int pollIntervalMs = DefaultPollIntervalMs,
+        int? processId = null,
+        IProgress<ProgressNotificationValue>? progress = null,
+        CancellationToken cancellationToken = default)
         => ToolSafety.SafeInvokeAsync(async () =>
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
@@ -105,6 +120,8 @@ public static class WaitAnyTool
                 // element_not_exists branches whose walk has not completed once.
                 HashSet<int> unwalked = new(Enumerable.Range(0, conditions.Length)
                     .Where(i => conditions[i].Kind == "element_not_exists"));
+                // What a window that did not answer said, kept for the timeout.
+                string? silence = null;
                 do
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -113,8 +130,14 @@ public static class WaitAnyTool
                     for (int i = 0; i < conditions.Length; i++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
+                        // A silent window can cost a lot per branch: past the limit, no further one.
+                        if (silence is not null && stopwatch.ElapsedMilliseconds >= timeoutMs)
+                        {
+                            break;
+                        }
                         (bool matched, object? evidence, bool complete) = EvaluateBranch(
-                            store.Services, pid, conditions[i], visualBaselines.GetValueOrDefault(i), silent);
+                            store.Services, pid, conditions[i], visualBaselines.GetValueOrDefault(i), probeElement,
+                            silent, ref silence);
                         if (complete)
                         {
                             unwalked.Remove(i);
@@ -165,7 +188,8 @@ public static class WaitAnyTool
                     (unwalked.Count == 0
                         ? string.Empty
                         : $" The UI Automation walk never completed for branch(es) {string.Join(", ", unwalked)}, " +
-                          "so absence could not be established."),
+                          "so absence could not be established.") +
+                    (silence is null ? string.Empty : $" A window did not answer during the wait: {silence}"),
                     new { matched = false, elapsedMs = stopwatch.ElapsedMilliseconds, branchCount = conditions.Length }));
             }
             finally
@@ -200,7 +224,9 @@ public static class WaitAnyTool
         int pid,
         WaitAnyBranch branch,
         CapturedFrame? visualBaseline,
-        HashSet<string> silent)
+        Func<int, ElementLocator, string?, ElementProbe> probeElement,
+        HashSet<string> silent,
+        ref string? silence)
     {
         // A window that did not answer is not asked again before the next pass.
         string filter = branch.WindowTitle ?? string.Empty;
@@ -212,17 +238,20 @@ public static class WaitAnyTool
         {
             case "element_exists":
                 {
-                    OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
+                    OperationResult read = probeElement(pid, branch.Locator!, branch.WindowTitle).Result;
+                    silence = SilenceIn(read) ?? silence;
                     return (read.Success, read.Data, true);
                 }
             case "element_not_exists":
                 {
-                    ElementProbe probe = services.ElementState.Probe(pid, branch.Locator!, branch.WindowTitle);
+                    ElementProbe probe = probeElement(pid, branch.Locator!, branch.WindowTitle);
+                    silence = SilenceIn(probe.Result) ?? silence;
                     return (probe.ProvesAbsence, probe.Result.Error, probe.Complete);
                 }
             case "value_contains":
                 {
-                    OperationResult read = services.ElementState.Read(pid, branch.Locator!, branch.WindowTitle);
+                    OperationResult read = probeElement(pid, branch.Locator!, branch.WindowTitle).Result;
+                    silence = SilenceIn(read) ?? silence;
                     if (!read.Success || read.Data is not ElementState state) return (false, null, true);
                     bool hit = (state.Value?.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase) ?? false) ||
                                state.Name.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase);
@@ -247,10 +276,11 @@ public static class WaitAnyTool
                     {
                         ocr = services.Ocr.Read(pid, branch.WindowTitle);
                     }
-                    catch (TargetNotRespondingException)
+                    catch (TargetNotRespondingException ex)
                     {
                         // No picture of this window on this poll; another branch can still win.
                         silent.Add(filter);
+                        silence = ex.Message;
                         return (false, null, true);
                     }
                     if (!ocr.Success || ocr.Data is not VisualTextResult text) return (false, null, true);
@@ -265,9 +295,10 @@ public static class WaitAnyTool
                         VisualDiffResult diff = services.VisualDiffer.Compare(visualBaseline.Bitmap, current.Bitmap, VisualDiffOptions.FromEnvironment());
                         return (!diff.Passed, new { diff.Ssim, diff.LocalSsimMin, diff.PixelDiffRatio }, true);
                     }
-                    catch (TargetNotRespondingException)
+                    catch (TargetNotRespondingException ex)
                     {
                         silent.Add(filter);
+                        silence = ex.Message;
                         return (false, null, true);
                     }
                 }
@@ -275,6 +306,12 @@ public static class WaitAnyTool
                 return (false, null, true);
         }
     }
+
+    // The message of an element read that failed because its window did not answer.
+    private static string? SilenceIn(OperationResult read) =>
+        read.Error is { } error && error.StartsWith(TargetNotRespondingException.Code, StringComparison.Ordinal)
+            ? error
+            : null;
 
     private static string Serialize(object value) => JsonSerializer.Serialize(value, JsonOptions.Default);
 }

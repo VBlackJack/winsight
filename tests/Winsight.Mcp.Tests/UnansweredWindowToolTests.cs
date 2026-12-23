@@ -139,6 +139,73 @@ public sealed class UnansweredWindowToolTests : IDisposable
     }
 
     [Fact]
+    public async Task A_timeout_says_that_a_window_could_not_be_captured()
+    {
+        _answers = 1;
+
+        JsonElement result = await WaitAny(new WaitAnyBranch("visual_change"));
+
+        result.GetProperty("error").GetString().Should()
+            .StartWith("timed_out:").And.Contain("target_not_responding:");
+    }
+
+    [Fact]
+    public async Task A_timeout_says_that_the_text_of_a_window_could_not_be_read()
+    {
+        SkipWithoutOcr();
+
+        JsonElement result = await WaitAny(new WaitAnyBranch("ocr_contains", ExpectedText: "Saved"));
+
+        result.GetProperty("error").GetString().Should()
+            .StartWith("timed_out:").And.Contain("target_not_responding:");
+    }
+
+    [Theory]
+    [InlineData("element_exists")]
+    [InlineData("element_not_exists")]
+    [InlineData("value_contains")]
+    public async Task A_timeout_says_that_an_element_could_not_be_read(string kind)
+    {
+        JsonElement result = await WaitAnyWith((_, _, _) => SilentProbe(), ElementBranch(kind));
+
+        result.GetProperty("error").GetString().Should()
+            .StartWith("timed_out:").And.Contain("target_not_responding:");
+    }
+
+    [Fact]
+    public async Task Past_the_time_limit_a_silent_window_ends_the_pass()
+    {
+        List<string?> asked = new();
+
+        await WaitAnyWith(
+            (_, _, windowTitle) =>
+            {
+                asked.Add(windowTitle);
+                Thread.Sleep(WaitMs);
+                return SilentProbe();
+            },
+            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "second"));
+
+        asked.Should().Equal("first");
+    }
+
+    [Fact]
+    public async Task A_slow_pass_without_a_silence_still_evaluates_every_branch()
+    {
+        JsonElement result = await WaitAnyWith(
+            (_, _, windowTitle) =>
+            {
+                if (windowTitle == "first") Thread.Sleep(WaitMs);
+                return new ElementProbe(
+                    windowTitle == "first" ? OperationResult.Failure("Element not found.") : OperationResult.Ok(),
+                    ElementLookupStatus.Found, Complete: true);
+            },
+            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "second"));
+
+        result.GetProperty("data").GetProperty("matchedIndex").GetInt32().Should().Be(1, result.ToString());
+    }
+
+    [Fact]
     public void A_visual_change_that_cannot_be_captured_is_not_passed_so_that_polling_goes_on()
     {
         TruthHarness harness = new();
@@ -286,6 +353,20 @@ public sealed class UnansweredWindowToolTests : IDisposable
         data.GetProperty("screenshot").GetProperty("path").GetString().Should().StartWith(_scope.Directory);
         data.TryGetProperty("screenshotError", out _).Should().BeFalse();
     }
+
+    private static WaitAnyBranch ElementBranch(string kind, string? windowTitle = null) =>
+        new(kind, Locator: new ElementLocator(Name: "Save"), WindowTitle: windowTitle, ExpectedText: "Saved");
+
+    private static ElementProbe SilentProbe() => new(
+        OperationResult.Failure(
+            new TargetNotRespondingException(Handle, Environment.ProcessId, "its content cannot be read").Message),
+        ElementLookupStatus.None, Complete: false);
+
+    private async Task<JsonElement> WaitAnyWith(
+        Func<int, ElementLocator, string?, ElementProbe> probe, params WaitAnyBranch[] conditions) =>
+        GuardrailScope.Parse(await WaitAnyTool.WaitForAny(
+            new SceneStore(Services()), new SessionTarget(), conditions, probe, timeoutMs: WaitMs,
+            processId: Environment.ProcessId, cancellationToken: TestContext.Current.CancellationToken));
 
     private static void SkipWithoutOcr() => Assert.SkipWhen(
         OcrEngine.TryCreateFromUserProfileLanguages() is null, "No Windows OCR component.");

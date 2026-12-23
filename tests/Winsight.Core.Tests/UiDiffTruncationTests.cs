@@ -31,6 +31,27 @@ public sealed class UiDiffTruncationTests
         change.Verdict.Should().Be("inconclusive");
     }
 
-    private static UiSnapshot Snapshot(bool truncated) =>
-        new([], [], truncated, truncated ? TraversalTruncationReasons.TimeBudget : null);
+    [Fact]
+    public void An_element_missing_from_a_truncated_after_side_is_not_removed()
+    {
+        UiChange change = UiDiffer.Diff(Snapshot(false, Button("Save")), Snapshot(true));
+
+        change.ElementsRemoved.Should().BeEmpty();
+        change.Verdict.Should().Be(UiDiffer.VerdictInconclusive);
+    }
+
+    [Fact]
+    public void An_element_missing_from_a_truncated_before_side_is_not_added()
+    {
+        UiChange change = UiDiffer.Diff(Snapshot(true), Snapshot(false, Button("Save")));
+
+        change.ElementsAdded.Should().BeEmpty();
+        change.Verdict.Should().Be(UiDiffer.VerdictInconclusive);
+    }
+
+    private static UiInteractable Button(string name) => new(
+        "Button", name, name, null, null, null, true, true, 0, 0, 10, 10, "App", name);
+
+    private static UiSnapshot Snapshot(bool truncated, params UiInteractable[] elements) =>
+        new([], elements, truncated, truncated ? TraversalTruncationReasons.TimeBudget : null);
 }

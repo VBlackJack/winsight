@@ -33,6 +33,7 @@ public sealed partial class WindowCaptureProbeTests
     private const int ExpectedTimeoutMs = 5000;
     private const int ShortPollMs = 20;
     private const int BusyPolls = 2;
+    private const int SlowPrintMs = 1999;
     private const string SolutionFile = "Winsight.slnx";
     private const string CaptureFile = "WindowCapture.cs";
     private static readonly WindowBounds Bounds = new(0, 0, 64, 48);
@@ -163,30 +164,60 @@ public sealed partial class WindowCaptureProbeTests
     }
 
     [Fact]
-    public void A_slow_first_capture_takes_no_time_away_from_a_stability_wait()
+    public void A_slow_first_capture_counts_in_a_stability_wait_and_the_timeout_says_so()
     {
-        const int Timeout = 1000;
-        const int Poll = 100;
         long now = 0;
-        int prints = 0;
-        WindowCapture capture = new(
-            (_, _) => true,
-            (Graphics _, IntPtr _, out int win32Error) =>
-            {
-                now += prints++ == 0 ? Timeout - 1 : 0;
-                win32Error = 0;
-                return true;
-            },
-            _ => Bounds,
-            (_, _) => new IntPtr(Handle));
-        VisualWaiter waiter = new(
-            capture, new VisualDiffer(), _ => new SharedTimeClock(() => now, ms => now += ms));
+        VisualWaiter waiter = SlowFirstPrint(() => now, ms => now += ms, SlowPrintMs);
 
         OperationResult result = waiter.WaitForStable(
-            ProcessId, null, null, new VisualWaitOptions(TimeoutMs: Timeout, PollMs: Poll, StableComparisons: 3),
+            ProcessId, null, null, new VisualWaitOptions(TimeoutMs: 2000, PollMs: 100, StableComparisons: 3),
             TestContext.Current.CancellationToken);
 
-        result.Success.Should().BeTrue(result.Error);
+        result.Error.Should().StartWith("timed_out:").And.Contain(LateNote(SlowPrintMs));
+    }
+
+    [Fact]
+    public void A_slow_first_capture_counts_in_a_change_wait_and_the_timeout_says_so()
+    {
+        long now = 0;
+        VisualWaiter waiter = SlowFirstPrint(() => now, ms => now += ms, SlowPrintMs);
+
+        OperationResult result = waiter.WaitForChange(
+            ProcessId, null, null, new VisualWaitOptions(TimeoutMs: 2000, PollMs: 100),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Error.Should().StartWith("timed_out:").And.Contain(LateNote(SlowPrintMs));
+    }
+
+    [Fact]
+    public void A_change_wait_from_a_given_reference_says_that_its_first_picture_came_late()
+    {
+        long now = 0;
+        VisualWaiter waiter = SlowFirstPrint(() => now, ms => now += ms, SlowPrintMs);
+        using Bitmap reference = new(Bounds.Width, Bounds.Height);
+        using (Graphics graphics = Graphics.FromImage(reference))
+        {
+            graphics.Clear(Color.Black);
+        }
+
+        OperationResult result = waiter.WaitForChange(
+            ProcessId, null, null, new VisualWaitOptions(TimeoutMs: 1500, PollMs: 100, SsimThreshold: 0,
+                LocalSsimThreshold: 0), reference, TestContext.Current.CancellationToken);
+
+        result.Error.Should().StartWith("timed_out:").And.Contain(LateNote(SlowPrintMs));
+    }
+
+    [Fact]
+    public void A_timeout_after_a_quick_first_capture_blames_no_late_window()
+    {
+        long now = 0;
+        VisualWaiter waiter = SlowFirstPrint(() => now, ms => now += ms, 1000);
+
+        OperationResult result = waiter.WaitForChange(
+            ProcessId, null, null, new VisualWaitOptions(TimeoutMs: 1000, PollMs: 100),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Error.Should().StartWith("timed_out:").And.NotContain("answered only after");
     }
 
     [Fact]
@@ -221,6 +252,26 @@ public sealed partial class WindowCaptureProbeTests
         },
         _ => Bounds,
         (_, _) => new IntPtr(Handle));
+
+    private static string LateNote(int milliseconds) =>
+        $"The window answered only after {milliseconds} ms; the call can be repeated.";
+
+    // Every print shows the same picture; only the first one takes time.
+    private static VisualWaiter SlowFirstPrint(Func<long> now, Action<int> advance, int firstPrintMs)
+    {
+        int prints = 0;
+        WindowCapture capture = new(
+            (_, _) => true,
+            (Graphics _, IntPtr _, out int win32Error) =>
+            {
+                advance(prints++ == 0 ? firstPrintMs : 0);
+                win32Error = 0;
+                return true;
+            },
+            _ => Bounds,
+            (_, _) => new IntPtr(Handle));
+        return new VisualWaiter(capture, new VisualDiffer(), _ => new SharedTimeClock(now, advance));
+    }
 
     private static TargetNotRespondingException Unanswered() => new(Handle, ProcessId, "it cannot be captured");
 
