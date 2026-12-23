@@ -139,10 +139,8 @@ internal sealed class VerifiedDispatch(
         if (observeAfter && node.Source != "dom" && !process.HasExited)
         {
             next = VerifiedSceneTool.Capture(store, entry.ProcessId, entry.EffectiveFilter);
-            SceneCapture before = VerifiedSceneTool.IsLocated(entry.Capture)
-                ? entry.LooseBaseline ?? entry.Capture
-                : entry.Capture;
-            diff = VerifiedSceneTool.ComputeDiff(before, next.Capture, entry.EffectiveFilter.WindowTitle);
+            diff = VerifiedSceneTool.ComputeDiff(
+                VerifiedSceneTool.ObservedBaseline(entry), next.Capture, entry.EffectiveFilter.WindowTitle);
         }
         return VerifiedSceneTool.Serialize(new VerifiedActionResult(
             "verified", true, true, VerifiedMessage, entry.Id, evidence, NextObservation: next is null ? null : SceneCompactWriter.Shape(next), Diff: diff, Hint: hint));
