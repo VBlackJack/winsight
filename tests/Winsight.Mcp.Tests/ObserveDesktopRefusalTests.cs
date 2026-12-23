@@ -29,14 +29,19 @@ namespace Winsight.Mcp.Tests;
 public sealed class ObserveDesktopRefusalTests
 {
     [Fact]
-    public void The_description_says_when_a_pixel_is_unowned()
-    {
-        string description = typeof(ObserveDesktopTool)
-            .GetMethod(nameof(ObserveDesktopTool.ObserveDesktop))!
-            .GetCustomAttribute<DescriptionAttribute>()!.Description;
+    public void The_description_says_when_a_pixel_is_unowned() =>
+        Description().Should().Contain("a pixel on a window of another process than the call's");
 
-        description.Should().Contain("a pixel on a window of another process than the call's");
-    }
+    // A screen copy draws such a window exactly, so the statement cannot cover it.
+    [Fact]
+    public void The_description_limits_flat_windows_to_the_composed_picture() =>
+        Description().Should().Contain(
+            "in a composed picture, a window that does not respond, cannot be printed or is stretched by " +
+            "Windows to its monitor's scale is flat too");
+
+    private static string Description() => typeof(ObserveDesktopTool)
+        .GetMethod(nameof(ObserveDesktopTool.ObserveDesktop))!
+        .GetCustomAttribute<DescriptionAttribute>()!.Description;
 
     // A target window that is hung is not the same refusal as a window that may not be shown.
     [Fact]

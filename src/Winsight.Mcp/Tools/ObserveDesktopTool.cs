@@ -79,7 +79,8 @@ public static class ObserveDesktopTool
                  "composition of the permitted processes when a process list is set). data.image carries monitor, " +
                  "width, height, source (composed|screen), maskedWindows, captureId and hint: pass captureId with " +
                  "image x and y to click_point, hover_point or scroll_point for the process owning the window there; " +
-                 "a window that does not respond or that Windows stretches to its monitor's scale is flat too. " +
+                 "in a composed picture, a window that does not respond, cannot be printed or is stretched by " +
+                 "Windows to its monitor's scale is flat too. " +
                  "capture_point_unowned refuses a flat or empty pixel, and a pixel on a window of another process " +
                  "than the call's (data.processId names the owner). " +
                  "The host can forbid other windows or the image with WINSIGHT_DESKTOP_CAPTURE (policy_denied).")]
