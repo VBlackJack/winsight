@@ -106,7 +106,11 @@ cadre ; elle est donc jugée une fois la fenêtre ramenée à l'écran :
 `act_verified` redemandent alors, et n'envoient aucune saisie à une application
 refusée. Quand ce que montre le cadre reste illisible au bout de 1 s, la réponse
 est `frame_content_unknown:` (réessayable) : rien n'a été envoyé, sauf par
-[`manage_window`](#manage_window), dont l'action est déjà appliquée. La liste
+[`manage_window`](#manage_window), dont l'action est déjà appliquée.
+`click_element`, le clic de `click_and_wait` et l'étape `click` de `run_steps`
+et `replay_steps` posent la question avant leur appel Invoke ou Toggle, sans
+ramener la fenêtre à l'écran : sur une application empaquetée réduite, ils
+répondent donc `frame_content_unknown` ; restaurez-la d'abord. La liste
 couvre aussi :
 
 - les processus démarrés par un processus fermé avec `force=true` : la fermeture
@@ -1189,8 +1193,10 @@ pointeur puis après la pause, et le pointeur est relu juste avant l'appui.
 Refus : `point_occluded` (`data` : `occluderHandle`, `occluderProcessId`,
 `occluderProcessName` ; le conseil désigne un dialogue modal quand la fenêtre de
 l'élément est désactivée), `element_has_no_bounds` et `point_off_desktop`.
-Invoke et Toggle ne sont pas contrôlés : ils fonctionnent toujours sur une
-fenêtre couverte ou réduite. Les actions `right_click`, `double_click` et
+Invoke et Toggle ne sont pas contrôlés de cette façon : ils fonctionnent
+toujours sur une fenêtre couverte ou réduite (sauf une application empaquetée
+réduite quand une liste de refus est définie, voir
+[Garde-fous du propriétaire](#garde-fous-du-propriétaire--liste-de-refus-hôte-du-serveur-interrupteur-darrêt)). Les actions `right_click`, `double_click` et
 `drag_to` de `act_verified` suivent la même règle.
 
 **Renvoie**: `OperationResult`:
@@ -1251,10 +1257,14 @@ façon, avec un refus de plus, `capture_point_unowned`, rien n'étant envoyé :
 - un pixel d'une fenêtre d'un autre processus : `data.processId` le nomme,
   passez-le avec le même `captureId` ;
 - une fenêtre qui pouvait être montrée mais n'a donné aucun pixel (elle ne répond
-  pas, ne peut pas être imprimée ou est étirée) : `data.processId` et
+  pas ou ne peut pas être imprimée) : `data.processId` et
   `data.retryable: true`. Attendez puis rappelez `observe_desktop`, ou faites
   `set_target` sur ce processus et utilisez `capture_screenshot` avec
   `captureSource="screen"` ;
+- une fenêtre que Windows étire, qui n'est jamais composée : `data.processId` et
+  `data.retryable: false`. Faites `set_target` sur ce processus, utilisez
+  `capture_screenshot` avec `captureSource="screen"` sur la fenêtre, puis passez
+  `x,y` de cette image (avec son `captureId` quand elle en rend un) ;
 - une fenêtre masquée ou aucune fenêtre : faites `set_target` sur le processus
   visé et rappelez `observe_desktop`.
 
@@ -1741,7 +1751,9 @@ session, le handle donne le processus.
 Tant qu'une liste de refus est définie, chaque action sauf `minimize` vérifie une
 application empaquetée une fois à l'écran : une application refusée est réduite à
 nouveau et la réponse est `policy_denied`. Quand son contenu est illisible, la
-réponse est `frame_content_unknown` et dit que l'action a été appliquée.
+réponse est `frame_content_unknown` et dit que l'action a été appliquée. Une
+action qui échoue après avoir restauré la fenêtre est vérifiée aussi : une
+application refusée est réduite à nouveau, sinon l'échec d'origine est répondu.
 
 Déplacer ou redimensionner une fenêtre agrandie ou réduite la restaure d'abord.
 `restore` revient toujours aux limites normales, même depuis une réduction qui a

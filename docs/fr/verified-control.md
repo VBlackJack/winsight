@@ -256,7 +256,10 @@ attendue contient un texte saisi ou en fait partie (quatre caractères ou plus ;
 pas pour `selected`, `toggle`, `focused`, `visible`), ou quand le nom de la cible,
 le nom du localisateur attendu, le titre de fenêtre attendu ou le nom d'élément
 égale un texte saisi ou en contient un de quatre caractères ou plus. Un titre de
-fenêtre observé qui porte un texte saisi est omis. Les textes saisis sont ceux que le
+fenêtre observé qui porte un texte saisi est omis. Un texte saisi de moins de
+quatre caractères n'est trouvé à l'intérieur d'une valeur attendue que s'il
+contient une lettre ou un chiffre et y figure isolé, sans lettre ni chiffre
+collé avant ou après. Les textes saisis sont ceux que le
 serveur a envoyés : `set_value`, `type_text`, `type_keys`, `type_into_webview`,
 les étapes de saisie de `run_steps` et les valeurs fournies pour
 `expectedParameter` (200 au plus par processus, pour 16 processus au plus, en

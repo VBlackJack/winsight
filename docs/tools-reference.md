@@ -97,7 +97,10 @@ is judged once the window is brought forward: `focusWindow`,
 again then, and send no input to a denied one. When what the frame shows cannot
 be read within 1 s, the answer is `frame_content_unknown:` (retryable): nothing
 was sent, except by [`manage_window`](#manage_window), whose action was already
-applied. The list also covers:
+applied. `click_element`, the click of `click_and_wait` and the `click` step of
+`run_steps` and `replay_steps` ask before their Invoke or Toggle call and do not
+bring the window forward, so on a minimized packaged application they answer
+`frame_content_unknown`: restore it first. The list also covers:
 
 - the processes started by a process that is closed with `force=true`: the close
   is refused when one of them is denied, or when they cannot be listed (the
@@ -1109,7 +1112,9 @@ read once more just before the press. Refusals: `point_occluded` (`data`:
 `occluderHandle`, `occluderProcessId`, `occluderProcessName`; the advice names
 a modal dialog when the element's window is disabled),
 `element_has_no_bounds` and `point_off_desktop`. Invoke and Toggle are not
-checked, so they still work on a covered or minimized window. The
+checked this way, so they still work on a covered or minimized window (except a
+minimized packaged application while a deny list is set, see
+[Owner guardrails](#owner-guardrails-deny-list-own-host-stop-switch)). The
 `right_click`, `double_click` and `drag_to` actions of `act_verified` follow
 the same rule.
 
@@ -1170,10 +1175,14 @@ one more refusal, `capture_point_unowned`, nothing sent:
 
 - a pixel of a window of another process: `data.processId` names it, pass it with
   the same `captureId`;
-- a window that could be shown but gave no pixels (it does not respond, cannot be
-  printed or is stretched): `data.processId` and `data.retryable: true`. Wait and
-  call `observe_desktop` again, or `set_target` that process and use
+- a window that could be shown but gave no pixels (it does not respond or cannot
+  be printed): `data.processId` and `data.retryable: true`. Wait and call
+  `observe_desktop` again, or `set_target` that process and use
   `capture_screenshot` with `captureSource="screen"`;
+- a window Windows stretches, which is never composed: `data.processId` and
+  `data.retryable: false`. `set_target` that process, use `capture_screenshot`
+  with `captureSource="screen"` on the window, then pass `x,y` of that image
+  (with its `captureId` when it returns one);
 - a masked window or no window at all: `set_target` the process to act on and
   call `observe_desktop` again.
 
@@ -1628,7 +1637,9 @@ another process is `window_not_in_process` with `data.ownerProcessId`. With no
 While a deny list is set, every action but `minimize` checks a packaged
 application once it is on screen: a denied one is minimized again and answers
 `policy_denied`. When its content cannot be read, the answer is
-`frame_content_unknown` and says that the action was applied.
+`frame_content_unknown` and says that the action was applied. An action that
+fails after it restored the window is checked too: a denied application is
+minimized again, and otherwise the original failure is returned.
 
 Moving or resizing a maximized or minimized window restores it first.
 `restore` always returns to normal bounds, even from a minimize that followed

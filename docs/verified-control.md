@@ -230,6 +230,9 @@ typed text or is part of one (four characters or more; not for `selected`,
 `toggle`, `focused`, `visible`), or when the target name, expected locator name,
 expected window title or item name equals a typed text or contains one of four
 characters or more. An observed window title that carries typed text is omitted.
+A typed text of fewer than four characters is found inside an expected value only
+when it has a letter or a digit and stands alone there, with no letter or digit
+directly before or after it.
 The typed texts are those the server sent: `set_value`, `type_text`,
 `type_keys`, `type_into_webview`, the typing steps of `run_steps` and the values
 supplied for `expectedParameter` (up to 200 per process for at most 16
