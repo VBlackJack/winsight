@@ -90,7 +90,8 @@ public static class ListWindowsTool
     private static string Listed(
         WindowDiscovery discovery, int? processId, Func<IReadOnlyList<WindowDescriptor>, string> render)
     {
-        return ToolSafety.SafeInvoke(() =>
+        // Named after the public method, not after this helper, in the trace.
+        return ToolSafety.SafeInvoke(toolName: nameof(List), body: () =>
         {
             if (processId is int pid &&
                 !ToolAccessPolicy.TryAuthorizeProcess(pid, out string error))
