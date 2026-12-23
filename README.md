@@ -20,23 +20,23 @@ accessibility tree is driven by its picture and by OCR.
 
 ## Get started in 60 seconds
 
-**Recommended:** download `Winsight-Setup-0.9.1-win-x64.exe` from
-[v0.9.1](https://github.com/VBlackJack/winsight/releases/tag/v0.9.1) and follow the
+**Recommended:** download `Winsight-Setup-0.9.2-win-x64.exe` from
+[v0.9.2](https://github.com/VBlackJack/winsight/releases/tag/v0.9.2) and follow the
 wizard. Select **Codex, Claude Desktop, Claude Code, and/or Gemini CLI**, then
 restart them. No terminal command or .NET installation is needed. The clients
 themselves must already be installed. When updating, setup closes any running
 Winsight servers itself; restart the client applications that started them
-afterwards. If setup still reports a file in use, close those applications and
-choose **Try again**.
+afterwards. If setup says that it could not close Winsight, no file was changed:
+close those applications and run setup again.
 See the [installation guide](docs/installation.html).
 
-For the portable Windows x64 build, download `winsight-0.9.1-win-x64.zip` and
-`SHA256SUMS.txt` from [v0.9.1](https://github.com/VBlackJack/winsight/releases/tag/v0.9.1).
+For the portable Windows x64 build, download `winsight-0.9.2-win-x64.zip` and
+`SHA256SUMS.txt` from [v0.9.2](https://github.com/VBlackJack/winsight/releases/tag/v0.9.2).
 Verify the archive with `Get-FileHash -Algorithm SHA256`, extract it, and register
 the absolute path to `winsight-mcp.exe` as your MCP client's stdio command.
 The archive includes the .NET runtime; no SDK installation is required.
 Vision model weights and API credentials are configured separately. See the
-[release notes](docs/release-notes-v0.9.1.md) for configuration and validation limits.
+[release notes](docs/release-notes-v0.9.2.md) for configuration and validation limits.
 
 To build from source:
 
