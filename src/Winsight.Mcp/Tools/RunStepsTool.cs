@@ -14,6 +14,7 @@
 
 using System.ComponentModel;
 using System.Text.Json;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Diagnostics;
@@ -59,6 +60,8 @@ public static class RunStepsTool
                  "'get_state' (reads an element's state as an oracle), " +
                  "'screenshot' (outputPath optional; a timestamped default is used when omitted; scale and " +
                  "region shrink it and return a captureId for a later call, not for this batch). " +
+                 "Screenshot steps also come back as images after the journal (at most the last 4; " +
+                 "includeImages=false leaves them out). " +
                  "Set processId per step, or rely on the batch-level processId default. With " +
                  "stopOnError=true (default) the run stops at the first failing step. Returns a journal: " +
                  "{ success, completed, total, failedAtIndex, steps:[{ index, action, label, success, " +
@@ -71,7 +74,7 @@ public static class RunStepsTool
                  "stops with foreground_changed (and foregroundChanged=true) before a step that would touch the " +
                  "screen if the foreground moved to a window the batch did not open; steps fail with user_active " +
                  "when WINSIGHT_YIELD_TO_USER_MS is set and a person used the desktop more recently than that.")]
-    public static string RunSteps(
+    public static CallToolResult RunStepsWithImages(
         StepRunner runner,
         DiagnosticsObserver diagnostics,
         SessionTarget target,
@@ -94,15 +97,61 @@ public static class RunStepsTool
         [Description("Stop before a screen-changing step when the foreground moved to a window outside the " +
                      "batch's processes since the previous one (someone took the screen). Default true.")]
         bool stopOnForegroundChange = true,
+        [Description("Return the screenshots of screenshot steps as images after the journal (default true).")]
+        bool includeImages = true,
         SessionMemory? memory = null,
         CancellationToken cancellationToken = default)
     {
-        return ToolSafety.SafeInvoke(
+        BatchResult? completed = null;
+        string journal = RunGuarded(
+            runner, diagnostics, target, steps, processId, stopOnError, captureExceptions,
+            maxDurationMs, dryRun, traceRun, stopOnForegroundChange, memory, result => completed = result,
+            cancellationToken);
+        return BatchImages.ToResult(journal, completed, includeImages);
+    }
+
+    /// <summary>run_steps as text only: the JSON journal, without the screenshots.</summary>
+    public static string RunSteps(
+        StepRunner runner,
+        DiagnosticsObserver diagnostics,
+        SessionTarget target,
+        IReadOnlyList<BatchStep> steps,
+        int? processId = null,
+        bool stopOnError = true,
+        bool captureExceptions = false,
+        int? maxDurationMs = null,
+        bool dryRun = false,
+        bool traceRun = false,
+        bool stopOnForegroundChange = true,
+        SessionMemory? memory = null,
+        CancellationToken cancellationToken = default) =>
+        RunGuarded(
+            runner, diagnostics, target, steps, processId, stopOnError, captureExceptions,
+            maxDurationMs, dryRun, traceRun, stopOnForegroundChange, memory, onCompleted: null,
+            cancellationToken);
+
+    private static string RunGuarded(
+        StepRunner runner,
+        DiagnosticsObserver diagnostics,
+        SessionTarget target,
+        IReadOnlyList<BatchStep> steps,
+        int? processId,
+        bool stopOnError,
+        bool captureExceptions,
+        int? maxDurationMs,
+        bool dryRun,
+        bool traceRun,
+        bool stopOnForegroundChange,
+        SessionMemory? memory,
+        Action<BatchResult>? onCompleted,
+        CancellationToken cancellationToken) =>
+        ToolSafety.SafeInvoke(
             () => RunBatch(
                 RunToolName, runner, diagnostics, target, steps, processId, stopOnError, captureExceptions,
-                maxDurationMs, dryRun, traceRun, stopOnForegroundChange, memory, cancellationToken),
+                maxDurationMs, dryRun, traceRun, stopOnForegroundChange, memory, cancellationToken, onCompleted),
+            // The trace keeps naming the call after the tool's text method.
+            toolName: nameof(RunSteps),
             cancellationToken: cancellationToken);
-    }
 
     [McpServerTool(Name = "replay_steps", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Replay a run_steps trace artifact. By default this is a dry run, so it validates and " +
@@ -195,7 +244,8 @@ public static class RunStepsTool
         bool traceRun,
         bool stopOnForegroundChange,
         SessionMemory? memory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<BatchResult>? onCompleted = null)
     {
         if (steps is null || steps.Count == 0)
         {
@@ -321,6 +371,7 @@ public static class RunStepsTool
             result = result with { TracePath = tracePath };
         }
 
+        onCompleted?.Invoke(result);
         return JsonSerializer.Serialize(result, JsonOptions.Default);
     }
 
