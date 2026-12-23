@@ -33,6 +33,7 @@ using Winsight.Core.Modules.VisualRegression;
 using Winsight.Core.Modules.Vision;
 using Winsight.Core.Modules.WebView2;
 using Winsight.Mcp.Contract;
+using Winsight.Mcp.Tools;
 
 namespace Winsight.Mcp;
 
@@ -112,7 +113,8 @@ public static class Program
     internal static void RegisterServices(IServiceCollection services)
     {
         services.AddSingleton<SessionTarget>();
-        services.AddSingleton<UiaSceneDriver>();
+        services.AddSingleton(sp => new UiaSceneDriver(
+            sp.GetRequiredService<WindowDiscovery>(), ToolAccessPolicy.RaisedWindowRefusal));
         services.AddSingleton<ISceneDriver>(sp => sp.GetRequiredService<UiaSceneDriver>());
         services.AddSingleton<SceneServices>();
         services.AddSingleton<SceneStore>(sp => new SceneStore(sp.GetRequiredService<SceneServices>()));

@@ -48,6 +48,8 @@ public sealed class StepRunner
     private readonly VisualTextReader _text;
     private readonly CaptureStore? _captures;
 
+    internal CaptureStore? Captures => _captures;
+
     public StepRunner(
         ActionInvoker invoker,
         ElementWaiter waiter,
