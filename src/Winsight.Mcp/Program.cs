@@ -21,6 +21,7 @@ using ModelContextProtocol.Server;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.Clipboard;
 using Winsight.Core.Modules.Cdp;
+using Winsight.Core.Modules.Desktop;
 using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.Lifecycle;
 using Winsight.Core.Modules.ManagedState;
@@ -132,6 +133,7 @@ public static class Program
         services.AddSingleton<ManagedStateReader>();
         services.AddSingleton<WindowCapture>();
         services.AddSingleton<CaptureStore>();
+        services.AddSingleton<DesktopObserver>();
         services.AddSingleton<StepRunner>();
         services.AddSingleton<WebView2Detector>();
         services.AddSingleton<DiagnosticsObserver>();

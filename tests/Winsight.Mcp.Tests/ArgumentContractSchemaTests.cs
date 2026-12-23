@@ -29,7 +29,7 @@ namespace Winsight.Mcp.Tests;
 /// </summary>
 public sealed class ArgumentContractSchemaTests
 {
-    private const int ToolCount = 71;
+    private const int ToolCount = 72;
 
     [Fact]
     public void A_minimal_and_a_complete_call_of_every_tool_pass_unchanged()
