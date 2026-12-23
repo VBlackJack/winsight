@@ -78,7 +78,7 @@ public static class VerifiedSceneTool
         (SceneCapture capture, SceneCapture looseBaseline) = EnrichCaptureWithBaseline(
             store.Services, pid, filter.WindowTitle, raw, filter.ActionableOnly, filter.FilterText, filter.IncludeOcr, filter.MaxResults);
         return store.Add(pid, started, filter.WindowTitle, capture, filter: filter, unfilteredElementKeys: unfilteredKeys,
-            looseBaseline: filter.ActionableOnly ? looseBaseline : null);
+            looseBaseline: filter.ActionableOnly ? looseBaseline : null, unfilteredKeyGaps: raw.Gaps);
     }
 
     internal static int CaptureLimitFor(SceneCaptureFilter filter) =>
@@ -167,6 +167,7 @@ public static class VerifiedSceneTool
             Elements = elements,
             Truncated = truncated,
             TruncationReason = truncationReason,
+            Gaps = capture.Gaps | CapGap(strictCapped),
             Source = source,
             SurfaceHint = surfaceHint,
             MatchingProfiles = matching.Count > 0 ? matching : null,
@@ -178,9 +179,12 @@ public static class VerifiedSceneTool
             Elements = looseElements,
             Truncated = capture.Truncated || looseCapped,
             TruncationReason = capture.TruncationReason ?? (looseCapped ? TraversalTruncationReasons.MaxResults : null),
+            Gaps = capture.Gaps | CapGap(looseCapped),
         };
         return (strict, loose);
     }
+
+    private static SceneGaps CapGap(bool capped) => capped ? SceneGaps.Capped : SceneGaps.None;
 
     private static (List<SceneElement> Elements, bool Capped) ApplyElementFilters(
         List<SceneElement> source, Func<SceneElement, bool>? predicate, string? filterText, int? maxResults)
@@ -256,7 +260,7 @@ public static class VerifiedSceneTool
                 }
             }
             // Refused before the dry run, and without consuming the observation.
-            if (WindowExpectation.Refusal(entry.Capture, request.Expect) is { } unobserved) return Refusal(store.Services.Memory, unobserved);
+            if (WindowExpectation.Refusal(entry.Capture, request.Expect, entry.EffectiveFilter.WindowTitle) is { } unobserved) return Refusal(store.Services.Memory, unobserved);
             if (request.DryRun || ToolAccessPolicy.IsDryRunEnabled) return Result("preview", false, false, "Validated request; no input dispatched. Live state is revalidated on execution.");
             if (node.Source != "dom" && ProcessIntegrity.CheckTarget(entry.ProcessId) is { IsUipiBlocked: true } integrity)
             {
@@ -269,6 +273,7 @@ public static class VerifiedSceneTool
             beforeVisual = request.Expect.Kind == "visual_change" && node.Source != "dom"
                 ? store.Services.Capture.CaptureFrame(entry.ProcessId, request.Expect.WindowTitle ?? entry.Title)
                 : null;
+            entry = WithFullMenuBaseline(store.Services, entry, node, request);
             ProcessExitProbe.Hold(process);
             VerifiedDispatch afterDispatch = new(store, entry, process, node, request, beforeVisual);
 
@@ -380,16 +385,10 @@ public static class VerifiedSceneTool
     {
         if (expect.Kind == "any_change" && !IsMenuItemActivation(targetNode, action))
         {
-            SceneCaptureFilter filter = entry.EffectiveFilter;
-            string? windowTitle = expect.WindowTitle ?? filter.WindowTitle;
-            SceneCapture rawCurrent = services.Driver.Capture(entry.ProcessId, windowTitle, CaptureLimitFor(filter));
-            SceneCapture filteredCurrent = EnrichCaptureWithBaseline(
-                services, entry.ProcessId, windowTitle, rawCurrent,
-                filter.ActionableOnly, filter.FilterText, filter.IncludeOcr, filter.MaxResults).Loose;
-            SceneCapture baseline = entry.LooseBaseline ?? entry.Capture;
-            SceneDiff diff = ComputeDiff(baseline, filteredCurrent);
+            (SceneCapture baseline, SceneCapture current) = CaptureComparison(services, entry, expect);
+            SceneDiff diff = ComputeDiff(baseline, current);
             object? hint = diff.HasChanges && targetNode is not null
-                ? BuildAnyChangeUnrelatedHint(baseline, filteredCurrent, targetNode, diff)
+                ? BuildAnyChangeUnrelatedHint(baseline, current, targetNode, diff)
                 : null;
             return (diff.HasChanges, diff, hint);
         }
@@ -410,6 +409,7 @@ public static class VerifiedSceneTool
         }
 
         string targetKey = ElementKeyFor(targetNode);
+        ElementRules rules = ElementRules.For(before, after);
 
         Dictionary<string, SceneElement> beforeByKey = new(StringComparer.Ordinal);
         foreach (SceneElement e in before.Elements) beforeByKey.TryAdd(ElementKeyFor(e), e);
@@ -423,14 +423,14 @@ public static class VerifiedSceneTool
         {
             bool isAdded = !beforeByKey.TryGetValue(key, out SceneElement? prior);
             bool isChanged = !isAdded && HasStateChanged(prior!, current);
-            if ((isAdded || isChanged) && IsTargetOrDescendant(current, key, targetKey, afterByKey))
+            if (((isAdded && rules.CountsAdded(current)) || isChanged) && IsTargetOrDescendant(current, key, targetKey, afterByKey))
             {
                 hasRelatedChange = true;
                 break;
             }
         }
 
-        if (!hasRelatedChange)
+        if (!hasRelatedChange && rules.Removed)
         {
             foreach ((string key, SceneElement prior) in beforeByKey)
             {
@@ -527,18 +527,15 @@ public static class VerifiedSceneTool
         int pid = entry.ProcessId;
         if (expect.Kind == "any_change")
         {
-            SceneCaptureFilter filter = entry.EffectiveFilter;
-            string? windowTitle = expect.WindowTitle ?? filter.WindowTitle;
             if (IsMenuItemActivation(targetNode, action))
             {
-                SceneCapture rawAfterMenu = services.Driver.Capture(pid, windowTitle, UiaDefaults.MaxTraversalNodes);
-                return EvaluateMenuItemAnyChange(entry.Capture, rawAfterMenu, targetNode!, entry.UnfilteredElementKeys);
+                SceneCapture rawAfterMenu = services.Driver.Capture(pid, entry.EffectiveFilter.WindowTitle, UiaDefaults.MaxTraversalNodes);
+                return EvaluateMenuItemAnyChange(
+                    entry.Capture, InScope(rawAfterMenu, ScopeOf(entry, expect)), targetNode!,
+                    entry.UnfilteredElementKeys, entry.UnfilteredKeyGaps);
             }
-            SceneCapture rawCurrent = services.Driver.Capture(pid, windowTitle, CaptureLimitFor(filter));
-            SceneCapture filteredCurrent = EnrichCaptureWithBaseline(
-                services, pid, windowTitle, rawCurrent,
-                filter.ActionableOnly, filter.FilterText, filter.IncludeOcr, filter.MaxResults).Loose;
-            SceneDiff diff = ComputeDiff(entry.LooseBaseline ?? entry.Capture, filteredCurrent);
+            (SceneCapture baseline, SceneCapture current) = CaptureComparison(services, entry, expect);
+            SceneDiff diff = ComputeDiff(baseline, current);
             return (diff.HasChanges, diff);
         }
         if (expect.Kind == "visual_change")
@@ -566,6 +563,49 @@ public static class VerifiedSceneTool
         return ElementExpectation.Check(services, pid, expect, targetNode, entry.Capture);
     }
 
+    /// <summary>
+    /// The baseline and a new capture of it, taken through the same window filter.
+    /// expect.windowTitle narrows the elements of both sides alike; windows are never narrowed.
+    /// </summary>
+    private static (SceneCapture Before, SceneCapture After) CaptureComparison(
+        SceneServices services, SceneStore.Entry entry, SceneExpectation expect)
+    {
+        SceneCaptureFilter filter = entry.EffectiveFilter;
+        SceneCapture raw = services.Driver.Capture(entry.ProcessId, filter.WindowTitle, CaptureLimitFor(filter));
+        SceneCapture current = EnrichCaptureWithBaseline(
+            services, entry.ProcessId, filter.WindowTitle, raw,
+            filter.ActionableOnly, filter.FilterText, filter.IncludeOcr, filter.MaxResults).Loose;
+        IReadOnlySet<long>? scope = ScopeOf(entry, expect);
+        return (InScope(entry.LooseBaseline ?? entry.Capture, scope), InScope(current, scope));
+    }
+
+    private static IReadOnlySet<long>? ScopeOf(SceneStore.Entry entry, SceneExpectation expect) =>
+        WindowExpectation.Scope(entry.Capture, expect.WindowTitle, entry.EffectiveFilter.WindowTitle);
+
+    private static SceneCapture InScope(SceneCapture capture, IReadOnlySet<long>? windows) => windows is null
+        ? capture
+        : capture with { Elements = capture.Elements.Where(e => windows.Contains(e.Window.Handle)).ToList() };
+
+    /// <summary>
+    /// A menu item is verified by menu elements that look new, so a cut observation
+    /// needs the keys of the whole tree, read just before the input.
+    /// </summary>
+    private static SceneStore.Entry WithFullMenuBaseline(
+        SceneServices services, SceneStore.Entry entry, SceneElement node, SceneAction request)
+    {
+        if (request.Expect.Kind != ExpectationKinds.AnyChange || !IsMenuItemActivation(node, request.Action) ||
+            !entry.Capture.Truncated || entry.EffectiveFilter.HasElementFilter)
+        {
+            return entry;
+        }
+        SceneCapture full = services.Driver.Capture(entry.ProcessId, entry.EffectiveFilter.WindowTitle, UiaDefaults.MaxTraversalNodes);
+        return entry with
+        {
+            UnfilteredElementKeys = full.Elements.Select(ElementKeyFor).ToHashSet(StringComparer.Ordinal),
+            UnfilteredKeyGaps = full.Gaps,
+        };
+    }
+
     internal static bool IsMenuItemActivation(SceneElement? node, string? action) =>
         string.Equals(action, "activate", StringComparison.Ordinal) &&
         string.Equals(node?.Role, "MenuItem", StringComparison.Ordinal);
@@ -574,7 +614,8 @@ public static class VerifiedSceneTool
         SceneCapture before,
         SceneCapture afterRaw,
         SceneElement targetNode,
-        IReadOnlySet<string>? beforeUnfilteredKeys = null)
+        IReadOnlySet<string>? beforeUnfilteredKeys = null,
+        SceneGaps? beforeKeyGaps = null)
     {
         HashSet<long> beforeHandles = before.Windows.Select(w => w.WindowHandle).ToHashSet();
         string[] windowsAdded = afterRaw.Windows
@@ -584,7 +625,8 @@ public static class VerifiedSceneTool
 
         IReadOnlySet<string> baselineKeys = beforeUnfilteredKeys
             ?? before.Elements.Select(ElementKeyFor).ToHashSet(StringComparer.Ordinal);
-
+        // An element missing from an incomplete baseline is not new for that.
+        bool baselineComplete = (beforeKeyGaps ?? before.Gaps) == SceneGaps.None;
         List<string> popupElementsAdded = new();
         List<string> expandedChanges = new();
         string targetKey = ElementKeyFor(targetNode);
@@ -593,7 +635,8 @@ public static class VerifiedSceneTool
         foreach (SceneElement current in afterRaw.Elements)
         {
             string key = ElementKeyFor(current);
-            if (!baselineKeys.Contains(key) && current.Role is "Menu" or "MenuItem" or "MenuBar")
+            if (baselineComplete && !baselineKeys.Contains(key) && current.Role is "Menu" or "MenuItem" or "MenuBar" &&
+                (afterRaw.Gaps == SceneGaps.None || !string.IsNullOrEmpty(current.Identity)))
             {
                 popupElementsAdded.Add($"{current.Ref}:{current.Role} \"{current.Name}\"");
             }
@@ -672,13 +715,14 @@ public static class VerifiedSceneTool
         Dictionary<string, SceneElement> afterByKey = new(StringComparer.Ordinal);
         foreach (SceneElement e in after.Elements) afterByKey.TryAdd(ElementKeyFor(e), e);
 
+        ElementRules rules = ElementRules.For(before, after);
         List<string> added = new();
         List<string> changed = new();
         foreach ((string key, SceneElement current) in afterByKey)
         {
             if (!beforeByKey.TryGetValue(key, out SceneElement? prior))
             {
-                added.Add($"{current.Ref}:{current.Role} \"{current.Name}\"");
+                if (rules.CountsAdded(current)) added.Add($"{current.Ref}:{current.Role} \"{current.Name}\"");
             }
             else if (prior.Name != current.Name || prior.Value != current.Value ||
                      prior.Enabled != current.Enabled || prior.Visible != current.Visible ||
@@ -690,11 +734,41 @@ public static class VerifiedSceneTool
         }
 
         List<string> removed = beforeByKey
-            .Where(pair => !afterByKey.ContainsKey(pair.Key))
+            .Where(pair => rules.Removed && !afterByKey.ContainsKey(pair.Key))
             .Select(pair => $"{pair.Value.Role} \"{pair.Value.Name}\"")
             .ToList();
 
         return new SceneDiff(windowsAdded, windowsRemoved, added, removed, changed);
+    }
+
+    /// <summary>
+    /// What two captures can prove about elements that are in one of them only.
+    /// Changed elements and window handles always count.
+    /// </summary>
+    private readonly record struct ElementRules(bool Added, bool Removed, bool AddedNeedsIdentity)
+    {
+        private const SceneGaps WalkGaps = SceneGaps.FailedReads | SceneGaps.Stopped;
+
+        public static ElementRules For(SceneCapture before, SceneCapture after)
+        {
+            SceneGaps beforeWalk = before.Gaps & WalkGaps;
+            SceneGaps afterWalk = after.Gaps & WalkGaps;
+            // Two pages of the same size hold different elements once the windows change order.
+            if (((before.Gaps | after.Gaps) & SceneGaps.Capped) != 0 &&
+                !before.Windows.Select(w => w.WindowHandle).SequenceEqual(after.Windows.Select(w => w.WindowHandle)))
+            {
+                return new ElementRules(false, false, false);
+            }
+            // A branch that fails on both sides is most often the same one.
+            if (beforeWalk == SceneGaps.FailedReads && afterWalk == SceneGaps.FailedReads)
+            {
+                return new ElementRules(true, true, false);
+            }
+            return new ElementRules(beforeWalk == 0, afterWalk == 0, afterWalk != 0);
+        }
+
+        public bool CountsAdded(SceneElement element) =>
+            Added && (!AddedNeedsIdentity || !string.IsNullOrEmpty(element.Identity));
     }
 
     internal sealed record SceneDiff(

@@ -43,7 +43,9 @@ public sealed class SceneStore
         DateTimeOffset Expires, SceneCapture Capture, int? CdpPort = null, string? CdpTarget = null,
         [property: JsonIgnore] SceneCaptureFilter? Filter = null,
         [property: JsonIgnore] IReadOnlySet<string>? UnfilteredElementKeys = null,
-        [property: JsonIgnore] SceneCapture? LooseBaseline = null)
+        [property: JsonIgnore] SceneCapture? LooseBaseline = null,
+        // Why the unfiltered keys above do not name every element.
+        [property: JsonIgnore] SceneGaps? UnfilteredKeyGaps = null)
     {
         [JsonIgnore]
         public SceneCaptureFilter EffectiveFilter => Filter ?? new SceneCaptureFilter(WindowTitle: Title);
@@ -52,7 +54,7 @@ public sealed class SceneStore
     public Entry Add(int pid, long processStart, string? title, SceneCapture capture,
         int? cdpPort = null, string? cdpTarget = null,
         SceneCaptureFilter? filter = null, IReadOnlySet<string>? unfilteredElementKeys = null,
-        SceneCapture? looseBaseline = null, bool latest = true)
+        SceneCapture? looseBaseline = null, SceneGaps? unfilteredKeyGaps = null, bool latest = true)
     {
         lock (_gate)
         {
@@ -69,7 +71,8 @@ public sealed class SceneStore
                 cdpTarget,
                 filter ?? new SceneCaptureFilter(WindowTitle: title),
                 unfilteredElementKeys,
-                looseBaseline);
+                looseBaseline,
+                unfilteredKeyGaps);
             _entries.Add(entry.Id, entry);
             // A partial scene is not the latest observation, and the one before it is out of date.
             _latest = latest ? entry : null;

@@ -93,7 +93,10 @@ public sealed class UiaSceneDriver : ISceneDriver
             () => nodes.Count >= maximum,
             budget,
             health);
-        return new SceneCapture(windows, nodes, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason);
+        return new SceneCapture(windows, nodes, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason)
+        {
+            Gaps = budget.Gaps,
+        };
     }
 
     /// <summary>
@@ -120,7 +123,10 @@ public sealed class UiaSceneDriver : ISceneDriver
             },
             budget,
             health);
-        return new SceneCapture(windows, matches, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason);
+        return new SceneCapture(windows, matches, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason)
+        {
+            Gaps = budget.Gaps,
+        };
     }
 
     public ElementState? ReadPinned(int processId, SceneElement element)
@@ -238,7 +244,7 @@ public sealed class UiaSceneDriver : ISceneDriver
             if (budget.IsTruncated && isFull()) break;
         }
         if (health.Failure is not null) budget.MarkTruncated(TraversalTruncationReasons.ComError);
-        else if (!health.Complete) budget.MarkTruncated(TraversalTruncationReasons.NodeLimit);
+        if (health.Truncated) budget.MarkTruncated(TraversalTruncationReasons.NodeLimit);
     }
 
     private static TNode[] ReadChildren<TNode>(TNode element, Func<TNode, TNode[]> read, WalkHealth health) =>

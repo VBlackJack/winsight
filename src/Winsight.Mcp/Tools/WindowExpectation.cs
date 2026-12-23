@@ -27,8 +27,11 @@ internal static class WindowExpectation
     private const string AbsentNotObservedMessage =
         NotObservedCode + ": the observation has no window whose title contains this text, so an absence in it cannot be proved.";
 
+    private const string ChangeNotObservedMessage =
+        NotObservedCode + ": the observation has not read a window whose title contains this text, so a change in it cannot be seen.";
+
     /// <summary>Why the expectation cannot be checked against this observation, else null.</summary>
-    public static OperationResult? Refusal(SceneCapture observed, SceneExpectation expect)
+    public static OperationResult? Refusal(SceneCapture observed, SceneExpectation expect, string? observedTitle = null)
     {
         string? message = expect.Kind switch
         {
@@ -37,6 +40,8 @@ internal static class WindowExpectation
             ExpectationKinds.Absent when expect.CssSelector is null && !string.IsNullOrEmpty(expect.WindowTitle) &&
                 !observed.Windows.Any(w => w.Title.Contains(expect.WindowTitle, StringComparison.OrdinalIgnoreCase)) =>
                 AbsentNotObservedMessage,
+            ExpectationKinds.AnyChange when Scope(observed, expect.WindowTitle, observedTitle) is { Count: 0 } =>
+                ChangeNotObservedMessage,
             _ => null,
         };
         return message is null
@@ -44,6 +49,19 @@ internal static class WindowExpectation
             : OperationResult.FailureWith(
                 message, new { code = NotObservedCode, windows = observed.Windows.Select(w => w.Title).ToArray() });
     }
+
+    /// <summary>
+    /// The observed windows whose title contains <paramref name="titlePart"/> and that
+    /// the observation's own window filter let in; null when there is no title.
+    /// </summary>
+    public static IReadOnlySet<long>? Scope(SceneCapture observed, string? titlePart, string? observedTitle) =>
+        string.IsNullOrEmpty(titlePart)
+            ? null
+            : observed.Windows
+                .Where(w => w.Title.Contains(titlePart, StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrEmpty(observedTitle) || w.Title.Contains(observedTitle, StringComparison.OrdinalIgnoreCase)))
+                .Select(w => w.WindowHandle)
+                .ToHashSet();
 
     /// <summary>
     /// True when every window that carried the title at observation time is gone.

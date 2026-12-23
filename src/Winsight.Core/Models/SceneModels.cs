@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using System.Text.Json.Serialization;
+using Winsight.Core.Modules.UiAutomation;
 
 namespace Winsight.Core.Models;
 
@@ -61,7 +62,34 @@ public sealed record SceneCapture(
     IReadOnlyList<WindowDescriptor> Windows, IReadOnlyList<SceneElement> Elements,
     bool Truncated, string Source, string? DocumentIdentity = null,
     string? SurfaceHint = null, IReadOnlyList<string>? MatchingProfiles = null,
-    string? IntegrityWarning = null, string? TruncationReason = null);
+    string? IntegrityWarning = null, string? TruncationReason = null)
+{
+    private readonly SceneGaps _gaps;
+
+    /// <summary>
+    /// Everything that left elements out. <see cref="TruncationReason"/> names one
+    /// cause only, and a comparison of two captures needs all of them.
+    /// </summary>
+    [JsonIgnore]
+    public SceneGaps Gaps
+    {
+        get => _gaps | SceneGapReasons.Of(TruncationReason);
+        init => _gaps = value;
+    }
+}
+
+/// <summary>Why a capture does not hold every element.</summary>
+[Flags]
+public enum SceneGaps
+{
+    None = 0,
+    /// <summary>A branch or a window could not be read.</summary>
+    FailedReads = 1,
+    /// <summary>The walk stopped on its time budget or its node limit.</summary>
+    Stopped = 2,
+    /// <summary>More elements matched than were asked for.</summary>
+    Capped = 4,
+}
 
 /// <summary>Filter parameters used to produce a <see cref="SceneCapture"/>.</summary>
 public sealed record SceneCaptureFilter(

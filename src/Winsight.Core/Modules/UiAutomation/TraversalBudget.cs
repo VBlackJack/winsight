@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using Winsight.Core.Models;
+
 namespace Winsight.Core.Modules.UiAutomation;
 
 /// <summary>
@@ -23,6 +25,17 @@ public static class TraversalTruncationReasons
     public const string NodeLimit = "node_limit";
     public const string MaxResults = "max_results";
     public const string ComError = "com_error";
+}
+
+internal static class SceneGapReasons
+{
+    public static SceneGaps Of(string? reason) => reason switch
+    {
+        TraversalTruncationReasons.ComError => SceneGaps.FailedReads,
+        TraversalTruncationReasons.TimeBudget or TraversalTruncationReasons.NodeLimit => SceneGaps.Stopped,
+        TraversalTruncationReasons.MaxResults => SceneGaps.Capped,
+        _ => SceneGaps.None,
+    };
 }
 
 /// <summary>
@@ -66,11 +79,15 @@ public sealed class TraversalBudget
 
     public bool IsTruncated => TruncationReason is not null;
 
+    /// <summary>Every cause met so far; the reason above keeps one of them.</summary>
+    public SceneGaps Gaps { get; private set; }
+
     public bool IsTimeExceeded()
     {
         if (_timeProvider.GetElapsedTime(_startedTimestamp) >= _timeBudget)
         {
             TruncationReason = TraversalTruncationReasons.TimeBudget;
+            Gaps |= SceneGaps.Stopped;
             return true;
         }
         return false;
@@ -89,7 +106,7 @@ public sealed class TraversalBudget
 
         if (++Visited > _maxNodes)
         {
-            TruncationReason ??= TraversalTruncationReasons.NodeLimit;
+            MarkTruncated(TraversalTruncationReasons.NodeLimit);
             return false;
         }
 
@@ -99,6 +116,7 @@ public sealed class TraversalBudget
     public void MarkTruncated(string reason)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        Gaps |= SceneGapReasons.Of(reason);
         TruncationReason ??= reason;
     }
 }
