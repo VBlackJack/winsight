@@ -137,7 +137,7 @@ public sealed class WindowCapture
             Region: reduced ? used : null);
     }
 
-    private static WindowBounds? ReadDwmFrame(IntPtr hwnd)
+    internal static WindowBounds? ReadDwmFrame(IntPtr hwnd)
     {
         if (NativeMethods.DwmGetWindowAttribute(
                 hwnd,
@@ -157,17 +157,24 @@ public sealed class WindowCapture
 
     private static void CaptureWindowHwnd(Graphics graphics, IntPtr hwnd)
     {
-        var hdc = graphics.GetHdc();
+        if (!TryPrintWindow(graphics, hwnd, out int win32Error))
+        {
+            throw new InvalidOperationException(
+                $"PrintWindow returned false (Win32 error 0x{win32Error:x8}={win32Error}). " +
+                "Window may be minimized, occluded, or use a composition surface that does not " +
+                "support PrintWindow (e.g. WinUI3 with DesktopChildSiteBridge).");
+        }
+    }
+
+    /// <summary>PrintWindow with full content into the graphics; the Win32 error when it fails.</summary>
+    internal static bool TryPrintWindow(Graphics graphics, IntPtr hwnd, out int win32Error)
+    {
+        IntPtr hdc = graphics.GetHdc();
         try
         {
-            if (!NativeMethods.PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT))
-            {
-                var win32Error = Marshal.GetLastWin32Error();
-                throw new InvalidOperationException(
-                    $"PrintWindow returned false (Win32 error 0x{win32Error:x8}={win32Error}). " +
-                    "Window may be minimized, occluded, or use a composition surface that does not " +
-                    "support PrintWindow (e.g. WinUI3 with DesktopChildSiteBridge).");
-            }
+            bool printed = NativeMethods.PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT);
+            win32Error = printed ? 0 : Marshal.GetLastWin32Error();
+            return printed;
         }
         finally
         {
@@ -214,7 +221,7 @@ public sealed class WindowCapture
             GraphicsUnit.Pixel);
     }
 
-    private static void CaptureScreenRect(Graphics graphics, ScreenBlitRect blit)
+    internal static void CaptureScreenRect(Graphics graphics, ScreenBlitRect blit)
     {
         IntPtr screenHdc = NativeMethods.GetDC(IntPtr.Zero);
         if (screenHdc == IntPtr.Zero)
@@ -332,7 +339,7 @@ public sealed class WindowCapture
         return new WindowBounds(0, 0, 0, 0);
     }
 
-    private static bool IsWindowCloaked(IntPtr hwnd)
+    internal static bool IsWindowCloaked(IntPtr hwnd)
     {
         return NativeMethods.DwmGetWindowAttribute(
                    hwnd,
@@ -342,7 +349,7 @@ public sealed class WindowCapture
                cloaked != 0;
     }
 
-    private static bool IsZeroAlphaLayered(IntPtr hwnd)
+    internal static bool IsZeroAlphaLayered(IntPtr hwnd)
     {
         long exStyle = NativeMethods.GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
         if ((exStyle & WS_EX_LAYERED) == 0)
