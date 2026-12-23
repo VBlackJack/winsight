@@ -59,7 +59,8 @@ public static class TextInputTool
         [Description("Send the text even when keyboard focus is inside a WebView2 surface. Default false.")]
         bool allowWebView2Input = false,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        SessionMemory? memory = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -81,6 +82,10 @@ public static class TextInputTool
                 is { } gated)
             {
                 return Serialize(gated);
+            }
+            if (text is not null)
+            {
+                memory?.RememberTypedText(pid, text);
             }
             return Serialize(invoker.TypeKeys(pid, text!, windowTitle, paste, allowWebView2Input, restoreDelayMs));
         });

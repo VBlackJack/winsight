@@ -50,6 +50,7 @@ public static class TypeIntoWebViewTool
         int? timeoutMs = null,
         [Description("Host process id that owns the WebView2 endpoint. Optional; falls back to the session default set by set_target.")]
         int? hostProcessId = null,
+        SessionMemory? memory = null,
         CancellationToken cancellationToken = default)
     {
         return ToolSafety.SafeInvokeAsync(async () =>
@@ -78,6 +79,7 @@ public static class TypeIntoWebViewTool
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
 
+            memory?.RememberTypedText(pid, text);
             await using CdpClient client = await CdpClient
                 .ConnectAsync(port, targetId, timeoutMs, cancellationToken)
                 .ConfigureAwait(false);

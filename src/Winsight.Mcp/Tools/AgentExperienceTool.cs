@@ -310,6 +310,10 @@ public static partial class AgentExperienceTool
             }
 
             bool effectiveDryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled;
+            if (!effectiveDryRun)
+            {
+                TypedSteps.Remember(memory, [step], pid);
+            }
             UiSnapshot before = snapshotter.Capture(pid, windowTitle);
             BatchResult result = runner.Run(
                 new[] { step with { ProcessId = pid } },

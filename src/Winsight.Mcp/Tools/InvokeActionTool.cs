@@ -475,6 +475,8 @@ public static class InvokeActionTool
         bool allowWebView2Input = false,
         [Description(ProcessIdDescription)]
         int? processId = null,
+        // Before backgroundOnly, which stays the last parameter of the primitives that have it.
+        SessionMemory? memory = null,
         [Description(BackgroundOnlyDescription)]
         bool backgroundOnly = false)
     {
@@ -503,6 +505,7 @@ public static class InvokeActionTool
 
             ElementLocator locator = LocatorFactory.From(
                 automationId, name, className, controlType, nameContains, index, descendantText);
+            memory?.RememberTypedText(pid, text);
             OperationResult result = backgroundOnly
                 ? invoker.TypeInBackground(pid, locator, text, windowTitle)
                 : invoker.Type(pid, locator, text, windowTitle, focusWindow, allowWebView2Input);

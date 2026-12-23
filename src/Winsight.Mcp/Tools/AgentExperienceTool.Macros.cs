@@ -176,7 +176,8 @@ public static partial class AgentExperienceTool
         [Description("Scope to a window title substring.")]
         string? windowTitle = null,
         [Description("Target process id. Optional; falls back to set_target.")]
-        int? processId = null)
+        int? processId = null,
+        SessionMemory? memory = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -228,6 +229,7 @@ public static partial class AgentExperienceTool
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
 
+            memory?.RememberTypedText(pid, text);
             OperationResult type = invoker.Type(pid, typeLocator, text, windowTitle, focusWindow: false);
             OperationResult assertion;
             if (type.Success)

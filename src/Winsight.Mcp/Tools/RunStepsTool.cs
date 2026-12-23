@@ -289,6 +289,11 @@ public static class RunStepsTool
                     : step)
             .ToList();
 
+        if (!effectiveDryRun)
+        {
+            TypedSteps.Remember(memory, prepared, effectiveProcessId);
+        }
+
         BatchJournal? journal = null;
         string? tracePath = null;
 
