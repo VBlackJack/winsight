@@ -115,7 +115,7 @@ An application that takes longer to end is judged on its windows as they are.
 When a provider raises an exception after dispatch, the postcondition is read
 once: `verified` only if it holds, with `evidence: { exception, observed }`,
 otherwise `dispatched_unconfirmed`. `observeAfter` is skipped when the process
-ended, and does not apply to DOM targets.
+ended or when the action raised an exception, and does not apply to DOM targets.
 
 **Disabled targets.** A target that is disabled and otherwise unchanged answers
 `stale` with `data.code="target_disabled"`: wait with `wait_for_element`, then
@@ -221,8 +221,8 @@ shorter fragments are not detected. Check a saved profile before sharing it.
 checks executable path, version and SHA256, prevalidates all steps/parameters,
 then observes and verifies each action (emitting MCP progress notifications per
 step). Changed executable bytes invalidate the
-profile. Missing or ambiguous targets and unverified results stop the run, with
-a `recovery` capture.
+profile. Missing or ambiguous targets stop the run with a `recovery` capture. An
+unverified result stops it too, without one: call `observe_scene`.
 
 In `run_verified_steps` and `run_app_profile`, each step searches the whole
 window, not only the first 200 elements, except for `any_change` steps. A step

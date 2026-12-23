@@ -105,12 +105,17 @@ absent de `registeredTools` signifie la même chose.
 ## Arrêter et reprendre
 
 1. Pour arrêter toute action de tous les serveurs Winsight du compte utilisateur,
-   choisir "Arrêter Winsight" dans le menu Démarrer, ou lancer
-   `winsight-mcp --stop`.
+   choisir "Arrêter Winsight" dans le menu Démarrer (ajouté par l'installeur), ou
+   lancer `winsight-mcp.exe --stop` avec son chemin complet. Il n'est pas dans le
+   PATH. Après l'installeur :
+   `& "$env:LOCALAPPDATA\Programs\Winsight\winsight-mcp.exe" --stop`. Avec
+   l'archive portable, c'est le même fichier dans le dossier où elle a été
+   extraite.
 2. Les lectures et les attentes fonctionnent toujours. Une saisie en cours
    s'arrête entre deux caractères ; un glisser déjà engagé se termine.
 3. Pour autoriser de nouveau les actions, choisir "Reprendre Winsight", ou lancer
-   `winsight-mcp --resume`. Aucun outil ni redémarrage ne le fait.
+   le même `winsight-mcp.exe` avec `--resume`. Aucun outil ni redémarrage ne le
+   fait.
 
 ## Refus et résultats inattendus
 

@@ -482,7 +482,8 @@ Ce que la personne devant la machine contrôle:
 - une liste de refus d'applications (`WINSIGHT_DENIED_PROCESS_NAMES`);
 - la protection de l'application qui héberge le serveur, active par défaut;
 - un interrupteur d'arrêt: "Arrêter Winsight" et "Reprendre Winsight" dans le
-  menu Démarrer, ou `winsight-mcp --stop` et `winsight-mcp --resume`.
+  menu Démarrer (avec l'installeur), ou `winsight-mcp --stop` et
+  `winsight-mcp --resume` avec le chemin complet de `winsight-mcp.exe`.
 
 Ce sont des garde-fous pour un client coopératif, **pas un confinement**: le
 serveur s'exécute avec vos droits, et un agent qui dispose d'un shell peut les
@@ -491,9 +492,11 @@ contourner. La
 donne le détail.
 
 Les fichiers de rejeu de `run_steps` (traçage actif, ou `traceRun=true`)
-contiennent le texte saisi en clair; les lignes de trace des outils ne
-contiennent aucun argument, et un profil enregistré depuis l'historique vérifié
-nomme un paramètre à la place du texte d'une étape `set_value`.
+contiennent le texte saisi en clair. Une ligne de trace contient le nom de
+l'outil, la durée, l'issue et la taille de la réponse, plus le message d'erreur
+d'un appel en échec, qui peut citer un localisateur, une valeur attendue ou un
+texte lu à l'écran. Un profil enregistré depuis l'historique vérifié nomme un
+paramètre à la place du texte d'une étape `set_value`.
 
 Garde-fous facultatifs:
 

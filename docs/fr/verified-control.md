@@ -126,7 +126,8 @@ qui met plus longtemps à se terminer est jugée sur ses fenêtres telles qu'ell
 sont. Quand un fournisseur lève une exception après l'envoi, la postcondition est
 lue une fois : `verified` seulement si elle est satisfaite, avec `evidence: {
 exception, observed }`, sinon `dispatched_unconfirmed`. `observeAfter` est ignoré
-quand le processus est terminé, et ne s'applique pas aux cibles DOM.
+quand le processus est terminé ou quand l'action a levé une exception, et ne
+s'applique pas aux cibles DOM.
 
 **Cibles désactivées.** Une cible désactivée et par ailleurs inchangée répond
 `stale` avec `data.code="target_disabled"` : attendre avec `wait_for_element`,
@@ -248,8 +249,10 @@ ne sont pas détectés. Vérifiez un profil enregistré avant de le partager.
 prévalide toutes les étapes et tous les paramètres, puis observe et vérifie
 chaque action (avec notifications de progression MCP par étape). Toute modification
 des octets de l'exécutable invalide le
-profil. Une cible absente ou ambiguë et un résultat non vérifié arrêtent
-l'exécution, avec une capture `recovery`. Les profils acceptent les mêmes actions que `run_verified_steps`. Les profils ne sont ni réparés silencieusement ni certifiés
+profil. Une cible absente ou ambiguë arrête l'exécution avec une capture `recovery`.
+Un résultat non vérifié l'arrête aussi, sans capture : appelez `observe_scene`.
+Les profils acceptent les mêmes actions que `run_verified_steps`. Les profils ne
+sont ni réparés silencieusement ni certifiés
 automatiquement. `verified` s'applique uniquement à l'exécution terminée; cela
 ne garantit pas toutes les exécutions futures.
 

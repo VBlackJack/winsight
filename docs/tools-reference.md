@@ -108,7 +108,8 @@ first needs it, the protection is off and the server says so on stderr.
 
 **Stop switch.** `winsight-mcp --stop` stops every Winsight server of the user
 account, and `winsight-mcp --resume` lifts the stop; the installer adds "Stop
-Winsight" and "Resume Winsight" to the Start menu. While stopped, actions are
+Winsight" and "Resume Winsight" to the Start menu. `winsight-mcp.exe` is not on
+the PATH: run these commands with its full path. While stopped, actions are
 refused and reads and waits keep working. No tool, restart or
 `WINSIGHT_YIELD_OVERRIDE` clears it. The refusal is
 `stopped_by_user: the person stopped Winsight at <time>. Nothing was sent. Do not
@@ -117,10 +118,11 @@ retryable: false, stoppedSinceUtc }`. Text being typed stops between two
 characters; a drag already in progress is not interrupted. A batch ends at the
 next step, whatever `stopOnError` says.
 
-A `policy_denied`, `own_host_protected` or `stopped_by_user` refusal carries
+A `policy_denied` or `own_host_protected` refusal of a target carries
 `data: { code, message, cause: "access_policy", retryable: false }` and no
-suggested tool in the high-level tools, and its hint says to tell the user and not
-to work around it.
+suggested tool in the high-level tools. For these two and for `stopped_by_user`,
+the hint of the high-level tools says to tell the user and not to work around
+it.
 
 `launch_app` is announced as destructive, so a client may ask before it runs.
 
@@ -1926,8 +1928,8 @@ a worst-block local minimum, plus a pixelmatch-style YIQ pixel-diff ratio with
 anti-aliased-edge detection. No ML model, GPU, or Python runtime is used.
 
 It can write files (a new baseline, a diff heatmap), so it is announced as
-writing and not idempotent: an unknown argument is refused with
-`unknown_argument` and nothing runs.
+writing, destructive and not idempotent: a client may ask before it runs, and an
+unknown argument is refused with `unknown_argument` and nothing runs.
 
 With `WINSIGHT_DRY_RUN=1`, this tool returns a preview without capturing, pruning
 artifacts, creating a baseline, or replacing an existing baseline, including
@@ -2100,8 +2102,9 @@ The port must match a listening `remoteDebuggingPort` reported by
 
 The CDP tools also apply the owner guardrails to the application that owns the
 WebView2 (the nearest ancestor that is not `msedgewebview2.exe`): reading follows
-the process lists, and `evaluate_javascript` and `type_into_webview` also refuse
-the host of this server. When no running ancestor is found, only the named host
+the process lists, and `evaluate_javascript`, `type_into_webview` and the DOM
+actions of `act_verified` also refuse the host of this server. When no running
+ancestor is found, only the named host
 process is judged.
 
 ## `evaluate_javascript`
@@ -2451,7 +2454,7 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Opt-in jiggler filter (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, default `15` px, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, default `25`%): regular small mouse-only moves do not reset `humanIdleMs`, and the learned period persists across Winsight and human interruptions. A lightweight background sampler (`WINSIGHT_ACTIVITY_SAMPLE_MS`, default `250` ms, `0` disables) feeds the detector and `recentInputs` between tool calls. |
 | `policy_denied` | Every process-scoped tool, `launch_app` | The deny list or an allow list refuses the process or executable, or `allowOccluded=true` with `captureSource="screen"` while a deny list is set. Do not work around it. |
 | `own_host_protected` | Every tool that acts on a process | The target hosts this server. `WINSIGHT_ALLOW_OWN_HOST` lifts it. |
-| `stopped_by_user` | Every action | The person stopped Winsight. `data` carries `stoppedSinceUtc`. Do not retry. |
+| `stopped_by_user` | Every action | The person stopped Winsight. When the action is refused before it starts, `data` is `{ code, source, retryable, stoppedSinceUtc? }`. Do not retry. |
 | `target_disabled` | `act_verified`, verified batches | The target is disabled and otherwise unchanged; status `stale`, nothing sent. |
 | `process_exited` | `act_verified`, verified batches | The process ended after the action: `dispatched_unconfirmed` with `evidence: { processExited, exitCode?, exception? }`, except `window_closed` with exit code `0`, which is `verified`. |
 | `window_renamed` | `act_verified` `absent`, verified batches | The window named by the expectation still exists under another title: the absence is not proved. |

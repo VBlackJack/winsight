@@ -118,7 +118,9 @@ serveur le dit sur stderr.
 
 **Interrupteur d'arrêt.** `winsight-mcp --stop` arrête tous les serveurs Winsight
 du compte utilisateur, et `winsight-mcp --resume` lève l'arrêt ; l'installeur
-ajoute "Arrêter Winsight" et "Reprendre Winsight" au menu Démarrer. Pendant
+ajoute "Arrêter Winsight" et "Reprendre Winsight" au menu Démarrer.
+`winsight-mcp.exe` n'est pas dans le PATH : lancer ces commandes avec son chemin
+complet. Pendant
 l'arrêt, les actions sont refusées, les lectures et les attentes fonctionnent.
 Aucun outil, redémarrage ni `WINSIGHT_YIELD_OVERRIDE` ne le lève. Le refus est
 `stopped_by_user: the person stopped Winsight at <heure>. Nothing was sent. Do
@@ -127,9 +129,10 @@ retryable: false, stoppedSinceUtc }`. Une saisie en cours s'arrête entre deux
 caractères ; un glisser déjà engagé n'est pas interrompu. Un lot se termine à
 l'étape suivante, quelle que soit la valeur de `stopOnError`.
 
-Un refus `policy_denied`, `own_host_protected` ou `stopped_by_user` porte
+Un refus `policy_denied` ou `own_host_protected` d'une cible porte
 `data: { code, message, cause: "access_policy", retryable: false }` sans outil
-suggéré dans les outils de haut niveau, et son indice demande de prévenir
+suggéré dans les outils de haut niveau. Pour ces deux codes et pour
+`stopped_by_user`, l'indice des outils de haut niveau demande de prévenir
 l'utilisateur sans contourner.
 
 `launch_app` est annoncé comme destructif : un client peut demander confirmation
@@ -2069,8 +2072,9 @@ détection des bords anticrénelés. Aucun modèle de ML, aucun GPU ni aucun
 runtime Python n'est utilisé.
 
 L'outil peut écrire des fichiers (nouvelle référence, carte des différences) : il
-est annoncé comme écrivant et non idempotent, donc un argument inconnu est refusé
-avec `unknown_argument` et rien n'est exécuté.
+est annoncé comme écrivant, destructif et non idempotent : un client peut
+demander confirmation avant de l'exécuter, et un argument inconnu est refusé avec
+`unknown_argument` sans rien exécuter.
 
 Avec `WINSIGHT_DRY_RUN=1`, cet outil renvoie un aperçu sans capturer, sans
 élaguer d'artefacts, sans créer de référence ni remplacer une référence
@@ -2252,7 +2256,8 @@ une fois le chargement de l'application terminé). Passez l'`id` d'une cible
 Les outils CDP appliquent aussi les garde-fous du propriétaire à l'application à
 qui appartient la WebView2 (le plus proche ancêtre qui n'est pas
 `msedgewebview2.exe`) : la lecture suit les listes de processus, et
-`evaluate_javascript` comme `type_into_webview` refusent aussi l'hôte du serveur.
+`evaluate_javascript`, `type_into_webview` et les actions DOM de `act_verified`
+refusent aussi l'hôte du serveur.
 Quand aucun ancêtre en cours d'exécution n'est trouvé, seul le processus hôte
 nommé est jugé.
 
@@ -2615,7 +2620,7 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Filtre anti-jiggler optionnel (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, `15` px par défaut, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, `25`% par défaut): les petits déplacements souris réguliers ne réinitialisent pas `humanIdleMs` et la période apprise est conservée après les interruptions Winsight ou humaines. Un échantillonneur léger en arrière-plan (`WINSIGHT_ACTIVITY_SAMPLE_MS`, `250` ms par défaut, `0` désactive) alimente le détecteur et `recentInputs` entre les appels d'outils. |
 | `policy_denied` | Tout outil lié à un processus, `launch_app` | La liste de refus ou une liste d'autorisation refuse le processus ou l'exécutable, ou `allowOccluded=true` avec `captureSource="screen"` alors qu'une liste de refus est définie. Ne pas contourner. |
 | `own_host_protected` | Tout outil qui agit sur un processus | La cible héberge ce serveur. `WINSIGHT_ALLOW_OWN_HOST` lève le refus. |
-| `stopped_by_user` | Toute action | La personne a arrêté Winsight. `data` porte `stoppedSinceUtc`. Ne pas réessayer. |
+| `stopped_by_user` | Toute action | La personne a arrêté Winsight. Quand l'action est refusée avant de commencer, `data` vaut `{ code, source, retryable, stoppedSinceUtc? }`. Ne pas réessayer. |
 | `target_disabled` | `act_verified`, lots vérifiés | La cible est désactivée et par ailleurs inchangée ; statut `stale`, rien d'envoyé. |
 | `process_exited` | `act_verified`, lots vérifiés | Le processus s'est terminé après l'action : `dispatched_unconfirmed` avec `evidence: { processExited, exitCode?, exception? }`, sauf `window_closed` avec le code de sortie `0`, qui est `verified`. |
 | `window_renamed` | `act_verified` `absent`, lots vérifiés | La fenêtre désignée par l'attente existe encore sous un autre titre : l'absence n'est pas prouvée. |

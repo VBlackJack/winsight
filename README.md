@@ -459,8 +459,9 @@ What the person at the machine controls:
 
 - a deny list of applications (`WINSIGHT_DENIED_PROCESS_NAMES`);
 - the protection of the application that hosts the server, on by default;
-- a stop switch: "Stop Winsight" and "Resume Winsight" in the Start menu, or
-  `winsight-mcp --stop` and `winsight-mcp --resume`.
+- a stop switch: "Stop Winsight" and "Resume Winsight" in the Start menu (with
+  the installer), or `winsight-mcp --stop` and `winsight-mcp --resume` with the
+  full path of `winsight-mcp.exe`.
 
 These are safety rails for a cooperative client, **not confinement**: the server
 runs with your rights, and an agent that has a shell can go around them. The
@@ -468,8 +469,10 @@ runs with your rights, and an agent that has a shell can go around them. The
 gives the details.
 
 The replay files of `run_steps` (tracing on, or `traceRun=true`) hold the typed
-text in clear; the tool trace lines hold no arguments, and a profile saved from
-verified history names a parameter instead of the text of a `set_value` step.
+text in clear. A tool trace line holds the tool name, duration, outcome and
+answer size, plus the error message of a failed call, which can quote a locator,
+an expected value or text read from the screen. A profile saved from verified
+history names a parameter instead of the text of a `set_value` step.
 
 Optional guardrails:
 

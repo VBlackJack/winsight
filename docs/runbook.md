@@ -93,11 +93,15 @@ absent from `registeredTools` means the same thing.
 ## Stop and resume
 
 1. To stop every action of every Winsight server of the user account, pick "Stop
-   Winsight" in the Start menu, or run `winsight-mcp --stop`.
+   Winsight" in the Start menu (added by the installer), or run
+   `winsight-mcp.exe --stop` with its full path. It is not on the PATH. After the
+   installer:
+   `& "$env:LOCALAPPDATA\Programs\Winsight\winsight-mcp.exe" --stop`. With the
+   portable archive, it is the same file in the folder where you extracted it.
 2. Reads and waits keep working. Text being typed stops between two characters;
    a drag already in progress finishes.
-3. To let actions run again, pick "Resume Winsight", or run
-   `winsight-mcp --resume`. No tool or restart does it.
+3. To let actions run again, pick "Resume Winsight", or run the same
+   `winsight-mcp.exe` with `--resume`. No tool or restart does it.
 
 ## Refusals and unexpected results
 
