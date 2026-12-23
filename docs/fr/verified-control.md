@@ -84,12 +84,53 @@ Prédicats natifs: `exists`, `absent`, `name`, `value`, `selected`, `toggle`,
 `focused`, `visible`, `selected_item`, `window_open`, `window_closed`, `managed`.
 `selected_item` compare le nom accessible de l'élément sélectionné, qui peut différer
 du texte affiché.
-Les prédicats d'élément exigent un `AutomationId` ou un `Name` exact; un
+Les prédicats d'élément utilisent un `AutomationId` ou un `Name` exact ; un
 `ControlType` optionnel peut les restreindre. Les localisateurs indexés, partiels,
-par nom de classe ou portant sur le texte des descendants sont refusés. Les prédicats de fenêtre
-utilisent un titre exact. L'absence n'est jamais vérifiée à partir d'une scène
-tronquée. Les valeurs booléennes attendues sont des chaînes en minuscules. Les
-états de bascule sont `On`, `Off` ou `Indeterminate`.
+par nom de classe ou portant sur le texte des descendants sont refusés, de même
+qu'un localisateur vide. Les prédicats de fenêtre utilisent un titre exact. Les
+valeurs booléennes attendues sont `"true"` ou `"false"`.
+
+- **`locator` omis.** `value`, `name`, `value_contains`, `name_contains`,
+  `selected`, `toggle`, `focused` et `visible` peuvent omettre `expect.locator`
+  sur une cible native : l'élément agi est lu. S'il n'est plus lisible, la preuve
+  est `{ "code": "target_gone" }`. Les cibles OCR et vision exigent un
+  localisateur, comme `exists`, `absent` et `selected_item`.
+- **`toggle`** accepte `on` ou `true`, `off` ou `false`, et `indeterminate`, sans
+  tenir compte de la casse. Toute autre valeur est refusée avant l'envoi.
+- **`exists`** réussit avec plusieurs correspondances ; la preuve est alors
+  `{ count, truncated }`. Sans correspondance, la preuve est l'erreur de lecture,
+  avec les titres disponibles ou les quasi-correspondances.
+- **`absent`** parcourt toute la ou les fenêtres (jusqu'à 10000 éléments et le
+  budget de temps de parcours) et compare le texte non coupé. Il n'est jamais
+  vérifié quand le parcours est tronqué ou qu'aucune fenêtre ne reste. Quand une
+  fenêtre dont le titre contenait `windowTitle` à l'observation existe encore
+  sans lui, la preuve est `{ "code": "window_renamed", "truncated": ...,
+  "found": ... }` et le statut est `dispatched_unconfirmed`.
+- **`window_closed`** réussit quand toutes les fenêtres qui portaient le titre à
+  l'observation ont disparu. Une fenêtre renommée n'est pas fermée.
+- **Fenêtre inconnue.** `window_closed` pour un titre qu'aucune fenêtre observée
+  ne porte, et `absent` avec un `windowTitle` qu'aucun titre observé ne contient
+  (casse ignorée), répondent `blocked` avec `data: { code:
+  "expect_window_not_observed", windows }`. Rien n'est envoyé et l'observation
+  n'est pas consommée, y compris en `dryRun`.
+- Un `kind` inconnu est refusé avec la liste des valeurs acceptées.
+
+**Fin du processus et exceptions.** Quand le processus n'a plus de fenêtre après
+une action native, le serveur attend jusqu'à 500 ms qu'il se termine. S'il est
+terminé, tout prédicat répond `dispatched_unconfirmed` avec
+`data.code="process_exited"` et `evidence: { "processExited": true,
+"exitCode": ..., "exception": ... }` (`exitCode` omis quand il est illisible,
+`exception` seulement si l'action en a levé une) ; seule exception,
+`window_closed` avec le code de sortie `0`, qui est `verified`. Une application
+qui met plus longtemps à se terminer est jugée sur ses fenêtres telles qu'elles
+sont. Quand un fournisseur lève une exception après l'envoi, la postcondition est
+lue une fois : `verified` seulement si elle est satisfaite, avec `evidence: {
+exception, observed }`, sinon `dispatched_unconfirmed`. `observeAfter` est ignoré
+quand le processus est terminé, et ne s'applique pas aux cibles DOM.
+
+**Cibles désactivées.** Une cible désactivée et par ailleurs inchangée répond
+`stale` avec `data.code="target_disabled"` : attendre avec `wait_for_element`,
+puis observer de nouveau.
 
 `managed` exige `typeName`, `fieldName` et une valeur attendue exacte. La
 vérification exige exactement une instance correspondante dans le tas. Un tas
@@ -171,9 +212,36 @@ quand des profils enregistrés correspondent au chemin, à la version et au SHA2
 de l'exécutable en cours.
 
 Chaque étape contient `target` (locator exact), `action`, `expect` et
-éventuellement `windowTitle`, `itemName` et `textParameter`. `textParameter`
-nomme une valeur fournie à l'exécution; le texte saisi n'est pas persisté. Ne
-pas placer de secrets dans les noms littéraux, les prédicats ou les recettes.
+éventuellement `windowTitle`, `itemName`, `textParameter` et
+`expectedParameter`. `textParameter` nomme une valeur fournie à l'exécution pour
+le texte à saisir ; `expectedParameter` en nomme une pour la valeur attendue.
+`run_app_profile` vérifie que chaque paramètre nommé est fourni avant la première
+étape. Ne pas placer de secrets dans les noms littéraux, les prédicats ou les
+recettes : `save_app_profile` enregistre les littéraux tels que passés.
+
+Quand le localisateur de la cible suffit à relire l'élément agi,
+`save_app_profile` et la promotion de l'historique l'écrivent (avec le titre de
+fenêtre de l'étape) dans une attente qui l'omettait. Une cible sans
+`AutomationId` garde le localisateur omis pour `name_contains`, et pour `name`
+avec une autre valeur attendue. Une telle cible dont le nom change sous une autre
+vérification est enregistrée avec son ancien nom, et une action qui renomme sa
+fenêtre rend faux le titre enregistré.
+
+**La promotion de l'historique n'enregistre pas le texte saisi.**
+`save_verified_history_as_profile` enregistre `set_value` comme `textParameter`
+`text_N`, `N` étant la position de l'étape vérifiée (les étapes écartées laissent
+des trous). Une attente égale au texte saisi devient `expectedParameter`. Une
+étape est écartée, et listée dans `data.skippedSteps` sous la forme `{ index,
+reason: "expected_contains_typed_text" }` (à partir de 0), quand sa valeur
+attendue contient un texte saisi ou en fait partie (quatre caractères ou plus ;
+pas pour `selected`, `toggle`, `focused`, `visible`), ou quand le nom de la cible,
+le nom du localisateur attendu, le titre de fenêtre attendu ou le nom d'élément
+égale un texte saisi ou en contient un de quatre caractères ou plus. Un titre de
+fenêtre observé qui porte un texte saisi est omis. Les textes saisis sont ceux de
+`set_value` dans `act_verified` et les lots vérifiés (200 au plus par processus,
+en mémoire, oubliés par `clear_session_memory`) : un texte saisi avec `type_text`
+ou `type_keys` n'est pas connu et n'est pas filtré, et les fragments plus courts
+ne sont pas détectés. Vérifiez un profil enregistré avant de le partager.
 
 `run_app_profile(name, parameters, processId, dryRun)` s'exécute par défaut en
 `preview`. Il vérifie le chemin, la version et le SHA256 de l'exécutable,
@@ -181,9 +249,16 @@ prévalide toutes les étapes et tous les paramètres, puis observe et vérifie
 chaque action (avec notifications de progression MCP par étape). Toute modification
 des octets de l'exécutable invalide le
 profil. Une cible absente ou ambiguë et un résultat non vérifié arrêtent
-l'exécution. Les profils acceptent les mêmes actions que `run_verified_steps`. Les profils ne sont ni réparés silencieusement ni certifiés
+l'exécution, avec une capture `recovery`. Les profils acceptent les mêmes actions que `run_verified_steps`. Les profils ne sont ni réparés silencieusement ni certifiés
 automatiquement. `verified` s'applique uniquement à l'exécution terminée; cela
 ne garantit pas toutes les exécutions futures.
+
+Dans `run_verified_steps` et `run_app_profile`, chaque étape cherche dans toute la
+fenêtre, et pas seulement dans les 200 premiers éléments, sauf les étapes
+`any_change`. Une étape refusée avant d'agir porte `data.code`
+`step_target_ambiguous` (deux correspondances sont ambiguës même sur un parcours
+tronqué), `scene_incomplete` (avec `truncationReason`) ou
+`step_target_not_found`.
 
 ## Extensions de la boucle autonome
 
@@ -230,7 +305,8 @@ ne garantit pas toutes les exécutions futures.
   sémantiques en un seul appel avec `observe_scene` + `act_verified` à chaque
   étape, s'arrête au premier échec avec une observation `recovery` fraîche, et
   émet la progression MCP entre étapes. N'accepte pas `key_chord`, `scroll`,
-  `select_many` ni `drag_to`. Quand le client annule l'appel, il ne reçoit aucun
+  `select_many` ni `drag_to`. L'arrêt de Winsight termine le lot à
+  l'étape suivante. Quand le client annule l'appel, il ne reçoit aucun
   résultat: lire `memory.lastBatch` dans `get_agent_state` pour connaître les étapes
   exécutées.
 - **Raccourci boîtes de dialogue fichiers (`select_file_dialog`)** : cible les

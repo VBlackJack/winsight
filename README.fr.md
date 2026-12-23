@@ -477,6 +477,24 @@ sont la voie compatible avec les EDR; l'attachement CLRMD de
 `read_managed_state` utilise des techniques que certains produits de sécurité
 des postes signalent.
 
+Ce que la personne devant la machine contrôle:
+
+- une liste de refus d'applications (`WINSIGHT_DENIED_PROCESS_NAMES`);
+- la protection de l'application qui héberge le serveur, active par défaut;
+- un interrupteur d'arrêt: "Arrêter Winsight" et "Reprendre Winsight" dans le
+  menu Démarrer, ou `winsight-mcp --stop` et `winsight-mcp --resume`.
+
+Ce sont des garde-fous pour un client coopératif, **pas un confinement**: le
+serveur s'exécute avec vos droits, et un agent qui dispose d'un shell peut les
+contourner. La
+[référence des outils](docs/fr/tools-reference.md#garde-fous-du-propriétaire--liste-de-refus-hôte-du-serveur-interrupteur-darrêt)
+donne le détail.
+
+Les fichiers de rejeu de `run_steps` (traçage actif, ou `traceRun=true`)
+contiennent le texte saisi en clair; les lignes de trace des outils ne
+contiennent aucun argument, et un profil enregistré depuis l'historique vérifié
+nomme un paramètre à la place du texte d'une étape `set_value`.
+
 Garde-fous facultatifs:
 
 | Variable | Rôle |
@@ -484,6 +502,8 @@ Garde-fous facultatifs:
 | `WINSIGHT_ALLOWED_PROCESS_IDS` | Liste d'autorisation, séparée par virgules ou points-virgules, des identifiants de processus que tout outil lié à un processus doit respecter |
 | `WINSIGHT_ALLOWED_PROCESS_NAMES` | Liste d'autorisation, séparée par virgules ou points-virgules, des noms de processus que tout outil lié à un processus doit respecter |
 | `WINSIGHT_ALLOWED_EXECUTABLES` | Liste d'autorisation, séparée par virgules ou points-virgules, des chemins d'exécutables pour `launch_app` |
+| `WINSIGHT_DENIED_PROCESS_NAMES` | Noms de processus, séparés par virgules ou points-virgules, qui ne peuvent être ni lus, ni pilotés, ni lancés; l'emporte sur les listes d'autorisation. Vide par défaut |
+| `WINSIGHT_ALLOW_OWN_HOST` | `1`/`true`/`yes`/`on` autorise les actions sur l'application qui héberge le serveur (l'IDE, le terminal ou le client de discussion qui l'a démarré); refusées par défaut |
 | `WINSIGHT_DRY_RUN` | `1`/`true`/`yes` bloque les outils qui modifient l'état et les écritures de captures de `run_steps`, et renvoie ce qui aurait été exécuté |
 | `WINSIGHT_ALLOW_CLIPBOARD` | `1`/`true`/`yes` active les outils de presse-papiers et `type_keys mode=paste`; désactivé par défaut car le presse-papiers peut contenir des secrets |
 | `WINSIGHT_YIELD_TO_USER_MS` | Millisecondes: toute action qui modifie l'écran échoue avec `user_active` tant qu'une saisie humaine est plus récente que cette durée, sauf les actions `backgroundOnly`, qui n'envoient aucune saisie. Non défini ou `0` le désactive |

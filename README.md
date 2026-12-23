@@ -455,6 +455,22 @@ be exposed to an untrusted client. EventPipe-based oracles
 (`observe_counters`, `capture_events`) are the EDR-friendly path; the CLRMD attach
 in `read_managed_state` uses patterns some endpoint products flag.
 
+What the person at the machine controls:
+
+- a deny list of applications (`WINSIGHT_DENIED_PROCESS_NAMES`);
+- the protection of the application that hosts the server, on by default;
+- a stop switch: "Stop Winsight" and "Resume Winsight" in the Start menu, or
+  `winsight-mcp --stop` and `winsight-mcp --resume`.
+
+These are safety rails for a cooperative client, **not confinement**: the server
+runs with your rights, and an agent that has a shell can go around them. The
+[tools reference](docs/tools-reference.md#owner-guardrails-deny-list-own-host-stop-switch)
+gives the details.
+
+The replay files of `run_steps` (tracing on, or `traceRun=true`) hold the typed
+text in clear; the tool trace lines hold no arguments, and a profile saved from
+verified history names a parameter instead of the text of a `set_value` step.
+
 Optional guardrails:
 
 | Variable | Purpose |
@@ -462,6 +478,8 @@ Optional guardrails:
 | `WINSIGHT_ALLOWED_PROCESS_IDS` | Comma/semicolon allowlist of process ids every process-scoped tool must pass |
 | `WINSIGHT_ALLOWED_PROCESS_NAMES` | Comma/semicolon allowlist of process names every process-scoped tool must pass |
 | `WINSIGHT_ALLOWED_EXECUTABLES` | Comma/semicolon allowlist for `launch_app` executable paths |
+| `WINSIGHT_DENIED_PROCESS_NAMES` | Comma/semicolon names of processes that may not be read, driven or launched; wins over the allow lists. Empty by default |
+| `WINSIGHT_ALLOW_OWN_HOST` | `1`/`true`/`yes`/`on` allows actions on the application that hosts the server (the IDE, terminal or chat client that started it); refused by default |
 | `WINSIGHT_DRY_RUN` | `1`/`true`/`yes` blocks mutating tools and `run_steps` screenshot writes, returning what would have run |
 | `WINSIGHT_ALLOW_CLIPBOARD` | `1`/`true`/`yes` enables the clipboard tools and `type_keys mode=paste`; off by default because the clipboard may hold secrets |
 | `WINSIGHT_YIELD_TO_USER_MS` | Milliseconds: every screen-changing action fails with `user_active` while a human input is more recent than this, except `backgroundOnly` actions, which send no input. Unset or `0` disables it |

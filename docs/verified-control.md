@@ -75,11 +75,51 @@ Native predicates: `exists`, `absent`, `name`, `value`, `selected`, `toggle`,
 `focused`, `visible`, `selected_item`, `window_open`, `window_closed`, `managed`.
 `selected_item` compares the accessible name of the selected item, which can differ
 from the text it displays.
-Element predicates require exact `AutomationId` or `Name`; optional `ControlType`
-can narrow them. Indexed, partial, class-name and descendant-text locators are refused.
-Window predicates use an exact title. Absence is never verified from a truncated
-scene. Boolean expected values are lowercase strings. Toggle states are `On`,
-`Off` or `Indeterminate`.
+Element predicates use an exact `AutomationId` or `Name`; optional `ControlType`
+can narrow them. Indexed, partial, class-name and descendant-text locators are
+refused, and so is an empty locator. Window predicates use an exact title.
+Boolean expected values are `"true"` or `"false"`.
+
+- **Omitted `locator`.** `value`, `name`, `value_contains`, `name_contains`,
+  `selected`, `toggle`, `focused` and `visible` may omit `expect.locator` on a
+  native target: the acted element is read. If it can no longer be read, the
+  evidence is `{ "code": "target_gone" }`. OCR and vision targets need a
+  locator, and so do `exists`, `absent` and `selected_item`.
+- **`toggle`** accepts `on` or `true`, `off` or `false`, and `indeterminate`, in
+  any case. Anything else is refused before dispatch.
+- **`exists`** passes with several matches; the evidence is then `{ count,
+  truncated }`. With no match, the evidence is the read error with the available
+  titles or near matches.
+- **`absent`** searches the whole window or windows (up to 10000 elements and the
+  traversal time budget) and compares uncut text. It is never verified when the
+  search is truncated or no window is left. When a window whose title contained
+  `windowTitle` at observation is still there without it, the evidence is
+  `{ "code": "window_renamed", "truncated": ..., "found": ... }` and the status is
+  `dispatched_unconfirmed`.
+- **`window_closed`** passes when all the windows that had the title at
+  observation are gone. A renamed window is not closed.
+- **Unknown window.** `window_closed` for a title that no observed window has,
+  and `absent` with a `windowTitle` that no observed title contains (case
+  ignored), answer `blocked` with `data: { code: "expect_window_not_observed",
+  windows }`. Nothing is sent and the observation is not consumed, also under
+  `dryRun`.
+- An unknown `kind` is refused with the accepted list.
+
+**Process exit and exceptions.** When the process has no window left after a
+native action, the server waits up to 500 ms for it to end. If it ended, any
+predicate answers `dispatched_unconfirmed` with `data.code="process_exited"` and
+`evidence: { "processExited": true, "exitCode": ..., "exception": ... }`
+(`exitCode` omitted when unreadable, `exception` only when the action raised one);
+the exception is `window_closed` with exit code `0`, which is `verified`.
+An application that takes longer to end is judged on its windows as they are.
+When a provider raises an exception after dispatch, the postcondition is read
+once: `verified` only if it holds, with `evidence: { exception, observed }`,
+otherwise `dispatched_unconfirmed`. `observeAfter` is skipped when the process
+ended, and does not apply to DOM targets.
+
+**Disabled targets.** A target that is disabled and otherwise unchanged answers
+`stale` with `data.code="target_disabled"`: wait with `wait_for_element`, then
+observe again.
 
 `managed` requires `typeName`, `fieldName` and an exact expected value. Verification
 requires exactly one matching heap instance. A heap that cannot be walked or
@@ -148,15 +188,47 @@ step count) and `delete_app_profile(name)` removes one. `launch_app` and
 profiles match the running executable's path, version and SHA256.
 
 Each step contains `target` (exact locator), `action`, `expect`, optional
-`windowTitle`, `itemName` and `textParameter`. `textParameter` names a value
-supplied at run time; entered text is not persisted. Do not put secrets into
-literal names, predicates or recipes.
+`windowTitle`, `itemName`, `textParameter` and `expectedParameter`.
+`textParameter` names a value supplied at run time for the text to enter;
+`expectedParameter` names one for the expected value. `run_app_profile` checks
+that every named parameter is supplied before the first step. Do not put secrets
+into literal names, predicates or recipes: `save_app_profile` stores the literals
+you pass as given.
+
+When a saved target locator is enough to read the acted element, `save_app_profile`
+and the history promotion write it (and the step window title) into an
+expectation that omitted its locator. A target without `AutomationId` keeps the
+locator omitted for `name_contains`, and for `name` with another expected value.
+Such a target whose name changes under another check is still saved with its old
+name, and an action that renames its window breaks the saved window title.
+
+**Typed text is not saved by the history promotion.**
+`save_verified_history_as_profile` records `set_value` as `textParameter`
+`text_N`, `N` being the position of the verified step (left-out steps leave gaps).
+An expectation equal to the typed text becomes `expectedParameter`. A step is
+left out, and listed in `data.skippedSteps` as `{ index, reason:
+"expected_contains_typed_text" }` (0-based), when its expected value contains a
+typed text or is part of one (four characters or more; not for `selected`,
+`toggle`, `focused`, `visible`), or when the target name, expected locator name,
+expected window title or item name equals a typed text or contains one of four
+characters or more. An observed window title that carries typed text is omitted.
+The typed texts are those of `set_value` in `act_verified` and verified batches
+(up to 200 per process, in memory, forgotten by `clear_session_memory`): text
+typed with `type_text` or `type_keys` is not known and is not filtered, and
+shorter fragments are not detected. Check a saved profile before sharing it.
 
 `run_app_profile(name, parameters, processId, dryRun)` defaults to preview. It
 checks executable path, version and SHA256, prevalidates all steps/parameters,
 then observes and verifies each action (emitting MCP progress notifications per
 step). Changed executable bytes invalidate the
-profile. Missing or ambiguous targets and unverified results stop the run.
+profile. Missing or ambiguous targets and unverified results stop the run, with
+a `recovery` capture.
+
+In `run_verified_steps` and `run_app_profile`, each step searches the whole
+window, not only the first 200 elements, except for `any_change` steps. A step
+refused before acting carries `data.code` `step_target_ambiguous` (two matches
+are ambiguous even on a truncated search), `scene_incomplete` (with
+`truncationReason`) or `step_target_not_found`.
 Profiles accept the same actions as `run_verified_steps`.
 Profiles are not silently repaired or automatically certified. `verified` applies
 only to the completed run; it does not guarantee all future runs.
@@ -204,7 +276,8 @@ only to the completed run; it does not guarantee all future runs.
   in a single call with fresh `observe_scene` + `act_verified` per step, stops on
   the first unverified step with a fresh `recovery` observation, and reports MCP
   progress between steps. It does not accept `key_chord`, `scroll`, `select_many`
-  or `drag_to`. When the client cancels the call, it gets no result: read
+  or `drag_to`. Winsight being stopped ends the batch at the next step. When the
+  client cancels the call, it gets no result: read
   `memory.lastBatch` in `get_agent_state` for the steps that ran.
 - **Standard file dialog fast-path (`select_file_dialog`)**: targets open Windows
   `#32770` Open/Save dialogs, enters the path, clicks confirm and verifies closure.
