@@ -38,7 +38,7 @@ public static class LifecycleTool
         "A packaged application shows in a shared host process: close it with close_app() right after " +
         "launch_app, or with close_app(windowHandle).";
 
-    [McpServerTool(Name = LaunchAction, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    [McpServerTool(Name = "launch_app", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Start an application and wait until its window is actually present before returning, " +
                  "so you never race a still-initializing UI. Give `path` for an executable, or `app` for an " +
                  "installed application by name. Automatically binds the launched process as the " +
@@ -156,7 +156,7 @@ public static class LifecycleTool
         });
     }
 
-    [McpServerTool(Name = CloseAction, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = "close_app", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Close a process by id. By default requests a graceful shutdown (CloseMainWindow) and " +
                  "fails with still_running and the process's blockingWindows (modal first) if it does not " +
                  "exit within timeoutMs; set force=true to kill the process tree immediately. " +
