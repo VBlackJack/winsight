@@ -18,6 +18,7 @@ using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.ManagedState;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.UserActivity;
@@ -132,18 +133,28 @@ public static class VerifiedSceneTool
         List<SceneElement> elements = capture.Elements.ToList();
         int uiaActionableCount = elements.Count(SceneActionability.IsActionable);
         string source = capture.Source;
+        // A driver that could not read a window has already said why; OCR would ask that window again.
+        string? surfaceHint = capture.SurfaceHint;
+        bool unanswered = surfaceHint?.StartsWith(TargetNotRespondingException.Code, StringComparison.Ordinal) == true;
 
-        if (includeOcr && capture.Windows.Count > 0)
+        if (includeOcr && !unanswered && capture.Windows.Count > 0)
         {
             WindowDescriptor primary = capture.Windows.FirstOrDefault(w => w.IsForeground)
                 ?? capture.Windows.FirstOrDefault(w => w.Kind == WindowClassifier.KindMain)
                 ?? capture.Windows[0];
-            OperationResult ocr = services.Ocr.Read(pid, title ?? primary.Title);
-            if (ocr.Success && ocr.Data is VisualTextResult textResult && textResult.Lines.Count > 0)
+            try
             {
-                IReadOnlyList<SceneElement> targets = OcrTargets.From(textResult, capture.Windows);
-                elements.AddRange(targets);
-                if (targets.Count > 0) source = source == "uia" ? "uia+ocr" : source + "+ocr";
+                OperationResult ocr = services.Ocr.Read(pid, title ?? primary.Title);
+                if (ocr.Success && ocr.Data is VisualTextResult textResult && textResult.Lines.Count > 0)
+                {
+                    IReadOnlyList<SceneElement> targets = OcrTargets.From(textResult, capture.Windows);
+                    elements.AddRange(targets);
+                    if (targets.Count > 0) source = source == "uia" ? "uia+ocr" : source + "+ocr";
+                }
+            }
+            catch (TargetNotRespondingException)
+            {
+                surfaceHint = TargetNotRespondingException.SceneHint;
             }
         }
 
@@ -159,8 +170,7 @@ public static class VerifiedSceneTool
         string? truncationReason = capture.TruncationReason
             ?? (truncatedByCap ? TraversalTruncationReasons.MaxResults : null);
 
-        string? surfaceHint = null;
-        if (capture.Windows.Count > 0 && uiaActionableCount <= 2)
+        if (surfaceHint is null && capture.Windows.Count > 0 && uiaActionableCount <= 2)
         {
             try
             {
@@ -590,9 +600,17 @@ public static class VerifiedSceneTool
         if (expect.Kind == "visual_change")
         {
             if (beforeVisual is null) return (false, "No baseline visual frame captured.");
-            using CapturedFrame afterVisual = services.Capture.CaptureFrame(pid, expect.WindowTitle ?? entry.Title);
-            VisualDiffResult result = services.VisualDiffer.Compare(beforeVisual.Bitmap, afterVisual.Bitmap, VisualDiffOptions.FromEnvironment());
-            return (!result.Passed, new { result.Ssim, result.LocalSsimMin, result.PixelDiffRatio, result.Reasoning });
+            try
+            {
+                using CapturedFrame afterVisual = services.Capture.CaptureFrame(pid, expect.WindowTitle ?? entry.Title);
+                VisualDiffResult result = services.VisualDiffer.Compare(beforeVisual.Bitmap, afterVisual.Bitmap, VisualDiffOptions.FromEnvironment());
+                return (!result.Passed, new { result.Ssim, result.LocalSsimMin, result.PixelDiffRatio, result.Reasoning });
+            }
+            catch (TargetNotRespondingException ex)
+            {
+                // Not shown yet, not disproved: the caller keeps polling.
+                return (false, ex.Message);
+            }
         }
         if (expect.Kind is "window_open" or "window_closed")
         {

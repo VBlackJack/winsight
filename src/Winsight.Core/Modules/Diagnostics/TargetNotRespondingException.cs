@@ -24,6 +24,11 @@ public sealed class TargetNotRespondingException : InvalidOperationException
 {
     public const string Code = "target_not_responding";
 
+    /// <summary>The surface hint of a scene whose window did not answer.</summary>
+    public static readonly string SceneHint =
+        $"{Code}: the window did not answer in time. Wait and observe again; " +
+        "capture_screenshot(captureSource=\"screen\") still shows it when it is visible.";
+
     private const string Advice =
         "It may be busy: try again later. If the window is visible, " +
         "capture_screenshot(captureSource=\"screen\") does not need its answer.";

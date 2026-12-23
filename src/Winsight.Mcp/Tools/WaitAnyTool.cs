@@ -19,6 +19,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.VisualRegression;
 using Winsight.Mcp.Serialization;
@@ -231,16 +232,32 @@ public static class WaitAnyTool
                 }
             case "ocr_contains":
                 {
-                    OperationResult ocr = services.Ocr.Read(pid, branch.WindowTitle);
+                    OperationResult ocr;
+                    try
+                    {
+                        ocr = services.Ocr.Read(pid, branch.WindowTitle);
+                    }
+                    catch (TargetNotRespondingException)
+                    {
+                        // No picture of this window on this poll; another branch can still win.
+                        return (false, null, true);
+                    }
                     if (!ocr.Success || ocr.Data is not VisualTextResult text) return (false, null, true);
                     return (text.Text.Contains(branch.ExpectedText!, StringComparison.OrdinalIgnoreCase), text, true);
                 }
             case "visual_change":
                 {
                     if (visualBaseline is null) return (false, null, true);
-                    using CapturedFrame current = services.Capture.CaptureFrame(pid, branch.WindowTitle);
-                    VisualDiffResult diff = services.VisualDiffer.Compare(visualBaseline.Bitmap, current.Bitmap, VisualDiffOptions.FromEnvironment());
-                    return (!diff.Passed, new { diff.Ssim, diff.LocalSsimMin, diff.PixelDiffRatio }, true);
+                    try
+                    {
+                        using CapturedFrame current = services.Capture.CaptureFrame(pid, branch.WindowTitle);
+                        VisualDiffResult diff = services.VisualDiffer.Compare(visualBaseline.Bitmap, current.Bitmap, VisualDiffOptions.FromEnvironment());
+                        return (!diff.Passed, new { diff.Ssim, diff.LocalSsimMin, diff.PixelDiffRatio }, true);
+                    }
+                    catch (TargetNotRespondingException)
+                    {
+                        return (false, null, true);
+                    }
                 }
             default:
                 return (false, null, true);

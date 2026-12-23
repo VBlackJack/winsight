@@ -17,6 +17,7 @@ using System.Drawing;
 using System.Globalization;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.VisualRegression;
 
@@ -126,7 +127,10 @@ public sealed class VisualWaiter
             return OperationResult.Failure(invalid);
         }
         VisualDiffOptions diff = DiffOptions(options);
-        using CapturedFrame? initial = reference is null ? _capture.CaptureFrame(processId, windowTitle, region) : null;
+        StopwatchClock clock = new(cancellationToken);
+        using CapturedFrame? initial = reference is null
+            ? Grab(() => _capture.CaptureFrame(processId, windowTitle, region), options, clock, cancellationToken)
+            : null;
         WindowRegion used = initial?.Region ?? region ?? new WindowRegion(0, 0, reference!.Width, reference.Height);
         return RunChange(
             reference ?? initial!.Bitmap,
@@ -134,7 +138,7 @@ public sealed class VisualWaiter
             (a, b) => _differ.Compare(a, b, diff),
             options,
             used,
-            new StopwatchClock(cancellationToken),
+            clock,
             cancellationToken);
     }
 
@@ -151,14 +155,16 @@ public sealed class VisualWaiter
             return OperationResult.Failure(invalid);
         }
         VisualDiffOptions diff = DiffOptions(options);
-        using CapturedFrame first = _capture.CaptureFrame(processId, windowTitle, region);
+        StopwatchClock clock = new(cancellationToken);
+        using CapturedFrame first = Grab(
+            () => _capture.CaptureFrame(processId, windowTitle, region), options, clock, cancellationToken);
         return RunStable(
             first.Bitmap,
             () => _capture.CaptureFrame(processId, windowTitle, region).Detach(),
             (a, b) => _differ.Compare(a, b, diff),
             options,
             first.Region,
-            new StopwatchClock(cancellationToken),
+            clock,
             cancellationToken);
     }
 
@@ -177,7 +183,7 @@ public sealed class VisualWaiter
             cancellationToken.ThrowIfCancellationRequested();
             VisualDiffResult last;
             WindowRegion? changed = null;
-            using (Bitmap current = grab())
+            using (Bitmap current = Grab(grab, options, clock, cancellationToken))
             {
                 frames++;
                 last = compare(reference, current);
@@ -222,7 +228,7 @@ public sealed class VisualWaiter
             {
                 clock.Sleep(options.PollMs);
                 cancellationToken.ThrowIfCancellationRequested();
-                Bitmap current = grab();
+                Bitmap current = Grab(grab, options, clock, cancellationToken);
                 frames++;
                 VisualDiffResult last = compare(previous, current);
                 unchanged = last.Passed ? unchanged + 1 : 0;
@@ -250,6 +256,24 @@ public sealed class VisualWaiter
         finally
         {
             previous.Dispose();
+        }
+    }
+
+    // A wait outlasts a busy window: it asks again for as long as the wait has time left.
+    private static T Grab<T>(
+        Func<T> capture, VisualWaitOptions options, IWaitClock clock, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            try
+            {
+                return capture();
+            }
+            catch (TargetNotRespondingException) when (clock.ElapsedMs < options.TimeoutMs)
+            {
+                clock.Sleep(options.PollMs);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
         }
     }
 

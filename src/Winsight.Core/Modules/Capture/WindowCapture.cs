@@ -19,6 +19,7 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
 
 namespace Winsight.Core.Modules.Capture;
@@ -40,6 +41,33 @@ public sealed class WindowCapture
     private const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     private const uint DWMWA_CLOAKED = 14;
     private const int MaxZOrderWalk = 4096;
+    // As patient as raising a window: an application busy for a moment is still captured.
+    private const int RespondingTimeoutMs = 5000;
+    private const string UncapturableConsequence = "it cannot be captured";
+
+    private readonly Func<IntPtr, int, bool> _isResponding;
+    private readonly PrintAttempt _print;
+    private readonly Func<IntPtr, WindowBounds?> _windowRect;
+    private readonly Func<int, string?, IntPtr>? _resolveWindow;
+
+    internal delegate bool PrintAttempt(Graphics graphics, IntPtr hwnd, out int win32Error);
+
+    public WindowCapture()
+        : this(NativeWindowFocusBackend.Instance.IsResponding, TryPrintWindow, ReadWindowRect, resolveWindow: null)
+    {
+    }
+
+    internal WindowCapture(
+        Func<IntPtr, int, bool> isResponding,
+        PrintAttempt print,
+        Func<IntPtr, WindowBounds?> windowRect,
+        Func<int, string?, IntPtr>? resolveWindow)
+    {
+        _isResponding = isResponding;
+        _print = print;
+        _windowRect = windowRect;
+        _resolveWindow = resolveWindow;
+    }
 
     /// <summary>
     /// Capture a process window. Without <paramref name="windowTitle"/> this is
@@ -67,19 +95,15 @@ public sealed class WindowCapture
         }
         PngOutput.Validate(outputPath);
 
-        IntPtr hwnd = ResolveWindowHandle(
+        IntPtr hwnd = ResolveTarget(
             processId,
             windowTitle,
             mainWindow ? DefaultWindowSelection.MainWindow : DefaultWindowSelection.TopmostVisible);
 
-        if (!NativeMethods.GetWindowRect(hwnd, out Rect rect))
-        {
-            throw new InvalidOperationException(
-                $"GetWindowRect failed for window 0x{hwnd.ToInt64():x} (process {processId}).");
-        }
+        WindowBounds windowBounds = RequireWindowRect(hwnd, processId);
 
-        var width = rect.Right - rect.Left;
-        var height = rect.Bottom - rect.Top;
+        var width = windowBounds.Width;
+        var height = windowBounds.Height;
         if (width <= 0 || height <= 0)
         {
             throw new InvalidOperationException(
@@ -96,7 +120,6 @@ public sealed class WindowCapture
             ValidateScreenCapture(hwnd, processId, allowOccluded);
         }
 
-        WindowBounds windowBounds = new(rect.Left, rect.Top, width, height);
         Rectangle evaluated = new(0, 0, width, height);
         using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         if (captureSource == CaptureSource.Screen)
@@ -114,7 +137,7 @@ public sealed class WindowCapture
         else
         {
             using var graphics = Graphics.FromImage(bitmap);
-            CaptureWindowHwnd(graphics, hwnd);
+            CaptureWindowHwnd(graphics, hwnd, processId);
         }
         bool reduced = region is not null || scale < CaptureImage.FullScale;
         WindowRegion used = region ?? new WindowRegion(0, 0, width, height);
@@ -155,9 +178,27 @@ public sealed class WindowCapture
             dwmRect.Bottom - dwmRect.Top);
     }
 
-    private static void CaptureWindowHwnd(Graphics graphics, IntPtr hwnd)
+    private IntPtr ResolveTarget(int processId, string? windowTitle, DefaultWindowSelection defaultSelection) =>
+        _resolveWindow?.Invoke(processId, windowTitle) ?? ResolveWindowHandle(processId, windowTitle, defaultSelection);
+
+    private static WindowBounds? ReadWindowRect(IntPtr hwnd) =>
+        NativeMethods.GetWindowRect(hwnd, out Rect rect)
+            ? new WindowBounds(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top)
+            : null;
+
+    private WindowBounds RequireWindowRect(IntPtr hwnd, int processId) =>
+        _windowRect(hwnd) ?? throw new InvalidOperationException(
+            $"GetWindowRect failed for window 0x{hwnd.ToInt64():x} (process {processId}).");
+
+    private void CaptureWindowHwnd(Graphics graphics, IntPtr hwnd, int processId)
     {
-        if (!TryPrintWindow(graphics, hwnd, out int win32Error))
+        // PrintWindow waits on the window's own thread, for ever when that thread is frozen.
+        // A window that is gone goes on to PrintWindow, whose error says so.
+        if (!_isResponding(hwnd, RespondingTimeoutMs) && _windowRect(hwnd) is not null)
+        {
+            throw new TargetNotRespondingException(hwnd.ToInt64(), processId, UncapturableConsequence);
+        }
+        if (!_print(graphics, hwnd, out int win32Error))
         {
             throw new InvalidOperationException(
                 $"PrintWindow returned false (Win32 error 0x{win32Error:x8}={win32Error}). " +
@@ -369,14 +410,10 @@ public sealed class WindowCapture
     /// </summary>
     public CapturedFrame CaptureFrame(int processId, string? windowTitle = null, WindowRegion? region = null)
     {
-        IntPtr hwnd = ResolveWindowHandle(processId, windowTitle, DefaultWindowSelection.TopmostVisible);
-        if (!NativeMethods.GetWindowRect(hwnd, out Rect rect))
-        {
-            throw new InvalidOperationException(
-                $"GetWindowRect failed for window 0x{hwnd.ToInt64():x} (process {processId}).");
-        }
-        int width = rect.Right - rect.Left;
-        int height = rect.Bottom - rect.Top;
+        IntPtr hwnd = ResolveTarget(processId, windowTitle, DefaultWindowSelection.TopmostVisible);
+        WindowBounds bounds = RequireWindowRect(hwnd, processId);
+        int width = bounds.Width;
+        int height = bounds.Height;
         if (width <= 0 || height <= 0)
         {
             throw new InvalidOperationException($"Window has invalid dimensions: {width}x{height}.");
@@ -391,20 +428,7 @@ public sealed class WindowCapture
         {
             using (Graphics graphics = Graphics.FromImage(window))
             {
-                IntPtr hdc = graphics.GetHdc();
-                try
-                {
-                    if (!NativeMethods.PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT))
-                    {
-                        int win32Error = Marshal.GetLastWin32Error();
-                        throw new InvalidOperationException(
-                            $"PrintWindow returned false (Win32 error 0x{win32Error:x8}={win32Error}).");
-                    }
-                }
-                finally
-                {
-                    graphics.ReleaseHdc(hdc);
-                }
+                CaptureWindowHwnd(graphics, hwnd, processId);
             }
             WindowRegion used = region ?? new WindowRegion(0, 0, width, height);
             Bitmap frame = region is null
@@ -416,7 +440,7 @@ public sealed class WindowCapture
             }
             return new CapturedFrame(
                 frame,
-                new WindowIdentity(processId, hwnd.ToInt64(), new WindowBounds(rect.Left, rect.Top, width, height)),
+                new WindowIdentity(processId, hwnd.ToInt64(), bounds),
                 used);
         }
         catch
@@ -435,16 +459,12 @@ public sealed class WindowCapture
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
 
-        IntPtr hwnd = ResolveWindowHandle(
+        IntPtr hwnd = ResolveTarget(
             processId,
             windowTitle,
             DefaultWindowSelection.MainWindow);
 
-        if (!NativeMethods.GetWindowRect(hwnd, out Rect windowRect))
-        {
-            throw new InvalidOperationException(
-                $"GetWindowRect failed for window 0x{hwnd.ToInt64():x} (process {processId}).");
-        }
+        WindowBounds windowRect = RequireWindowRect(hwnd, processId);
         if (!NativeMethods.GetClientRect(hwnd, out Rect clientRect))
         {
             throw new InvalidOperationException(
@@ -470,25 +490,10 @@ public sealed class WindowCapture
         int offsetX = clientOrigin.X - windowRect.Left;
         int offsetY = clientOrigin.Y - windowRect.Top;
 
-        int windowWidth = windowRect.Right - windowRect.Left;
-        int windowHeight = windowRect.Bottom - windowRect.Top;
-        using Bitmap windowBitmap = new(windowWidth, windowHeight, PixelFormat.Format32bppArgb);
+        using Bitmap windowBitmap = new(windowRect.Width, windowRect.Height, PixelFormat.Format32bppArgb);
         using (Graphics graphics = Graphics.FromImage(windowBitmap))
         {
-            IntPtr hdc = graphics.GetHdc();
-            try
-            {
-                if (!NativeMethods.PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT))
-                {
-                    int win32Error = Marshal.GetLastWin32Error();
-                    throw new InvalidOperationException(
-                        $"PrintWindow returned false (Win32 error 0x{win32Error:x8}={win32Error}).");
-                }
-            }
-            finally
-            {
-                graphics.ReleaseHdc(hdc);
-            }
+            CaptureWindowHwnd(graphics, hwnd, processId);
         }
 
         using Bitmap clientBitmap = new(clientWidth, clientHeight, PixelFormat.Format32bppArgb);

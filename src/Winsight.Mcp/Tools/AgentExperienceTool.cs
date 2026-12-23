@@ -17,6 +17,7 @@ using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.Orchestration;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Mcp.Serialization;
@@ -349,9 +350,20 @@ public static partial class AgentExperienceTool
             IReadOnlyList<UiInteractable> elements = scanner.Describe(pid, windowTitle, 100);
             memory.RecordObservation(pid, windowTitle, elements);
 
-            ScreenshotResult? screenshot = includeScreenshot
-                ? capture.Capture(pid, ScreenshotOutput.BuildTimestampedPath(ObservePrefix), windowTitle)
-                : null;
+            ScreenshotResult? screenshot = null;
+            string? screenshotError = null;
+            if (includeScreenshot)
+            {
+                try
+                {
+                    screenshot = capture.Capture(pid, ScreenshotOutput.BuildTimestampedPath(ObservePrefix), windowTitle);
+                }
+                catch (TargetNotRespondingException ex)
+                {
+                    // The step was already run: its journal outweighs the picture of its result.
+                    screenshotError = ex.Message;
+                }
+            }
             var data = new
             {
                 processId = pid,
@@ -360,6 +372,8 @@ public static partial class AgentExperienceTool
                 change,
                 elements,
                 screenshot,
+                // Omitted from the JSON when null.
+                screenshotError,
             };
             return JsonSerializer.Serialize(AgentMacroResult.FromBatch("act_and_observe", result, data), JsonOptions.Default);
         });
