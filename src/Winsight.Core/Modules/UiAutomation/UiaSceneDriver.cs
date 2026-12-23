@@ -342,7 +342,7 @@ public sealed class UiaSceneDriver : ISceneDriver
 
     /// <summary>
     /// Validation and dispatch share the desktop lease. The callback precedes any mutation
-    /// but the focus taken for <see cref="RaisedCheck"/>.
+    /// but the focus that raises a minimized window for <see cref="RaisedCheck"/>.
     /// A background-only action runs while a person uses the desktop, so every path
     /// that needs the pointer, the keyboard or the focus is refused before the callback.
     /// </summary>
@@ -399,11 +399,9 @@ public sealed class UiaSceneDriver : ISceneDriver
                 RaisedCheck,
                 RaisedGate.ApproachOf(action.Action, action.BackgroundOnly, usesPointer),
                 [node.Window, .. additional.Select(other => other.Window)],
-                () =>
-                {
-                    if (action.Action is "focus" or "key_chord") element.Focus();
-                    else focus(element);
-                },
+                static window => NativeWindowFocusBackend.Instance.IsIconic(new IntPtr(window)),
+                // Best effort for every action: a focus that must succeed is the action's own, after the callback.
+                () => UiaClient.FocusBeforePattern(element),
                 beforeDispatch) is { } raisedRefusal)
         {
             return raisedRefusal;

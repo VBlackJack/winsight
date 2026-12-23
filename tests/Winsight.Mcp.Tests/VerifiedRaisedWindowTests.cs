@@ -64,7 +64,7 @@ public sealed class VerifiedRaisedWindowTests : IDisposable
         ToolAccessPolicy.HostedInWindow = _ => attached ? [HostedPid] : [];
         _harness.Driver.OnAct = dispatch => RaisedGate.Open(
             ToolAccessPolicy.RaisedWindowRefusal, WindowApproach.Focus,
-            [_harness.Driver.Elements[0].Window], () => { }, dispatch) ?? OperationResult.Ok();
+            [_harness.Driver.Elements[0].Window], _ => true, () => { }, dispatch) ?? OperationResult.Ok();
         SceneStore.Entry entry = _harness.Observe();
         SceneAction request = new(
             entry.Id, "e1", "activate", new SceneExpectation("window_open", WindowTitle: TruthDriver.MainTitle),
@@ -76,7 +76,7 @@ public sealed class VerifiedRaisedWindowTests : IDisposable
         TruthHarness.Status(result).Should().Be("blocked", result.ToString());
         result.GetProperty("dispatched").GetBoolean().Should().BeFalse();
         GuardrailScope.Code(result).Should().Be(code);
-        result.GetProperty("message").GetString().Should().Contain("focus had already moved");
+        result.GetProperty("message").GetString().Should().Contain("asked to take the keyboard focus");
         result.TryGetProperty("recovery", out _).Should().BeFalse(result.ToString());
         _harness.Driver.Acts.Should().Be(0);
     }

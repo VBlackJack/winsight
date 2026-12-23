@@ -29,11 +29,14 @@ internal enum WindowApproach
 
 /// <summary>
 /// The raised-window check of a scene action. Either approach can bring a minimized
-/// window forward, so the check is asked before the input or the pattern.
+/// window forward, so the check is asked before the input or the pattern. The focus
+/// is taken ahead of it only to raise a minimized window.
 /// </summary>
 internal static class RaisedGate
 {
-    private const string FocusMovedNote = " The keyboard focus had already moved to the target; nothing else was sent.";
+    // Says what was asked: a refused focus is not reported, so none is claimed to have moved.
+    private const string FocusAskedNote =
+        " The target had already been asked to take the keyboard focus; no other input was sent.";
 
     public static WindowApproach ApproachOf(string action, bool backgroundOnly, bool usesPointer)
     {
@@ -43,26 +46,26 @@ internal static class RaisedGate
     }
 
     /// <summary>
-    /// Takes the focus when the action does, asks the check for each window, then marks
-    /// the dispatch. A refusal is returned before <paramref name="beforeDispatch"/> runs,
-    /// and says so when the focus had moved.
+    /// Takes the focus when the action does and a window is minimized, asks the check for
+    /// each window, then marks the dispatch. A refusal is returned before
+    /// <paramref name="beforeDispatch"/> runs, and says so when the focus was asked for.
     /// </summary>
     public static OperationResult? Open(
         RaisedWindowCheck? check,
         WindowApproach approach,
         IReadOnlyList<WindowIdentity> windows,
+        Func<long, bool> isMinimized,
         Action takeFocus,
         Action beforeDispatch)
     {
         if (check is not null && approach != WindowApproach.None)
         {
-            if (approach == WindowApproach.Focus) takeFocus();
+            bool raises = approach == WindowApproach.Focus && windows.Any(w => isMinimized(w.Handle));
+            if (raises) takeFocus();
             foreach (WindowIdentity window in windows.DistinctBy(w => w.Handle))
             {
                 if (check(window.ProcessId, window.Handle) is not { } refused) continue;
-                return approach == WindowApproach.Focus
-                    ? refused with { Error = refused.Error + FocusMovedNote }
-                    : refused;
+                return raises ? refused with { Error = refused.Error + FocusAskedNote } : refused;
             }
         }
         beforeDispatch();
