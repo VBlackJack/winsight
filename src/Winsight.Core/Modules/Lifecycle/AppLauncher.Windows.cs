@@ -26,8 +26,8 @@ public sealed partial class AppLauncher
     public int? WindowProcessId(long windowHandle) => _environment.WindowOwner(windowHandle);
 
     /// <summary>
-    /// Ask one window of a process to close and wait for it to go. The process and
-    /// its other windows are left alone.
+    /// Ask one window of a process to close and wait for it to leave the screen, destroyed
+    /// or hidden. The process and its other windows are left alone.
     /// </summary>
     public OperationResult CloseWindow(int processId, long windowHandle, int timeoutMs = DefaultCloseGraceMs)
     {
@@ -54,7 +54,7 @@ public sealed partial class AppLauncher
         }
 
         long startMs = _environment.ElapsedMs();
-        while (_environment.WindowExists(windowHandle))
+        while (_environment.WindowOwner(windowHandle) == processId)
         {
             if (_environment.ElapsedMs() - startMs >= timeoutMs)
             {
@@ -72,8 +72,21 @@ public sealed partial class AppLauncher
             _environment.Sleep(CloseSliceMs);
         }
 
+        bool? hidden = IsHidden(windowHandle) ? true : null;
         bool processExited = HasExitedAfterClose(processId);
-        return OperationResult.OkWith(new WindowClosedResult(processId, windowHandle, Closed: true, processExited));
+        return OperationResult.OkWith(
+            new WindowClosedResult(processId, windowHandle, Closed: true, processExited, hidden));
+    }
+
+    // A window being destroyed is hidden first: one more look tells the two apart.
+    private bool IsHidden(long windowHandle)
+    {
+        if (!_environment.WindowExists(windowHandle))
+        {
+            return false;
+        }
+        _environment.Sleep(CloseSliceMs);
+        return _environment.WindowExists(windowHandle) && _environment.WindowOwner(windowHandle) is null;
     }
 
     // A process whose last window closed takes a moment to end.

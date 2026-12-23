@@ -14,5 +14,9 @@
 
 namespace Winsight.Core.Models;
 
-/// <summary>Result of closing one window: the process may live on with other windows.</summary>
-public sealed record WindowClosedResult(int ProcessId, long WindowHandle, bool Closed, bool ProcessExited);
+/// <summary>
+/// Result of closing one window: the process may live on with other windows.
+/// <see cref="Hidden"/> is true when the window was hidden rather than destroyed.
+/// </summary>
+public sealed record WindowClosedResult(
+    int ProcessId, long WindowHandle, bool Closed, bool ProcessExited, bool? Hidden = null);

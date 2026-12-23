@@ -37,6 +37,16 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
     public bool ExitsAfterLastWindow { get; init; }
     public bool Exited { get; init; }
     public Exception? ActivationFault { get; init; }
+    public Dictionary<int, string> AppIds { get; } = [];
+    public Dictionary<int, DateTime> StartTimes { get; } = [];
+    public HashSet<long> Invisible { get; } = [];
+    public bool HidesWindows { get; init; }
+    public bool StarterExits { get; init; }
+    public int? ActivatedExitCode { get; init; } = 0;
+    public int OpenedHandles { get; private set; }
+    public int DisposedHandles { get; private set; }
+    public DateTime Now { get; init; } = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+    public Action? Starting { get; set; }
     public Action? Sleeping { get; set; }
 
     public static WindowDescriptor Window(
@@ -59,8 +69,22 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
     public ILaunchedProcess Start(ProcessStartInfo startInfo)
     {
         Started = startInfo;
-        return new Running();
+        Starting?.Invoke();
+        return new Running(StarterExits);
     }
+
+    public ILaunchedProcess? OpenActivated(int processId)
+    {
+        OpenedHandles++;
+        return new Activated(this);
+    }
+
+    public string? ProcessAppUserModelId(int processId) => AppIds.GetValueOrDefault(processId);
+
+    public DateTime? ProcessStartTimeUtc(int processId) =>
+        StartTimes.TryGetValue(processId, out DateTime started) ? started : null;
+
+    public DateTime UtcNow() => Now;
 
     public IReadOnlyList<WindowDescriptor> ListWindows(int? processId) =>
         Windows.Where(w => (processId is null ? w.Title.Length > 0 : w.ProcessId == processId) &&
@@ -72,14 +96,20 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
     public string? ProcessPackageFamily(int processId) => Families.GetValueOrDefault(processId);
 
     public int? WindowOwner(long windowHandle) =>
-        Open.Contains(windowHandle) ? Windows.First(w => w.WindowHandle == windowHandle).ProcessId : null;
+        Open.Contains(windowHandle) && !Invisible.Contains(windowHandle)
+            ? Windows.First(w => w.WindowHandle == windowHandle).ProcessId
+            : null;
 
     public bool WindowExists(long windowHandle) => Open.Contains(windowHandle);
 
     public int PostClose(long windowHandle)
     {
         Posted.Add(windowHandle);
-        if (PostError == 0 && ClosesWindows)
+        if (PostError == 0 && HidesWindows)
+        {
+            Invisible.Add(windowHandle);
+        }
+        else if (PostError == 0 && ClosesWindows)
         {
             Open.Remove(windowHandle);
         }
@@ -116,10 +146,23 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
         Sleeping?.Invoke();
     }
 
-    private sealed class Running : ILaunchedProcess
+    private sealed class Activated(ApplicationDesktop desktop) : ILaunchedProcess
     {
         public int Id => Pid;
-        public bool HasExited => false;
+        public bool HasExited => desktop.Exited;
+        public int ExitCode => desktop.ActivatedExitCode ?? throw new InvalidOperationException("Unreadable.");
+
+        public void Refresh()
+        {
+        }
+
+        public void Dispose() => desktop.DisposedHandles++;
+    }
+
+    private sealed class Running(bool exited) : ILaunchedProcess
+    {
+        public int Id => Pid;
+        public bool HasExited => exited;
         public int ExitCode => 0;
 
         public void Refresh()

@@ -136,7 +136,8 @@ public static class LifecycleTool
                  "exit within timeoutMs; set force=true to kill the process tree immediately. " +
                  "access_denied means the process is out of reach (usually elevated). A process that is " +
                  "already gone is reported as success. With windowHandle, closes that one window only and " +
-                 "fails with still_open if it stays.")]
+                 "fails with still_open if it stays. hidden=true means that the application still runs " +
+                 "without that window.")]
     public static string CloseApp(
         AppLauncher launcher,
         SessionTarget target,
