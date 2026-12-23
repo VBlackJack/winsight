@@ -15,6 +15,7 @@
 using System.Runtime.InteropServices;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Exceptions;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 
@@ -91,21 +92,13 @@ public sealed partial class ActionInvoker
         ArgumentNullException.ThrowIfNull(matcher);
         return RunInBackground(processId, locator, windowTitle, (_, container) =>
         {
-            if (ClosesByClick(container))
-            {
-                return BackgroundUnsupported("this drop-down list closes with a pointer click.", SelectToolName);
-            }
-            ScrollIntoViewIfOffscreen(container);
-            try
-            {
-                return MarkBackground(SelectIn(container, matcher, static _ => { }));
-            }
-            catch (COMException ex)
-            {
-                return OperationResult.Failure(
-                    $"Selection of the item {matcher.Description} failed in " +
-                    $"{container.Properties.ControlType.ValueOrDefault} ({ex.Message}).");
-            }
+            // Read before the selection: it may close the window that holds the container.
+            string controlType = container.Properties.ControlType.ValueOrDefault.ToString();
+            return SelectInBackground(
+                ClosesByClick(container),
+                $"Selection of the item {matcher.Description} failed in {controlType}",
+                () => ScrollIntoViewIfOffscreen(container),
+                () => SelectIn(container, matcher, static _ => { }));
         });
     }
 
@@ -136,6 +129,29 @@ public sealed partial class ActionInvoker
         beforeDispatch();
         call();
         return OperationResult.OkWith(new { background = true });
+    }
+
+    internal static OperationResult SelectInBackground(
+        bool closesByClick, string failure, Action beforeDispatch, Func<OperationResult> select)
+    {
+        if (closesByClick)
+        {
+            return BackgroundUnsupported("this drop-down list closes with a pointer click.", SelectToolName);
+        }
+        beforeDispatch();
+        try
+        {
+            return MarkBackground(select());
+        }
+        // A combo box or an item may lack the pattern: FlaUI says so only when asked to use it.
+        catch (PatternNotSupportedException)
+        {
+            return BackgroundUnsupported("the container or item lacks a pattern the selection needs.", SelectToolName);
+        }
+        catch (COMException ex)
+        {
+            return OperationResult.Failure($"{failure} ({ex.Message}).");
+        }
     }
 
     internal static OperationResult MarkBackground(OperationResult result) =>
