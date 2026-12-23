@@ -28,12 +28,15 @@ namespace Winsight.E2E;
 public sealed class VerifiedTruthScenarioTests
 {
     private const string SampleTitle = "Winsight Sample - Counter";
+    private const string NeverOpenedTitle = "Winsight Sample - never opened";
     private const string ManyButtonsTitle = "Winsight Lab - Many buttons";
     private const int PageSize = 200;
     private const int ExitTimeoutMs = 5000;
 
+    // Whether the process has ended when the answer is built depends on the machine, so
+    // this test makes no claim on the evidence.
     [Fact]
-    public async Task Closing_the_main_window_is_verified_with_the_exit_code()
+    public async Task Closing_the_main_window_is_verified()
     {
         using Process process = StartSample();
         try
@@ -46,9 +49,31 @@ public sealed class VerifiedTruthScenarioTests
                 new SceneExpectation("window_closed", WindowTitle: SampleTitle), TimeoutMs: ExitTimeoutMs));
 
             result.GetProperty("status").GetString().Should().Be("verified", result.ToString());
-            result.GetProperty("evidence").GetProperty("exitCode").GetInt32().Should().Be(0);
         }
         finally { Stop(process); }
+    }
+
+    [Fact]
+    public async Task The_exit_code_of_a_process_opened_by_id_is_read_after_it_ends()
+    {
+        using Process started = StartSample();
+        try
+        {
+            SceneStore store = new();
+            SceneStore.Entry scene = Observe(store, started.Id);
+            SceneElement close = scene.Capture.Elements.Single(n => n.Locator.AutomationId == "Close");
+
+            // A condition that never holds keeps the server waiting until the process has really
+            // ended, so the answer carries the exit code it could read through its own handle.
+            JsonElement result = await Act(store, new SceneAction(scene.Id, close.Ref, "activate",
+                new SceneExpectation("window_open", WindowTitle: NeverOpenedTitle), TimeoutMs: ExitTimeoutMs));
+
+            result.GetProperty("status").GetString().Should().Be("dispatched_unconfirmed", result.ToString());
+            JsonElement evidence = result.GetProperty("evidence");
+            evidence.GetProperty("processExited").GetBoolean().Should().BeTrue(result.ToString());
+            evidence.GetProperty("exitCode").GetInt32().Should().Be(0, result.ToString());
+        }
+        finally { Stop(started); }
     }
 
     [Fact]
