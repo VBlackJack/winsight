@@ -30,6 +30,9 @@ internal static class VerifiedStepRecorder
     // A shorter typed text inside a label is a coincidence; equal to it, it is not.
     private const int MinimumTracedLength = 4;
 
+    // A reformatted fragment gives a typed text away only when it is at least 1/this of it.
+    private const int MinimumFragmentShare = 2;
+
     public static void Record(SessionMemory memory, SceneStore.Entry entry, SceneElement node, SceneAction request)
     {
         if (node.Source != "uia") return;
@@ -103,7 +106,9 @@ internal static class VerifiedStepRecorder
         if (typedCore.Length < MinimumTracedLength) return false;
         string expectedCore = LettersAndDigits(expected);
         return expectedCore.Contains(typedCore, StringComparison.OrdinalIgnoreCase) ||
-            (expectedCore.Length >= MinimumTracedLength && typedCore.Contains(expectedCore, StringComparison.OrdinalIgnoreCase));
+            (expectedCore.Length >= MinimumTracedLength &&
+             expectedCore.Length * MinimumFragmentShare >= typedCore.Length &&
+             typedCore.Contains(expectedCore, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string LettersAndDigits(string text) => string.Concat(text.Where(char.IsLetterOrDigit));

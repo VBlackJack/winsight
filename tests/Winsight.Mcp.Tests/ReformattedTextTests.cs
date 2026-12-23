@@ -77,6 +77,17 @@ public sealed class ReformattedTextTests
     }
 
     [Fact]
+    public async Task A_short_label_found_inside_a_long_typed_sentence_is_kept()
+    {
+        await SetValue("Please open the file and save it", new SceneExpectation("value", "other"), "other");
+        _harness.Driver.Pinned = _ => TruthDriver.State(name: "Open");
+
+        await _harness.Act(new SceneExpectation("name", "Open"));
+
+        Recorded().Should().Contain(step => step.Expect.Kind == "name");
+    }
+
+    [Fact]
     public void A_set_value_step_reading_another_element_is_kept()
     {
         Record(new SceneExpectation("name", "3 results", new ElementLocator(AutomationId: "lblCount")), "invoices");
