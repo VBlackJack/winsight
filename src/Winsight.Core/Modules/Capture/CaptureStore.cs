@@ -42,9 +42,11 @@ public sealed record CapturedPoint(int X, int Y, WindowIdentity Window);
 /// <summary>
 /// One window of a monitor picture: its identity at capture, the screen area it
 /// took there, and whether only a flat rectangle stands for it. Masked tells a
-/// window that may not be shown from one that gave no pixels.
+/// window that may not be shown from one that gave no pixels, and Stretched one
+/// that no picture of the monitor will ever compose.
 /// </summary>
-public sealed record CapturedWindow(WindowIdentity Window, WindowBounds Area, bool Flat, bool Masked = false);
+public sealed record CapturedWindow(
+    WindowIdentity Window, WindowBounds Area, bool Flat, bool Masked = false, bool Stretched = false);
 
 /// <summary>A monitor picture: the monitor, the image size and its windows, topmost first.</summary>
 public sealed record MonitorCapture(
@@ -157,7 +159,8 @@ public sealed class CaptureStore
                 drawn.Flat ? null : _probe.Read(drawn.Window.Handle)?.ProcessStartTimeUtc,
                 drawn.Area,
                 drawn.Flat,
-                drawn.Masked))
+                drawn.Masked,
+                drawn.Stretched))
             .ToList();
         return Store(new MonitorEntry(capture.Monitor, windows, capture.ImageWidth, capture.ImageHeight));
     }
@@ -303,7 +306,7 @@ public sealed class CaptureStore
         int? ownerProcessId = owner?.Window.ProcessId;
         if (owner is { Masked: false })
         {
-            return NoPixels(captureId, owner.Window.ProcessId, processId);
+            return NoPixels(captureId, owner.Window.ProcessId, processId, owner.Stretched);
         }
         string what = ownerProcessId is int masked
             ? string.Create(
@@ -316,11 +319,22 @@ public sealed class CaptureStore
     }
 
     // The window may be shown: targeting it again would not make it drawable.
-    private static OperationResult NoPixels(string captureId, int owner, int processId)
+    private static OperationResult NoPixels(string captureId, int owner, int processId, bool stretched)
     {
         string screen = owner == processId
             ? "use"
             : string.Create(CultureInfo.InvariantCulture, $"set_target process {owner} and use");
+        if (stretched)
+        {
+            return OperationResult.FailureWith(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{UnownedCode}: Windows stretches this window of process {owner} to the scale of its " +
+                    $"monitor, so it is never composed: waiting changes nothing. Instead, {screen} " +
+                    $"capture_screenshot with captureSource=\"screen\" on it, then pass x and y of that image " +
+                    $"(with its captureId when it returns one). Nothing was sent."),
+                new { code = UnownedCode, captureId, processId = owner, retryable = false });
+        }
         return OperationResult.FailureWith(
             string.Create(
                 CultureInfo.InvariantCulture,
@@ -389,7 +403,8 @@ public sealed class CaptureStore
         int ImageHeight) : Entry(ImageWidth, ImageHeight);
 
     private sealed record MonitorWindow(
-        WindowIdentity Window, DateTime? ProcessStartTimeUtc, WindowBounds Area, bool Flat, bool Masked);
+        WindowIdentity Window, DateTime? ProcessStartTimeUtc, WindowBounds Area, bool Flat, bool Masked,
+        bool Stretched);
 
     private sealed class Win32CaptureWindowProbe : ICaptureWindowProbe
     {

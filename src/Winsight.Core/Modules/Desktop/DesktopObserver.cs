@@ -135,7 +135,8 @@ public sealed class DesktopObserver
                 new WindowIdentity(window.ProcessId, window.Handle, window.Bounds),
                 DesktopLayout.VisibleArea(window),
                 pictures[index] != WindowPicture.Drawn,
-                pictures[index] == WindowPicture.Masked))
+                pictures[index] == WindowPicture.Masked,
+                pictures[index] == WindowPicture.Stretched))
             .ToList();
         return new DesktopImage(
             png.ToArray(),
