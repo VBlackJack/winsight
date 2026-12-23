@@ -30,9 +30,13 @@ public static class UserActivityRefusals
     public static OperationResult ToResult(SessionLockRefusal refusal)
     {
         ArgumentNullException.ThrowIfNull(refusal);
-        return OperationResult.FailureWith(
-            refusal.Message,
-            new { code = UserActivityPolicy.SessionLockedCode, source = refusal.Source });
+        return refusal.Code == UserActivityPolicy.StoppedByUserCode
+            ? OperationResult.FailureWith(
+                refusal.Message,
+                new { code = refusal.Code, source = refusal.Source, retryable = false, stoppedSinceUtc = refusal.SinceUtc })
+            : OperationResult.FailureWith(
+                refusal.Message,
+                new { code = refusal.Code, source = refusal.Source });
     }
 
     public static OperationResult ToResult(YieldRefusal refusal)

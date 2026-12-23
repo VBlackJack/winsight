@@ -172,6 +172,14 @@ public sealed partial class ActionInvoker
                 // so a person's key pressed during a long text stays theirs.
                 int sent = KeyboardFallback.Send(
                     text, StillTargeted, character => SyntheticInput.Send(() => Keyboard.Type(character)));
+                if (sent < text.Length && StopSignal.Current.Read() is { Stopped: true } stop)
+                {
+                    SessionLockRefusal stopped = UserActivityPolicy.StopRefusal(stop.SinceUtc, string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Typing stopped after {sent} of {text.Length} characters."));
+                    return OperationResult.FailureWith(
+                        stopped.Message, new { code = stopped.Code, retryable = false, sent, total = text.Length });
+                }
                 if (sent < text.Length)
                 {
                     return ForegroundLost(

@@ -15,6 +15,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using FlaUI.Core.WindowsAPI;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -82,13 +83,20 @@ internal static class TextTyper
     }
 
     /// <summary>
-    /// Send the strokes while <paramref name="stillTargeted"/> holds. Returns
-    /// null on success, or why typing stopped and how many strokes were sent.
+    /// Send the strokes while <paramref name="stillTargeted"/> holds and the
+    /// person has not stopped Winsight. Returns null on success, or why typing
+    /// stopped and how many strokes were sent.
     /// </summary>
     public static string? Send(IReadOnlyList<TextStroke> strokes, Func<bool> stillTargeted, Action<TextStroke> send)
     {
         for (int i = 0; i < strokes.Count; i++)
         {
+            if (StopSignal.Current.Read() is { Stopped: true } stop)
+            {
+                return UserActivityPolicy.StopRefusal(stop.SinceUtc, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Typing stopped after {i} of {strokes.Count} keystrokes.")).Message;
+            }
             if (!stillTargeted())
             {
                 return string.Create(

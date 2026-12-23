@@ -146,6 +146,16 @@ public sealed class StepRunner
                 }
 
                 BatchStep step = steps[i];
+                // The person's stop ends the batch whatever stopOnError says.
+                if (!dryRun && UserActivityPolicy.EvaluateStop() is { } stopped)
+                {
+                    OperationResult refusal = UserActivityRefusals.ToResult(stopped);
+                    results.Add(new StepResult(
+                        i, step.Action ?? string.Empty, step.Label, false, refusal.Error, refusal.Data));
+                    failedAtIndex ??= i;
+                    break;
+                }
+
                 bool screenStep = IsScreenAction(Normalize(step.Action));
                 if (guardForeground && screenStep)
                 {
@@ -771,6 +781,9 @@ public sealed class StepRunner
         IsScreenAction(action) || action is "screenshot";
 
     // Steps that send input to the desktop; a screenshot only writes a file.
+    /// <summary>True when a step with this action would change the screen.</summary>
+    public static bool IsScreenStep(string? action) => IsScreenAction(Normalize(action));
+
     private static bool IsScreenAction(string action) =>
         action is "click" or "click_point" or "scroll_point" or "hover_point" or "type" or "type_keys" or
             "key_chord" or "select" or "hover";

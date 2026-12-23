@@ -65,6 +65,11 @@ french.ConfigurationFailed=Les fichiers Winsight sont installés, mais la config
 english.UninstallFailed=Client configuration could not be updated. Close the clients and retry uninstalling. Winsight files have been preserved.
 french.UninstallFailed=Les réglages des clients n'ont pas pu être mis à jour. Fermez-les puis relancez la désinstallation. Les fichiers Winsight ont été conservés.
 
+english.StopShortcut=Stop Winsight
+french.StopShortcut=Arrêter Winsight
+english.ResumeShortcut=Resume Winsight
+french.ResumeShortcut=Reprendre Winsight
+
 [Tasks]
 Name: "codex"; Description: "Codex (desktop / CLI)"; GroupDescription: "{cm:Clients}"; Flags: unchecked
 Name: "claude_desktop"; Description: "Claude Desktop"; GroupDescription: "{cm:Clients}"; Flags: unchecked
@@ -77,10 +82,13 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{group}\Winsight documentation"; Filename: "{app}\docs\installation.html"
+Name: "{group}\{cm:StopShortcut}"; Filename: "{app}\winsight-mcp.exe"; Parameters: "--stop"
+Name: "{group}\{cm:ResumeShortcut}"; Filename: "{app}\winsight-mcp.exe"; Parameters: "--resume"
 Name: "{group}\Uninstall Winsight"; Filename: "{uninstallexe}"
 
 [UninstallDelete]
 Type: files; Name: "{app}\client-registration.json"
+Type: files; Name: "{localappdata}\Winsight\stop"
 
 [Code]
 var
