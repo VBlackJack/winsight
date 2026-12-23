@@ -31,6 +31,7 @@ public static partial class AgentExperienceTool
     private static readonly char[] TermSeparators = { ' ', '-', '_', '.', ':' };
     private static readonly string[] DefaultLoop =
     {
+        "observe_desktop (full tool profile) if you do not know what is open; " +
         "launch_app (it sets the target), or list_windows then set_target (pick by processName/className; includeTitles=true only to find an app by title)",
         "observe_scene to get expiring references, windows, states and supported actions",
         "act_verified with an explicit postcondition and dryRun=true to preview",
