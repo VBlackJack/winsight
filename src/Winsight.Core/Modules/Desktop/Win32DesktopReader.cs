@@ -34,6 +34,7 @@ internal sealed class Win32DesktopReader : IDesktopReader
     private const uint MonitorInfoPrimary = 0x00000001;
     private const int EffectiveDpiType = 0;
     private const int DefaultDpi = 96;
+    private const uint MonitorDefaultToNearest = 2;
 
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
@@ -89,11 +90,21 @@ internal sealed class Win32DesktopReader : IDesktopReader
                     IsToolWindow: (style & WsExToolWindow) != 0,
                     IsZeroAlpha: WindowCapture.IsZeroAlphaLayered(hwnd),
                     IsClickThrough: (style & WsExLayered) != 0 && (style & WsExTransparent) != 0,
-                    IsHung: IsHungAppWindow(hwnd)));
+                    IsHung: IsHungAppWindow(hwnd),
+                    IsStretched: ReadStretched(hwnd)));
             }
             return true;
         }, IntPtr.Zero);
         return windows;
+    }
+
+    // A failed read gives a value the rule rejects, so the window is drawn as before.
+    private static bool ReadStretched(IntPtr hwnd)
+    {
+        int awareness = GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd));
+        IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        uint monitorDpi = GetDpiForMonitor(monitor, EffectiveDpiType, out uint dpiX, out _) == 0 ? dpiX : 0;
+        return WindowStretch.IsStretched(awareness, GetDpiForWindow(hwnd), monitorDpi);
     }
 
     private static WindowBounds ToBounds(Rect rect) =>
@@ -137,6 +148,18 @@ internal sealed class Win32DesktopReader : IDesktopReader
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetAwarenessFromDpiAwarenessContext(IntPtr context);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);

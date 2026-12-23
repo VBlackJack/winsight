@@ -37,7 +37,8 @@ public sealed record DesktopImageRequest(
     double? Scale = null);
 
 /// <summary>A monitor picture held in memory, with what maps its pixels back to windows.</summary>
-public sealed record DesktopImage(byte[] Png, string Source, int MaskedWindows, MonitorCapture Capture)
+public sealed record DesktopImage(
+    byte[] Png, string Source, int MaskedWindows, MonitorCapture Capture, int StretchedWindows = 0)
 {
     public const string ComposedSource = "composed";
     public const string ScreenSource = "screen";

@@ -39,4 +39,5 @@ public sealed record WindowReading(
     bool IsToolWindow = false,
     bool IsZeroAlpha = false,
     bool IsClickThrough = false,
-    bool IsHung = false);
+    bool IsHung = false,
+    bool IsStretched = false);

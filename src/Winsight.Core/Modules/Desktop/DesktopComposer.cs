@@ -20,6 +20,22 @@ using Winsight.Core.Models;
 
 namespace Winsight.Core.Modules.Desktop;
 
+/// <summary>What stands for one window in a monitor picture.</summary>
+internal enum WindowPicture
+{
+    /// <summary>Its own pixels.</summary>
+    Drawn,
+
+    /// <summary>Flat: the window may not be shown.</summary>
+    Masked,
+
+    /// <summary>Flat: it does not respond or cannot be printed.</summary>
+    Unprinted,
+
+    /// <summary>Flat: Windows stretches it, so its print would be misplaced.</summary>
+    Stretched,
+}
+
 /// <summary>
 /// Builds a monitor picture from the windows themselves, so a window that may not
 /// be shown never has its pixels read.
@@ -37,17 +53,17 @@ internal static class DesktopComposer
     private const PixelFormat WindowPixelFormat = PixelFormat.Format32bppRgb;
 
     /// <summary>
-    /// Draw the windows bottom to top. Returns, in the order given, whether each one
-    /// ended as a flat rectangle.
+    /// Draw the windows bottom to top. Returns, in the order given, what stands for
+    /// each one.
     /// </summary>
-    public static bool[] Compose(
+    public static WindowPicture[] Compose(
         Bitmap canvas,
         WindowBounds monitor,
         IReadOnlyList<WindowReading> topmostFirst,
         Func<WindowReading, bool> mayDraw,
         IDesktopPainter painter)
     {
-        bool[] flat = new bool[topmostFirst.Count];
+        WindowPicture[] pictures = new WindowPicture[topmostFirst.Count];
         using Graphics graphics = Graphics.FromImage(canvas);
         graphics.Clear(BackgroundColor);
         for (int index = topmostFirst.Count - 1; index >= 0; index--)
@@ -55,13 +71,36 @@ internal static class DesktopComposer
             WindowReading window = topmostFirst[index];
             WindowBounds area = DesktopLayout.VisibleArea(window);
             Rectangle target = new(area.Left - monitor.Left, area.Top - monitor.Top, area.Width, area.Height);
-            flat[index] = !mayDraw(window) || window.IsHung || !TryDraw(graphics, window, area, target, painter);
-            if (flat[index])
+            pictures[index] = Draw(graphics, window, area, target, mayDraw, painter);
+            if (pictures[index] != WindowPicture.Drawn)
             {
                 DrawFlat(graphics, target);
             }
         }
-        return flat;
+        return pictures;
+    }
+
+    private static WindowPicture Draw(
+        Graphics graphics,
+        WindowReading window,
+        WindowBounds area,
+        Rectangle target,
+        Func<WindowReading, bool> mayDraw,
+        IDesktopPainter painter)
+    {
+        if (!mayDraw(window))
+        {
+            return WindowPicture.Masked;
+        }
+        if (window.IsHung)
+        {
+            return WindowPicture.Unprinted;
+        }
+        if (window.IsStretched)
+        {
+            return WindowPicture.Stretched;
+        }
+        return TryDraw(graphics, window, area, target, painter) ? WindowPicture.Drawn : WindowPicture.Unprinted;
     }
 
     private static bool TryDraw(

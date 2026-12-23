@@ -57,6 +57,9 @@ public static class ObserveDesktopTool
     private const double BaseDpi = 96;
     private const string LockedWarning =
         "The Windows session is locked: windows are listed but no image is taken. Unlock the desktop.";
+    private const string StretchedWarning =
+        " window(s) not drawn: Windows stretches them to the scale of their monitor, so a click computed " +
+        "from the picture would miss. Use observe_scene, or capture_screenshot with captureSource=\"screen\".";
 
     private static int _warned;
 
@@ -294,7 +297,7 @@ public static class ObserveDesktopTool
                     captureId = captures?.AddMonitor(image.Capture),
                     hint = captures is null ? null : CaptureStore.MonitorHint,
                 },
-            warning = locked ? LockedWarning : null,
+            warning = locked ? LockedWarning : StretchWarning(image),
         };
         CallToolResult result = Content(OperationResult.OkWith(data), isError: false);
         if (image is not null)
@@ -303,6 +306,12 @@ public static class ObserveDesktopTool
         }
         return result;
     }
+
+    // A count only: a title here would name a window the picture does not show.
+    private static string? StretchWarning(DesktopImage? image) =>
+        image is { StretchedWindows: > 0 }
+            ? image.StretchedWindows.ToString(CultureInfo.InvariantCulture) + StretchedWarning
+            : null;
 
     private static CallToolResult Failure(OperationResult failure) => Content(failure, isError: true);
 

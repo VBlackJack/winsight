@@ -59,22 +59,22 @@ public sealed class DesktopObserver
         ArgumentNullException.ThrowIfNull(request);
         using Bitmap canvas = new(monitor.Bounds.Width, monitor.Bounds.Height, CanvasPixelFormat);
         IReadOnlyList<WindowReading> windows;
-        bool[] flat;
+        WindowPicture[] pictures;
         if (request.Mode == DesktopImageMode.Screen)
         {
             if (CopyStableScreen(canvas, monitor.Bounds) is not { } copied)
             {
                 return null;
             }
-            (windows, flat) = (copied, new bool[copied.Count]);
+            (windows, pictures) = (copied, new WindowPicture[copied.Count]);
         }
         else
         {
             windows = ReadOnScreen(monitor.Bounds);
-            flat = DesktopComposer.Compose(
+            pictures = DesktopComposer.Compose(
                 canvas, monitor.Bounds, windows, window => MayDraw(window, request), _painter);
         }
-        return Encode(canvas, monitor.Bounds, windows, flat, request);
+        return Encode(canvas, monitor.Bounds, windows, pictures, request);
     }
 
     private static bool MayDraw(WindowReading window, DesktopImageRequest request)
@@ -121,7 +121,7 @@ public sealed class DesktopObserver
         Bitmap canvas,
         WindowBounds monitor,
         IReadOnlyList<WindowReading> windows,
-        bool[] flat,
+        WindowPicture[] pictures,
         DesktopImageRequest request)
     {
         WindowRegion whole = new(0, 0, canvas.Width, canvas.Height);
@@ -133,12 +133,13 @@ public sealed class DesktopObserver
             .Select((window, index) => new CapturedWindow(
                 new WindowIdentity(window.ProcessId, window.Handle, window.Bounds),
                 DesktopLayout.VisibleArea(window),
-                flat[index]))
+                pictures[index] != WindowPicture.Drawn))
             .ToList();
         return new DesktopImage(
             png.ToArray(),
             request.Mode == DesktopImageMode.Screen ? DesktopImage.ScreenSource : DesktopImage.ComposedSource,
-            flat.Count(masked => masked),
-            new MonitorCapture(monitor, image.Width, image.Height, drawn));
+            pictures.Count(picture => picture != WindowPicture.Drawn),
+            new MonitorCapture(monitor, image.Width, image.Height, drawn),
+            pictures.Count(picture => picture == WindowPicture.Stretched));
     }
 }
