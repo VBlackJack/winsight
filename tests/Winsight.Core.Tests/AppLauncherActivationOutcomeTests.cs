@@ -25,15 +25,17 @@ public sealed class AppLauncherActivationOutcomeTests
     private const string Family = "Vendor.App_abc";
     private const int OldPid = 901;
     private const int TimeoutMs = 600;
+    private const int CleanExitGraceMs = 2_000;
+    private const int LongTimeoutMs = 10_000;
 
     private static readonly InstalledApplication Packaged = new("App", Family + "!App", PackageFamily: Family);
 
-    private static OperationResult Activate(ApplicationDesktop desktop) =>
-        new AppLauncher(desktop).Activate(Packaged, timeoutMs: TimeoutMs);
+    private static OperationResult Activate(ApplicationDesktop desktop, int timeoutMs = TimeoutMs) =>
+        new AppLauncher(desktop).Activate(Packaged, timeoutMs: timeoutMs);
 
-    private static LaunchResult Launched(ApplicationDesktop desktop)
+    private static LaunchResult Launched(ApplicationDesktop desktop, int timeoutMs = TimeoutMs)
     {
-        OperationResult result = Activate(desktop);
+        OperationResult result = Activate(desktop, timeoutMs);
         result.Success.Should().BeTrue(result.Error);
         return (LaunchResult)result.Data!;
     }
@@ -66,8 +68,8 @@ public sealed class AppLauncherActivationOutcomeTests
     {
         ApplicationDesktop desktop = WithOldPackageWindow(exited: true);
 
-        Launched(desktop).ProcessId.Should().Be(OldPid);
-        desktop.ElapsedMs().Should().BeLessThan(TimeoutMs);
+        Launched(desktop, LongTimeoutMs).ProcessId.Should().Be(OldPid);
+        desktop.ElapsedMs().Should().BeInRange(CleanExitGraceMs, LongTimeoutMs - 1);
     }
 
     [Fact]
@@ -81,7 +83,7 @@ public sealed class AppLauncherActivationOutcomeTests
         Data(result).GetProperty("code").GetString().Should().Be("exited_during_startup");
         Data(result).GetProperty("processId").GetInt32().Should().Be(ApplicationDesktop.Pid);
         Data(result).TryGetProperty("stillRunning", out _).Should().BeFalse();
-        desktop.ElapsedMs().Should().BeLessThan(TimeoutMs);
+        desktop.ElapsedMs().Should().BeGreaterThan(TimeoutMs);
     }
 
     [Fact]

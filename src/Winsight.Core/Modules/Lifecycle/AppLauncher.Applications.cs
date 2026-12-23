@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Processes;
@@ -23,6 +24,9 @@ public sealed partial class AppLauncher
 {
     private const string CatalogUnavailableCode = "app_catalog_unavailable";
     private const string ActivationUnconfirmedCode = "activation_unconfirmed";
+
+    // How long a new window is awaited, once the activated process has ended, when an older one is open.
+    private const int HandOverGraceMs = 2_000;
 
     /// <summary>
     /// The installed application <paramref name="request"/> names. Entries that
@@ -49,8 +53,9 @@ public sealed partial class AppLauncher
         _catalog.PackagedExecutableName(application);
 
     /// <summary>
-    /// Activate a packaged application and wait for its window: its own, one of its
-    /// package, or the shared frame that shows it.
+    /// Activate a packaged application and wait for its window: its own, one of another
+    /// of its processes, or the shared frame that shows it. A process that ends with code
+    /// 0 has handed over: the wait goes on for a window of the process that took over.
     /// </summary>
     public OperationResult Activate(
         InstalledApplication application,
@@ -83,43 +88,111 @@ public sealed partial class AppLauncher
                 $"Failed to activate \"{application.AppId}\": {ex.Message}", new { code = StartFailedCode });
         }
 
+        using ILaunchedProcess? process = _environment.OpenActivated(activated);
         long startMs = _environment.ElapsedMs();
-        ActivationWindows found = default;
-        bool gone = false;
-        while (found.Own is null && !gone && _environment.ElapsedMs() - startMs <= timeoutMs)
+        long? endedAtMs = null;
+        int? exitCode = null;
+        ActivationWindows found;
+        while (true)
         {
-            found = PickActivatedWindow(activated, application.PackageFamily, waitForWindowTitle, baselineHandles);
-            if (found.Own is null)
+            if (endedAtMs is null && HasEnded(process, activated))
             {
-                gone = HasGone(activated);
-                if (!gone)
+                endedAtMs = _environment.ElapsedMs();
+                exitCode = ReadExitCode(process);
+                if (exitCode is { } crashed && crashed != 0)
                 {
-                    _environment.Sleep(WindowPollIntervalMs);
+                    return ExitedDuringStartup(activated, crashed);
                 }
             }
+
+            found = PickActivatedWindow(activated, application, waitForWindowTitle, baselineHandles);
+            long nowMs = _environment.ElapsedMs();
+            bool handOverOver = found.AlreadyOpen is not null && nowMs - endedAtMs >= HandOverGraceMs;
+            if (found.Own is not null || nowMs - startMs > timeoutMs || handOverOver)
+            {
+                break;
+            }
+            _environment.Sleep(WindowPollIntervalMs);
         }
 
-        // The process may have ended since the last poll: do not report it as still running.
-        gone = gone || (found.Own is null && HasGone(activated));
-        // An ended process handed over to an instance that was already open. A live one may
-        // still be about to show its window, so its bare core window comes first.
+        // A live process may still be about to show its window: one that was open before is not it.
         WindowDescriptor? window = found.Own ??
-            (gone ? found.AlreadyOpen ?? found.Bare : found.Bare ?? found.AlreadyOpen);
+            (endedAtMs is null ? found.Bare : found.AlreadyOpen ?? found.Bare);
         if (window is null)
         {
-            return gone
-                ? OperationResult.FailureWith(
-                    $"Process {activated} exited during startup before a window appeared.",
-                    new { code = ExitedDuringStartupCode, processId = activated })
-                : OperationResult.FailureWith(
-                    $"Process {activated} was activated but its window did not appear within {timeoutMs} ms.",
-                    new { code = WindowTimeoutCode, processId = activated, stillRunning = !gone, retryable = false });
+            return endedAtMs is null
+                ? ActivationTimeout(activated, application, baselineHandles, timeoutMs)
+                : HandOverUnseen(activated, exitCode);
         }
 
         return OperationResult.OkWith(new LaunchResult(
             window.ProcessId,
             window,
             AppProcessId: window.ProcessId == activated ? null : activated));
+    }
+
+    private OperationResult ActivationTimeout(
+        int activated, InstalledApplication application, HashSet<long> baselineHandles, int timeoutMs)
+    {
+        var older = _environment
+            .ListWindows(processId: null)
+            .Where(w => w.ProcessId != activated && baselineHandles.Contains(w.WindowHandle) &&
+                        IsOfApplication(w.ProcessId, application))
+            .Take(MaxHandoffCandidates)
+            .Select(w => new { processId = w.ProcessId, windowHandle = w.WindowHandle })
+            .ToList();
+        string note = older.Count == 0
+            ? string.Empty
+            : " The windows in data.candidates were open before the call: they were not taken for the new one.";
+        return OperationResult.FailureWith(
+            $"Process {activated} was activated but its window did not appear within {timeoutMs} ms.{note}",
+            new
+            {
+                code = WindowTimeoutCode,
+                processId = activated,
+                stillRunning = true,
+                retryable = false,
+                candidates = older.Count == 0 ? null : older,
+            });
+    }
+
+    // The process ended without crashing and no window followed: it may still be coming.
+    private static OperationResult HandOverUnseen(int activated, int? exitCode)
+    {
+        string how = exitCode is null ? "(exit code unreadable)" : $"with code {exitCode}";
+        return OperationResult.FailureWith(
+            $"Process {activated} exited during startup {how} before a window appeared. The application may have " +
+            "handed over to another process: check list_windows and do not call launch_app again at once.",
+            new { code = ExitedDuringStartupCode, processId = activated, exitCode, retryable = false });
+    }
+
+    private bool HasEnded(ILaunchedProcess? process, int processId)
+    {
+        if (process is null)
+        {
+            return HasGone(processId);
+        }
+        try
+        {
+            process.Refresh();
+            return process.HasExited;
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            return HasGone(processId);
+        }
+    }
+
+    private static int? ReadExitCode(ILaunchedProcess? process)
+    {
+        try
+        {
+            return process?.ExitCode;
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     // The activation call is still running: the application may start after this answer.
@@ -145,7 +218,7 @@ public sealed partial class AppLauncher
         WindowDescriptor? Own, WindowDescriptor? AlreadyOpen, WindowDescriptor? Bare);
 
     private ActivationWindows PickActivatedWindow(
-        int activated, string? packageFamily, string? waitForWindowTitle, HashSet<long> baselineHandles)
+        int activated, InstalledApplication application, string? waitForWindowTitle, HashSet<long> baselineHandles)
     {
         List<WindowDescriptor> windows = _environment
             .ListWindows(processId: null)
@@ -160,21 +233,29 @@ public sealed partial class AppLauncher
             return new ActivationWindows(own, null, null);
         }
 
-        WindowDescriptor[] package =
+        WindowDescriptor[] others =
         [
             .. windows
-                .Where(w => w.ProcessId != activated && packageFamily is not null && string.Equals(
-                    _environment.ProcessPackageFamily(w.ProcessId), packageFamily, StringComparison.OrdinalIgnoreCase))
+                .Where(w => w.ProcessId != activated && IsOfApplication(w.ProcessId, application))
                 .OrderByDescending(w => w.Kind == WindowClassifier.KindMain),
         ];
-        WindowDescriptor[] framed = [.. package.Where(w => !IsCoreWindow(w))];
+        WindowDescriptor[] framed = [.. others.Where(w => !IsCoreWindow(w))];
         return new ActivationWindows(
             framed.FirstOrDefault(w => !baselineHandles.Contains(w.WindowHandle)),
             framed.FirstOrDefault(w => baselineHandles.Contains(w.WindowHandle)),
             _environment.ListWindows(activated).FirstOrDefault(
                 w => IsCoreWindow(w) && TitleMatches(w, waitForWindowTitle))
-            ?? package.FirstOrDefault(IsCoreWindow));
+            ?? others.FirstOrDefault(w => IsCoreWindow(w) && !baselineHandles.Contains(w.WindowHandle)));
     }
+
+    // A package can hold several applications: the family only speaks for a process with no application id.
+    private bool IsOfApplication(int processId, InstalledApplication application) =>
+        _environment.ProcessAppUserModelId(processId) is { } appId
+            ? string.Equals(appId, application.AppId, StringComparison.OrdinalIgnoreCase)
+            : application.PackageFamily is not null && string.Equals(
+                _environment.ProcessPackageFamily(processId),
+                application.PackageFamily,
+                StringComparison.OrdinalIgnoreCase);
 
     private static bool IsCoreWindow(WindowDescriptor window) =>
         window.ClassName == FrameHostProcesses.CoreWindowClass;

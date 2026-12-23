@@ -51,6 +51,13 @@ internal interface ILaunchEnvironment
     int PostClose(long windowHandle);
     long ElapsedMs();
     void Sleep(int milliseconds);
+
+    // The members below answer null when they cannot tell.
+
+    /// <summary>A handle on the activated process, kept so that its exit code stays readable.</summary>
+    ILaunchedProcess? OpenActivated(int processId) => null;
+
+    string? ProcessAppUserModelId(int processId) => null;
 }
 
 /// <summary>
@@ -515,6 +522,10 @@ public sealed partial class AppLauncher
         public string? AliasPackageFamily(string path) => PackageIdentity.FromAlias(path);
 
         public string? ProcessPackageFamily(int processId) => PackageIdentity.FromProcess(processId);
+
+        public ILaunchedProcess? OpenActivated(int processId) => ActivatedProcess.Open(processId);
+
+        public string? ProcessAppUserModelId(int processId) => PackageIdentity.AppUserModelId(processId);
 
         public int ActivateApplication(string appId, string? arguments) =>
             PackagedActivation.Activate(appId, arguments);

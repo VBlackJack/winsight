@@ -36,6 +36,7 @@ internal static class PackageIdentity
 
     private const int MaxReparseDataBytes = 16 * 1024;
     private const int FamilyNameBufferLength = 65;
+    private const int AppUserModelIdBufferLength = 130;
     private const uint FsctlGetReparsePoint = 0x000900A8;
     private const uint ShareAll = 0x00000007;
     private const uint OpenExisting = 3;
@@ -83,17 +84,25 @@ internal static class PackageIdentity
             : null;
     }
 
-    public static string? FromProcess(int processId)
+    public static string? FromProcess(int processId) =>
+        ReadName(processId, FamilyNameBufferLength, GetPackageFamilyName);
+
+    public static string? AppUserModelId(int processId) =>
+        ReadName(processId, AppUserModelIdBufferLength, GetApplicationUserModelId);
+
+    private delegate int NameReader(SafeProcessHandle process, ref uint length, char[] name);
+
+    private static string? ReadName(int processId, int bufferLength, NameReader read)
     {
         using SafeProcessHandle process = OpenProcess(QueryLimitedInformation, false, processId);
         if (process.IsInvalid)
         {
             return null;
         }
-        char[] buffer = new char[FamilyNameBufferLength];
+        char[] buffer = new char[bufferLength];
         uint length = (uint)buffer.Length;
         // The returned length counts the terminating null.
-        return GetPackageFamilyName(process, ref length, buffer) == 0 && length > 1
+        return read(process, ref length, buffer) == 0 && length > 1
             ? new string(buffer, 0, (int)length - 1)
             : null;
     }
@@ -115,4 +124,7 @@ internal static class PackageIdentity
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetPackageFamilyName(SafeProcessHandle process, ref uint length, [Out] char[] familyName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetApplicationUserModelId(SafeProcessHandle process, ref uint length, [Out] char[] appId);
 }
