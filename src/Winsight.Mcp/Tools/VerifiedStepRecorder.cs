@@ -93,9 +93,33 @@ internal static class VerifiedStepRecorder
         if (expect.Expected is not { } expected) return false;
         if (expect.Kind is ExpectationKinds.Selected or ExpectationKinds.Toggle or
             ExpectationKinds.Focused or ExpectationKinds.Visible) return false;
-        return typed.Any(text => expected.Contains(text, StringComparison.Ordinal) ||
+        return typed.Any(text => Quotes(expected, text) ||
             (expected.Length >= MinimumTracedLength && text.Contains(expected, StringComparison.Ordinal)) ||
             QuotesReformattedText(text, expected));
+    }
+
+    // A very short typed text inside a longer word or number is a coincidence: it counts when it
+    // is the whole expected text, or stands alone in it.
+    private static bool Quotes(string expected, string text) =>
+        text.Length >= MinimumTracedLength
+            ? expected.Contains(text, StringComparison.Ordinal)
+            : string.Equals(expected, text, StringComparison.Ordinal) ||
+              (text.Any(char.IsLetterOrDigit) && StandsAlone(expected, text));
+
+    private static bool StandsAlone(string expected, string text)
+    {
+        for (int at = expected.IndexOf(text, StringComparison.Ordinal);
+             at >= 0;
+             at = expected.IndexOf(text, at + 1, StringComparison.Ordinal))
+        {
+            int end = at + text.Length;
+            if ((at == 0 || !char.IsLetterOrDigit(expected[at - 1])) &&
+                (end == expected.Length || !char.IsLetterOrDigit(expected[end])))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Masks, casing and line endings: only letters and digits are compared, and only
