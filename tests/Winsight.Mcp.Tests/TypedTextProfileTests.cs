@@ -74,6 +74,77 @@ public sealed class TypedTextProfileTests : IDisposable
         File.ReadAllText(ProfileFile).Should().NotContain(Secret);
     }
 
+    [Theory]
+    [InlineData("value_contains", Secret, "hunter2")]
+    [InlineData("value", Secret + " ", Secret)]
+    public async Task A_step_expecting_a_part_of_a_typed_text_is_left_out(string kind, string typed, string expected)
+    {
+        _harness.Driver.Pinned = _ => TruthDriver.State(value: expected);
+        JsonElement result = await _harness.Act(new SceneExpectation(kind, expected), "set_value", typed);
+        TruthHarness.Status(result).Should().Be("verified", result.ToString());
+        await Activate("Done");
+
+        JsonElement saved = Save();
+
+        saved.GetProperty("data").GetProperty("skippedSteps")[0].GetProperty("reason").GetString()
+            .Should().Be("expected_contains_typed_text");
+        _profiles.Load(ProfileName).Steps.Should().ContainSingle();
+        File.ReadAllText(ProfileFile).Should().NotContain("hunter2");
+    }
+
+    [Fact]
+    public async Task A_renamed_button_is_saved_in_a_form_that_runs_again()
+    {
+        const string before = "Connect";
+        const string after = "Disconnect";
+        _harness.Driver.Elements[0] = TruthDriver.Element("e1", "Button", before);
+        _harness.Driver.Pinned = _ => TruthDriver.State(name: after);
+        await Activate(after);
+        Save();
+
+        JsonElement ran = await Run(parameters: null);
+
+        ran.GetProperty("status").GetString().Should().Be("verified", ran.ToString());
+        _profiles.Load(ProfileName).Steps[0].Expect.Locator.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("name_contains", "Conn")]
+    [InlineData("name", "Disconnect")]
+    public void A_locator_is_not_made_of_a_name_the_action_may_change(string kind, string expected)
+    {
+        ProfileStep step = new(new ElementLocator(Name: "Connect"), "activate", new SceneExpectation(kind, expected));
+
+        GuardrailScope.Parse(ApplicationProfileTool.Save(
+            _profiles, new SessionTarget(), ProfileName, [step], Environment.ProcessId));
+
+        _profiles.Load(ProfileName).Steps[0].Expect.Locator.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_saved_expectation_reads_in_the_window_of_its_step()
+    {
+        ProfileStep step = new(new ElementLocator(AutomationId: "txtName"), "set_value", new SceneExpectation("value"),
+            TextParameter: "text_1", WindowTitle: "Options", ExpectedParameter: "text_1");
+
+        GuardrailScope.Parse(ApplicationProfileTool.Save(
+            _profiles, new SessionTarget(), ProfileName, [step], Environment.ProcessId));
+
+        _profiles.Load(ProfileName).Steps[0].Expect.WindowTitle.Should().Be("Options");
+    }
+
+    [Fact]
+    public async Task A_recorded_expectation_keeps_the_window_of_its_observation()
+    {
+        _harness.Driver.Pinned = _ => TruthDriver.State(value: "typed");
+        SceneStore.Entry entry = VerifiedSceneTool.Capture(_harness.Store, Environment.ProcessId, TruthDriver.MainTitle);
+
+        await _harness.Act(new SceneExpectation("value", "typed"), entry: entry);
+
+        _harness.Memory.GetVerifiedSteps(Environment.ProcessId).Should().ContainSingle()
+            .Which.Expect.WindowTitle.Should().Be(TruthDriver.MainTitle);
+    }
+
     [Fact]
     public async Task An_element_named_after_a_typed_text_is_left_out()
     {

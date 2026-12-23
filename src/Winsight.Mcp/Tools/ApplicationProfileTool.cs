@@ -41,7 +41,7 @@ public static class ApplicationProfileTool
             }
             (string path, string version, string hash) = ApplicationProfiles.Fingerprint(pid);
             ProfileStep[] stored = steps
-                .Select(step => step with { Expect = VerifiedStepRecorder.WithExplicitLocator(step.Expect, step.Target) })
+                .Select(step => step with { Expect = VerifiedStepRecorder.WithExplicitLocator(step.Expect, step.Target, step.WindowTitle) })
                 .ToArray();
             ApplicationProfile profile = new(name, path, version, hash, stored);
             if (!dryRun && !ToolAccessPolicy.IsDryRunEnabled) profiles.Save(profile);

@@ -38,7 +38,10 @@ internal static class VerifiedStepRecorder
         if (request.Action is not ("activate" or "set_value" or "select" or "select_item" or "expand" or "collapse" or "scroll_into_view" or "focus" or "right_click" or "double_click")) return;
 
         int ordinal = memory.NextVerifiedStepOrdinal(entry.ProcessId);
-        SceneExpectation expect = WithExplicitLocator(request.Expect, node.Locator);
+        IReadOnlyList<string> typed = memory.GetTypedTexts(entry.ProcessId);
+        // The title only narrows the search, so it is dropped instead of the step.
+        string? title = Carries(typed, entry.Title) ? null : entry.Title;
+        SceneExpectation expect = WithExplicitLocator(request.Expect, node.Locator, title);
         string? textParameter = request.Action == "set_value" ? $"text_{ordinal}" : null;
         string? expectedParameter = null;
         if (textParameter is not null && string.Equals(expect.Expected, request.Text, StringComparison.Ordinal))
@@ -47,27 +50,44 @@ internal static class VerifiedStepRecorder
             expectedParameter = textParameter;
         }
 
-        IReadOnlyList<string> typed = memory.GetTypedTexts(entry.ProcessId);
-        bool expectedCarries = expect.Expected is { } expected && typed.Any(t => expected.Contains(t, StringComparison.Ordinal));
-        if (expectedCarries ||
+        if (QuotesTypedText(typed, expect) ||
             Carries(typed, expect.Locator?.Name, expect.WindowTitle, node.Locator.Name, request.ItemName))
         {
             memory.SkipVerifiedStep(entry.ProcessId, new SkippedStep(ordinal - 1, ContainsTypedTextReason));
             return;
         }
 
-        // The title only narrows the search, so it is dropped instead of the step.
-        string? title = Carries(typed, entry.Title) ? null : entry.Title;
         memory.RecordVerifiedStep(entry.ProcessId, new ProfileStep(
             node.Locator, request.Action, expect, TextParameter: textParameter, ItemName: request.ItemName,
             WindowTitle: title, ExpectedParameter: expectedParameter));
     }
 
-    /// <summary>A stored expectation names its element, so that it can be found again in another run.</summary>
-    public static SceneExpectation WithExplicitLocator(SceneExpectation expect, ElementLocator target) =>
-        expect.Locator is null && expect.CssSelector is null && ExpectationKinds.MayOmitLocator(expect.Kind)
-            ? expect with { Locator = target }
+    /// <summary>
+    /// A stored expectation names its element and window, so that it can be found
+    /// again in another run. It keeps no locator when only a name the action may
+    /// change would designate the element: the run then reads the acted one.
+    /// </summary>
+    public static SceneExpectation WithExplicitLocator(
+        SceneExpectation expect, ElementLocator target, string? windowTitle) =>
+        expect.Locator is null && expect.CssSelector is null && ExpectationKinds.MayOmitLocator(expect.Kind) &&
+        !MayLoseItsName(expect, target)
+            ? expect with { Locator = target, WindowTitle = expect.WindowTitle ?? windowTitle }
             : expect;
+
+    private static bool MayLoseItsName(SceneExpectation expect, ElementLocator target) =>
+        string.IsNullOrEmpty(target.AutomationId) &&
+        (expect.Kind == ExpectationKinds.NameContains ||
+         (expect.Kind == ExpectationKinds.Name && !string.Equals(expect.Expected, target.Name, StringComparison.Ordinal)));
+
+    // A part of a typed text gives it away as much as the whole of it.
+    private static bool QuotesTypedText(IReadOnlyList<string> typed, SceneExpectation expect)
+    {
+        if (expect.Expected is not { } expected) return false;
+        if (expect.Kind is ExpectationKinds.Selected or ExpectationKinds.Toggle or
+            ExpectationKinds.Focused or ExpectationKinds.Visible) return false;
+        return typed.Any(text => expected.Contains(text, StringComparison.Ordinal) ||
+            (expected.Length >= MinimumTracedLength && text.Contains(expected, StringComparison.Ordinal)));
+    }
 
     private static bool Carries(IReadOnlyList<string> typed, params string?[] fields) =>
         fields.Any(field => field is not null && typed.Any(text =>
