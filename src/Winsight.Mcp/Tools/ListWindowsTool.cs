@@ -52,8 +52,13 @@ public static class ListWindowsTool
                      "only when you must locate an app by window title.")]
         bool includeTitles = false)
     {
-        return List(discovery, target.ProcessId, processId, includeTitles);
+        return ListFor(discovery, target.Current, processId, includeTitles);
     }
+
+    /// <summary>The listing under a session target that may be narrowed to one window of a shared host.</summary>
+    internal static string ListFor(
+        WindowDiscovery discovery, TargetEntry? target, int? processId, bool includeTitles) =>
+        Listed(discovery, processId, windows => RenderFor(windows, target, processId, includeTitles));
 
     /// <summary>
     /// Compatibility overload for callers without a session target: desktop-wide
@@ -71,9 +76,22 @@ public static class ListWindowsTool
         WindowDiscovery discovery,
         int? targetProcessId,
         int? processId,
-        bool includeTitles)
+        bool includeTitles) =>
+        Listed(discovery, processId, windows => Render(windows, targetProcessId, processId, includeTitles));
+
+    /// <summary>The windows of the target process, titled when the target shows them.</summary>
+    internal static string ListTarget(WindowDiscovery discovery, TargetEntry? target) =>
+        Listed(discovery, target?.ProcessId, windows => RenderTarget(windows, target));
+
+    /// <summary>The target was not asked for by id: its own windows are titled, and only those.</summary>
+    internal static string RenderTarget(IReadOnlyList<WindowDescriptor> windows, TargetEntry? target) =>
+        RenderFor(windows, target, processId: null, includeTitles: false);
+
+    private static string Listed(
+        WindowDiscovery discovery, int? processId, Func<IReadOnlyList<WindowDescriptor>, string> render)
     {
-        return ToolSafety.SafeInvoke(() =>
+        // Named after the public method, not after this helper, in the trace.
+        return ToolSafety.SafeInvoke(toolName: nameof(List), body: () =>
         {
             if (processId is int pid &&
                 !ToolAccessPolicy.TryAuthorizeProcess(pid, out string error))
@@ -81,7 +99,7 @@ public static class ListWindowsTool
                 return JsonSerializer.Serialize(AgentFailure.TargetRefused(error), JsonOptions.Default);
             }
 
-            return Render(discovery.List(processId), targetProcessId, processId, includeTitles);
+            return render(discovery.List(processId));
         });
     }
 
@@ -90,13 +108,28 @@ public static class ListWindowsTool
         IReadOnlyList<WindowDescriptor> windows,
         int? targetProcessId,
         int? processId,
-        bool includeTitles)
-    {
-        bool keepAllTitles = includeTitles || processId is not null;
-        return JsonSerializer.Serialize(
-            WindowListProjection.Project(windows, targetProcessId, keepAllTitles, AllowedByPolicy()),
+        bool includeTitles) =>
+        RenderFor(
+            windows,
+            targetProcessId is int id ? new TargetEntry(id, null) : null,
+            processId,
+            includeTitles);
+
+    /// <summary>
+    /// The same under a session target. A process the caller asks for keeps all its titles; the
+    /// desktop-wide listing keeps those of the windows the target shows.
+    /// </summary>
+    internal static string RenderFor(
+        IReadOnlyList<WindowDescriptor> windows, TargetEntry? target, int? processId, bool includeTitles) =>
+        JsonSerializer.Serialize(
+            WindowListProjection.Project(
+                windows,
+                target?.ProcessId,
+                includeTitles || processId is not null,
+                AllowedByPolicy(),
+                window => target?.Shows(window.ProcessId, window.WindowHandle) == true,
+                window => ToolAccessPolicy.IsFrameTitleHidden(window.ProcessName, window.WindowHandle)),
             JsonOptions.Default);
-    }
 
     // A title is content of its process, so the process allow-list covers it.
     private static Func<int, bool> AllowedByPolicy()

@@ -6,9 +6,10 @@
 
 Use the verified tools first:
 
-1. `launch_app`, or `list_windows` then `set_target`.
+1. When the target is unknown, `observe_desktop`. Then `launch_app`, by `path`
+   or by installed name with `app`, or `list_windows` then `set_target`.
 2. `observe_scene` to get expiring target references, windows, states and
-   supported actions.
+   supported actions; `format="compact"` to read a whole window.
 3. `act_verified` with an explicit postcondition, with `dryRun=true` to preview,
    then with `dryRun=false`.
 4. Observe again after every dispatch. Never repeat a `dispatched_unconfirmed`
@@ -99,7 +100,7 @@ absent from `registeredTools` means the same thing.
    `& "$env:LOCALAPPDATA\Programs\Winsight\winsight-mcp.exe" --stop`. With the
    portable archive, it is the same file in the folder where you extracted it.
 2. Reads and waits keep working. Text being typed stops between two characters;
-   a drag already in progress finishes.
+   a drag in progress is cancelled before the drop.
 3. To let actions run again, pick "Resume Winsight", or run the same
    `winsight-mcp.exe` with `--resume`. No tool or restart does it.
 
@@ -114,6 +115,25 @@ absent from `registeredTools` means the same thing.
 | `process_exited` | The application ended after the action. Check `evidence.exitCode`, then `list_windows` or `launch_app`. Do not repeat the action. |
 | `window_renamed` | The window still exists under another title. `observe_scene`, then check with the new title. |
 | `expect_window_not_observed` | The expectation names a window that was not observed. Use a title from `data.windows`, or observe again. Nothing was sent. |
+| `app_not_found` | Nothing was started. Call `launch_app` again with the exact `appId` of one of `data.candidates`, or use `path`. |
+| `app_ambiguous` | Nothing was started. Pick one of `data.candidates` by its `appId`. With an empty list, do not retry with this name. |
+| `activation_unconfirmed` | The application may still start. Do not call `launch_app` again at once; check with `list_windows`. |
+| `desktop_changed` | Windows kept moving while the screen was copied. Call `observe_desktop` again. |
+| `capture_point_unowned` | Nothing was sent. The message says which case it is. A drawn window of another process: pass `data.processId` with the same `captureId`. A window that gave no pixels: wait and call `observe_desktop` again, or target it and use `capture_screenshot` with `captureSource="screen"`. A window Windows stretches (`retryable: false`): waiting does not help, target it and use `capture_screenshot` with `captureSource="screen"`. A masked window or an empty pixel: `set_target` the process to act on and call `observe_desktop` again. |
+| `background_unsupported` | Nothing was sent. Call the same tool without `backgroundOnly`, which takes the focus, pointer or keyboard. |
+| `shared_host_process` | The process (`ApplicationFrameHost`, `explorer`) shows other applications too. Close one window with `close_app(windowHandle)`, from `list_windows` or `data.suggestedArgs`. |
+| `frame_content_unknown` | With a deny list set, the packaged application in the window could not be read. Restore the window if it is minimized, observe, then retry. |
+| `target_process_replaced` | The target's process ended and its id was reused. `set_target` again. |
+
+## Known limits
+
+- A window that Windows stretches to the scale of its monitor is flat in the
+  picture composed by `observe_desktop`. Use `observe_scene`, or
+  `capture_screenshot` with `captureSource="screen"`.
+- While a deny list is set, a minimized packaged application must be restored
+  before `close_app` can close it.
+- Programs running as administrator are out of reach from a normal session, as
+  are the lock screen and UAC prompts.
 
 ## Drive UIA Through MCP
 

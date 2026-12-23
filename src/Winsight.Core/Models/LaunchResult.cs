@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Text.Json.Serialization;
+
 namespace Winsight.Core.Models;
 
 /// <summary>
@@ -20,6 +22,8 @@ namespace Winsight.Core.Models;
 /// title), already classified so the agent can drive it immediately.
 /// <see cref="TargetSet"/> says whether the server bound that process as the
 /// session target; <see cref="TargetError"/> says why it refused to.
+/// <see cref="ReusedRunningProcess"/> is true when the window belongs to a process
+/// that was running before the call; for a frame, the application it shows.
 /// </summary>
 public sealed record LaunchResult(
     int ProcessId,
@@ -27,4 +31,21 @@ public sealed record LaunchResult(
     IReadOnlyList<string>? MatchingProfiles = null,
     int? HandedOffToProcessId = null,
     bool? TargetSet = null,
-    string? TargetError = null);
+    string? TargetError = null,
+    int? AppProcessId = null,
+    IReadOnlyList<string>? EnvironmentNames = null,
+    ApplicationSummary? Application = null,
+    bool? ReusedRunningProcess = null,
+    string? Warning = null,
+    string? Hint = null);
+
+/// <summary>
+/// An installed application as answers name it. <see cref="Arguments"/> are those of its
+/// entry only: they say that it opens a document or a mode.
+/// </summary>
+public sealed record ApplicationSummary(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("appId")] string AppId,
+    [property: JsonPropertyName("arguments")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Arguments = null);

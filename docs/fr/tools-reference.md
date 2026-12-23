@@ -100,10 +100,37 @@ listes d'autorisation. Un processus refusé ne peut être ni lu ni piloté, et u
 exécutable dont le nom de fichier est refusé ne peut pas être lancé. Un processus
 en cours dont le nom est illisible est traité comme refusé. L'hôte de fenêtres
 partagé des applications empaquetées est refusé tant qu'un de ses cadres montre
-une application refusée ; une application empaquetée réduite est détachée de son
-cadre et n'est pas vue ainsi. Tant que la liste est définie, `allowOccluded=true`
-avec `captureSource="screen"` est refusé (`capture_screenshot`, `capture_scene`,
-`observe`). Les refus commencent par `policy_denied:`.
+une application refusée. Une application empaquetée réduite est détachée de son
+cadre ; elle est donc jugée une fois la fenêtre ramenée à l'écran :
+`focusWindow`, `send_key_chord`, `type_keys`, `manage_window`, `drag` et
+`act_verified` redemandent alors, et n'envoient aucune saisie à une application
+refusée. Quand ce que montre le cadre reste illisible au bout de 1 s, la réponse
+est `frame_content_unknown:` (réessayable) : rien n'a été envoyé, sauf par
+[`manage_window`](#manage_window), dont l'action est déjà appliquée.
+`click_element`, le clic de `click_and_wait` et l'étape `click` de `run_steps`,
+`replay_steps` et `act_and_observe` posent la question avant leur appel Invoke
+ou Toggle, sans ramener la fenêtre à l'écran. Sur une application empaquetée
+réduite, un bouton du cadre lui-même répond donc `frame_content_unknown`, et un
+élément de l'application est introuvable : restaurez d'abord la fenêtre.
+`act_verified` et `run_verified_steps` avec `backgroundOnly=true` posent aussi
+la question avant leur appel de pattern, sans ramener la fenêtre à l'écran
+(`scroll_into_view` excepté). La liste
+couvre aussi :
+
+- les processus démarrés par un processus fermé avec `force=true` : la fermeture
+  est refusée quand l'un d'eux est refusé, ou quand ils ne peuvent pas être
+  énumérés (les listes d'autorisation ne leur sont pas appliquées) ;
+- une application empaquetée, jugée avant son démarrage sur l'exécutable que
+  nomme son paquet, et refusée quand ce nom est illisible ;
+- une entrée du menu Démarrer dont les propres arguments nomment un `.exe`
+  refusé ;
+- les titres des cadres qui ne montrent aucune application (en général réduits),
+  masqués aussi pour les applications permises.
+
+Tant qu'une liste de processus est définie (identifiants autorisés, noms
+autorisés ou refus), `allowOccluded=true` avec `captureSource="screen"` est refusé
+(`capture_screenshot`, `capture_scene`, `observe`). Les refus commencent par
+`policy_denied:`.
 
 **Hôte du serveur.** Par défaut, les actions sur les processus qui hébergent le
 serveur sont refusées avec `own_host_protected:`. Ce sont les processus parents
@@ -126,8 +153,9 @@ Aucun outil, redémarrage ni `WINSIGHT_YIELD_OVERRIDE` ne le lève. Le refus est
 `stopped_by_user: the person stopped Winsight at <heure>. Nothing was sent. Do
 not retry; tell the user and wait.` avec `data: { code, source: "stop_file",
 retryable: false, stoppedSinceUtc }`. Une saisie en cours s'arrête entre deux
-caractères ; un glisser déjà engagé n'est pas interrompu. Un lot se termine à
-l'étape suivante, quelle que soit la valeur de `stopOnError`.
+caractères ; un glisser en cours est annulé avant le dépôt, et le bouton est
+relâché à son point de départ. Un lot se termine à l'étape suivante, quelle que
+soit la valeur de `stopOnError`.
 
 Un refus `policy_denied` ou `own_host_protected` d'une cible porte
 `data: { code, message, cause: "access_policy", retryable: false }` sans outil
@@ -148,7 +176,7 @@ C'est le pendant ad hoc du `processId` de niveau lot de [`run_steps`](#run_steps
 
 | Outil          | Rôle                                                                       |
 | -------------- | -------------------------------------------------------------------------- |
-| `set_target`   | Définit le processus par défaut de la session. Paramètre `processId` (int). Renvoie `{ processId, windowCount }`: `windowCount` est le nombre de fenêtres de premier niveau que le processus expose actuellement (0 est accepté; il peut être encore en cours de démarrage). Appelez-le juste après `launch_app` ou `list_windows`. |
+| `set_target`   | Définit le processus par défaut de la session. Paramètre `processId` (int). Renvoie `{ processId, windowCount }`: `windowCount` est le nombre de fenêtres de premier niveau que le processus expose actuellement (0 est accepté; il peut être encore en cours de démarrage). Appelez-le après `list_windows`; `launch_app` définit déjà la cible. |
 | `get_target`   | Renvoie `{ processId }`, ou `{ processId: null }` si aucun n'est défini.    |
 | `clear_target` | Efface la valeur par défaut; les appels suivants doivent de nouveau passer `processId`. |
 
@@ -159,13 +187,26 @@ sur un outil limité à un processus est donc **facultatif** avec ce repli, mêm
 là où les tables de paramètres le marquent comme requis pour l'appel au moteur
 sous-jacent.
 
+Sur `ApplicationFrameHost`, un seul processus qui affiche plusieurs applications
+empaquetées, la cible retenue par `launch_app` est la fenêtre lancée : elle seule
+reçoit un titre et est dessinée par `observe_desktop`, `list_windows` sans
+`processId` et `winsight://windows`. Appeler `set_target` sur ce processus fait de
+chaque application empaquetée la cible.
+
+Une cible dont le processus s'est terminé et dont l'identifiant appartient
+désormais à un autre est abandonnée : l'appel échoue avec
+`target_process_replaced:` (non réessayable), et il faut rappeler `set_target`.
+`run_steps` et `replay_steps` le répondent aussi quand une étape n'a pas de
+processus et qu'aucun `processId` de lot n'est donné.
+
 ## Flux de travail orienté agent
 
 Les outils recommandés sont `observe_scene`, `act_verified`, `run_verified_steps`,
 `wait_any`, `capture_scene`, `watch_ui_events`, `audit_ui_accessibility`,
 `select_file_dialog`, `switch_target`, `observe_dom_scene`, `locate_scene_target`,
 `list_app_profiles`, `save_app_profile`, `save_verified_history_as_profile`,
-`run_app_profile` et `delete_app_profile`.
+`run_app_profile` et `delete_app_profile`. Quand la cible est inconnue,
+commencez par [`observe_desktop`](#observe_desktop).
 Leurs [contrats et exemples](verified-control.md) distinguent
 l'envoi d'une action des résultats vérifiés. Les flux existants listés
 ci-dessous restent compatibles.
@@ -176,7 +217,7 @@ cette boucle, déclare les annotations MCP (`ReadOnly`, `Destructive`, `Idempote
 (`winsight://guide`, `winsight://state`, `winsight://windows`,
 `winsight://scene/latest`) ainsi que les prompts MCP (`explore_app`,
 `verify_flow`, `diagnose_ui_bug`). Définir `WINSIGHT_TOOL_PROFILE=compact` pour
-exposer un jeu réduit de 33 outils autonomes au lieu des 71 outils complets.
+exposer un jeu réduit de 33 outils autonomes au lieu des 72 outils complets.
 
 Ces outils de commodité d'origine restent disponibles. Les outils de plus bas
 niveau restent disponibles, mais les agents devraient commencer ici, car les
@@ -227,6 +268,42 @@ réponses sont orientées vers une action réparable.
 - Avec `includeOcr=true`, les cibles `tN` sont construites depuis la fenêtre
   réellement capturée, et il n'y en a aucune quand cette fenêtre n'est pas dans la
   scène.
+
+#### Format compact
+
+`format` vaut `json` (défaut) ou `compact` ; toute autre valeur est refusée. Les
+références fonctionnent de la même façon dans les deux. `maxResults` (1 à 1000)
+vaut 200 par défaut en `json` et 1000 en `compact`. Pour lire tout le texte d'une
+fenêtre, utiliser `observe_scene(format="compact")`.
+
+En `compact`, `data` garde `id`, `processId`, `processStart`, `title`, `expires`
+et `capture`. `capture` contient `windows`, `columns`, `note`, `omittedElements`,
+`truncated`, `truncationReason`, `source` et, quand ils s'appliquent,
+`narrowWith`, `documentIdentity`, `surfaceHint`, `matchingProfiles`,
+`integrityWarning`. Chaque fenêtre porte `windowHandle`, `title`, `kind`,
+`isModal`, `isForeground`, `x`, `y`, `width`, `height` et `rows`.
+
+Une ligne est un tableau de chaînes dans l'ordre de `columns` : `ref`, `role`,
+`name`, `value`, `id` (l'AutomationId), `actions`, `state`. Les cellules vides en
+fin de ligne sont retirées. Les lignes se lisent de haut en bas, puis de gauche à
+droite ; les éléments sans limites viennent en dernier.
+
+- `actions` est séparé par des virgules. `drag_to`, `right_click` et
+  `double_click` sont omis des lignes UI Automation ; les lignes OCR et vision
+  listent toutes leurs actions.
+- `state` ne liste que ce qui sort de l'ordinaire : `disabled`, `offscreen`,
+  `selected`, `focused`, `toggle:On`, `toggle:Indeterminate`, `expanded`,
+  `partially_expanded`, `name:N` et `value:N` (longueur totale d'un texte coupé),
+  `confidence:N` (cible vision).
+- Un élément sans nom, sans valeur et sans action particulière n'est pas listé.
+  Il est compté dans `omittedElements` et sa référence reste utilisable.
+
+Une réponse de plus de 40000 caractères est coupée :
+`truncationReason="output_budget"` et `narrowWith` dit comment restreindre la
+lecture. La cible vision de `locate_scene_target` n'est jamais coupée. La
+reprise et `nextObservation` d'`act_verified`, ainsi que `locate_scene_target`,
+suivent le format de l'observation dont ils partent.
+`winsight://scene/latest` reste en `json`.
 
 ### `observe`
 
@@ -357,6 +434,11 @@ ne clique pas, ne saisit pas, ne sélectionne pas et ne survole pas.
 
 #### `act_and_observe`
 
+Quand le processus est refusé après l'étape (il s'est fermé sous une liste
+d'autorisation, ou une application refusée s'affiche désormais dans la fenêtre),
+`change`, `elements` et `screenshot` sont omis et `data.notObserved` dit
+pourquoi ; `success` reflète toujours l'étape.
+
 | Nom | Type | Défaut | Description |
 | ---- | ---- | ------- | ----------- |
 | `step` | `BatchStep` | requis | Une étape à exécuter ou à simuler |
@@ -395,6 +477,84 @@ déjà été envoyé et nomme `wait_for_element` dans `retryWith` ; ne rappelez 
 | `assertAutomationId` / `assertName` | champs de localisateur | localisateur de saisie | Cible d'assertion distincte, facultative |
 | `windowTitle` | string? | null | Limite à une sous-chaîne du titre de fenêtre |
 | `processId` | int? | cible de session | Processus cible |
+
+## `observe_desktop`
+
+Voir tout le bureau : chaque écran et les fenêtres qui s'y trouvent. En lecture
+seule. Il sert à trouver une fenêtre quand la cible est inconnue. Il ne fait pas
+partie du profil `compact`.
+
+| Nom | Type | Défaut | Description |
+| --- | ---- | ------ | ----------- |
+| `monitor` | int? | 1 | Écran à mettre en image, pris dans `data.monitors` |
+| `includeImage` | bool | false | Ajoute un PNG de cet écran, renvoyé en ligne et jamais écrit sur le disque |
+| `includeOtherWindows` | bool | false | Renvoie le titre de chaque fenêtre et dessine toutes les fenêtres permises. Expose des documents et des messages sans rapport |
+| `scale` | number? | voir ci-dessous | Échelle de l'image, de 0.1 à 1. Par défaut, la plus grande échelle jusqu'à 1 qui garde le grand côté à 1568 px au plus ; le grand côté ne dépasse jamais 2576 px |
+
+La réponse est un bloc texte, puis le PNG quand une image est prise. `data`
+contient :
+
+- `coordinateSpace` : `screen`, pixels physiques du bureau virtuel ; les valeurs
+  peuvent être négatives.
+- `monitors[]` : `index` (1 est l'écran principal, puis de gauche à droite et de
+  haut en bas), `primary`, `bounds`, `workArea`, `scale` (PPP / 96).
+- `windows[]`, de la plus en avant à la plus en arrière : `windowHandle`,
+  `processId`, `processName`, `className`, `title` ou `titleWithheld: true`,
+  `state` (`normal`, `minimized`, `maximized`), `monitor` (omis quand la fenêtre
+  est réduite ou sur aucun écran), `bounds`, `foreground`, `occluded`. Les
+  fenêtres visibles sont listées, y compris sans titre ; les fenêtres masquées
+  par le système, les fenêtres d'outils et les fenêtres de taille nulle ne le sont
+  pas. `occluded` signifie que sur chaque écran qu'elle atteint, une fenêtre
+  située au-dessus couvre toute sa partie visible ; une couverture faite de
+  plusieurs fenêtres sur un même écran n'est pas détectée.
+- `session.locked` : la session Windows est verrouillée. Les fenêtres sont alors
+  listées avec un `warning` et sans image.
+- `image` : `monitor`, `width`, `height`, `source` (`composed` ou `screen`),
+  `maskedWindows`, `captureId`, `hint`.
+
+**Les titres** suivent [`list_windows`](#list_windows) : seulement ceux de la
+cible de session sauf avec `includeOtherWindows=true`, et jamais le titre d'un
+processus que les listes de processus refusent.
+
+**L'image.** Par défaut elle est composée à partir des fenêtres elles-mêmes :
+seules les fenêtres de la cible de session sont dessinées, chaque autre est un
+rectangle gris uni, et sans cible elles le sont toutes. Avec
+`includeOtherWindows=true` et aucune liste de processus, c'est une simple copie de
+l'écran, barre des tâches et notifications comprises. Avec une liste de processus,
+elle reste composée et dessine les processus permis : une fenêtre refusée n'est
+jamais lue, au lieu d'être copiée puis masquée. Une composition laisse de côté les
+fenêtres réduites, masquées par le système, totalement transparentes et
+traversables au clic.
+
+Dans une image composée, une fenêtre est aussi unie, et comptée dans
+`maskedWindows`, quand elle ne répond pas, ne peut pas être imprimée ou est
+étirée par Windows : une application qui ne suit pas l'échelle de son écran (non
+sensible au PPP, ou sensible au PPP système) sur un écran d'un autre PPP.
+`data.warning` indique alors combien n'ont pas été dessinées pour cette raison.
+Utilisez `observe_scene` ou `capture_screenshot` avec `captureSource="screen"`
+pour elles ; une copie d'écran les dessine.
+
+**Cliquer dans l'image.** Passez `captureId` avec les `x`, `y` de l'image à
+[`click_point`](#click_point), `hover_point`, `scroll_point` ou à une étape de
+`run_steps`. Le pixel appartient à la fenêtre la plus en avant dessinée à cet
+endroit, et `processId` (ou la cible de session) doit la posséder. Une fenêtre qui
+a seulement bougé convient toujours.
+
+**Verrou de l'hôte.** `WINSIGHT_DESKTOP_CAPTURE` : non définie, un appel peut
+demander les autres fenêtres ; `masked` répond `policy_denied` à
+`includeOtherWindows=true` ; `off` répond aussi `policy_denied` à
+`includeImage=true` et masque tous les titres, celui de la cible compris. Toute
+autre valeur se comporte comme `masked`, avec une ligne sur stderr.
+
+| Code | Signification |
+| ---- | ------------- |
+| `policy_denied` | Le verrou de l'hôte interdit la demande. Non réessayable. |
+| `invalid_arguments` | Index d'écran inconnu (les valides sont listés) ou `scale` hors limites. |
+| `desktop_changed` | Les fenêtres n'ont cessé de bouger pendant une copie d'écran, après un nouvel essai. Réessayable. |
+
+Limites connues : une fenêtre que Windows étire est unie dans une image composée,
+et une fenêtre qui ne répond pas est repérée par une sonde de 250 ms avant d'être
+dessinée.
 
 ## `get_user_activity`
 
@@ -488,12 +648,71 @@ interrogation supplémentaire.
 
 | Nom                  | Type    | Obligatoire | Description                                                           |
 | -------------------- | ------- | ------ | --------------------------------------------------------------------- |
-| `path`               | string  | oui    | Chemin absolu de l'exécutable à lancer                                |
+| `path`               | string? | `path` ou `app` | Chemin absolu de l'exécutable à lancer                  |
+| `app`                | string? | `path` ou `app` | Application installée, par son nom (voir ci-dessous)    |
 | `arguments`          | string? | non    | Arguments de ligne de commande. Une liste de chaînes est aussi acceptée : elle devient une seule ligne de commande, indiquée dans un second bloc texte |
 | `workingDirectory`   | string? | non    | Répertoire de travail; par défaut, le répertoire de l'exécutable     |
 | `waitForWindowTitle` | string? | non    | Sous-chaîne, insensible à la casse, du titre de fenêtre à attendre. Si omis, attend la fenêtre principale du processus |
 | `timeoutMs`          | int     | non    | Attente maximale de la fenêtre. Défaut 15000; maximum 120000         |
 | `setAsTarget`        | bool    | non    | Lie le processus lancé comme cible de la session. true par défaut     |
+| `environment`        | object? | non    | Variables ajoutées à celles héritées ; une valeur `null` en retire une. Les résultats n'indiquent que les noms |
+| `alias`              | string? | non    | Nom de la nouvelle cible, pour `switch_target` : 1 à 32 lettres ASCII, chiffres, `_` ou `-`. Exige `setAsTarget` |
+
+Donner `path` et `app` ensemble, aucun des deux, un `app` vide, un `alias` mal
+formé ou un `alias` avec `setAsTarget=false` donne `invalid_arguments`, avant tout
+démarrage. De même pour un `environment` avec un nom vide, un nom contenant `=` ou
+NUL, une valeur contenant NUL, des noms qui ne diffèrent que par la casse, plus de
+64 entrées ou plus de 32 768 caractères. `environment` est refusé
+(`policy_denied`) quand `WINSIGHT_ALLOWED_EXECUTABLES` est définie, et donne
+`environment_unsupported` pour une application empaquetée.
+
+**Par nom.** `app` est comparé sans tenir compte de la casse, dans cet ordre :
+l'appId (AUMID), le nom affiché, puis le nom du fichier exécutable, avec ou sans
+`.exe`. Ce dernier ne vise que les entrées qui démarrent le programme lui-même :
+un raccourci sans argument, ou une entrée empaquetée dont le manifeste nomme ce
+fichier. Un nom partiel ne démarre jamais rien. Une entrée qui lance un programme
+avec des arguments se démarre par son appId ou son nom affiché ; ses arguments
+viennent en premier, puis `arguments`. Une application empaquetée est activée ;
+`workingDirectory` ne s'y applique pas, et elle est refusée tant que
+`WINSIGHT_ALLOWED_EXECUTABLES` est définie.
+
+| `code` | Signification |
+| ------ | ------------- |
+| `app_not_found` | Aucune correspondance. `data.candidates` `[{name, appId, arguments?}]`, 10 au plus, et `data.installedCount`. |
+| `app_ambiguous` | Plusieurs applications correspondent ; mêmes champs. |
+| `app_not_launchable` | L'entrée ouvre un document, une console ou une adresse (`name`, `appId`). |
+| `app_catalog_unavailable` | La liste des applications installées est illisible : utiliser `path`. |
+| `activation_unconfirmed` | L'activation n'a pas répondu en 30 s ; l'application peut encore démarrer. Ne pas rappeler `launch_app` tout de suite, vérifier avec `list_windows`. |
+
+Les candidats ne listent que des entrées que `launch_app` accepterait. Rappelez
+avec l'`appId` exact de l'une d'elles.
+
+Un succès par nom ajoute `application` `{name, appId, arguments?}`. `processId`
+est le propriétaire de la fenêtre ; `appProcessId` est donné quand le processus
+activé est un autre.
+
+**Hôte de fenêtres partagé.** Certaines applications empaquetées s'affichent dans
+une fenêtre d'`ApplicationFrameHost`, un seul processus pour plusieurs d'entre
+elles. La cible de session est alors la seule fenêtre lancée, `data.hint` demande
+`windowTitle` ou `windowHandle` pour les appels suivants, et
+[`close_app`](#close_app) ferme cette fenêtre, jamais l'hôte.
+
+**Activation d'une application empaquetée.** Une sortie non nulle du processus
+activé donne `exited_during_startup` avec `exitCode`. Après un code `0` (ou
+illisible), une nouvelle fenêtre est encore attendue : une fenêtre de
+l'application déjà ouverte est rendue au bout de 2 s, sinon l'attente dure jusqu'à
+`timeoutMs`, puis `exited_during_startup` avec `retryable: false` :
+l'application a pu passer la main, vérifier `list_windows` sans relancer tout de
+suite. Tant que le processus activé vit, une fenêtre d'un autre processus ouverte
+avant l'appel n'est jamais rendue : la réponse est `window_timeout` avec
+`data.candidates` `[{processId, windowHandle}]`.
+
+**Processus réutilisé.** `reusedRunningProcess: true` indique que la fenêtre
+rendue appartient à un processus qui tournait avant l'appel (pour un cadre, c'est
+l'application qu'il montre qui compte). Quand `environment` a été donné, `warning`
+dit que les variables ne l'ont peut-être pas atteint. `reusedRunningProcess` ne
+vaut jamais `false` : il est omis pour un processus nouveau et quand cela ne peut
+pas être établi.
 
 **Renvoie**: `OperationResult` qui enveloppe un `LaunchResult`:
 
@@ -524,7 +743,8 @@ que rien n'agisse sur la mauvaise application. La liste des exécutables
 autorisés et la liste de refus sont vérifiées avant l'aperçu en dry-run : un
 aperçu ne réussit donc jamais pour un lancement qui serait refusé ; ce refus
 commence par `policy_denied:`. Quand le processus lancé ou relayé est refusé par
-les listes de processus, `window.title` vaut `""` et `matchingProfiles` est omis.
+les listes de processus, `matchingProfiles` est omis et `window.title` vaut `""` ;
+après un lancement par nom (`app`), `window` est omis en entier.
 L'outil est annoncé comme destructif : un client peut demander confirmation avant
 de l'exécuter.
 
@@ -539,10 +759,11 @@ Chacun de ces échecs porte un `data.code` :
 | ------ | ----------------------- |
 | `executable_not_found` | aucun |
 | `start_failed` | aucun |
-| `exited_during_startup` | `processId`, `exitCode` |
-| `window_timeout` | `processId`, `stillRunning: true`, `retryable: false` : le processus est laissé en cours d'exécution, réutilisez `processId` au lieu de le relancer |
+| `exited_during_startup` | `processId`, `exitCode` (absent s'il est illisible), `retryable: false` sur certaines activations |
+| `window_timeout` | `processId`, `stillRunning: true`, `retryable: false`, parfois `candidates` : le processus est laissé en cours d'exécution, réutilisez `processId` au lieu de le relancer |
 
-Un processus qui quitte avec le code `0` avant d'afficher une fenêtre est traité
+Pour un lancement par exécutable (`path`, ou une entrée classique par nom), un
+processus qui quitte avec le code `0` avant d'afficher une fenêtre est traité
 comme un lanceur relais ou un alias d'exécution qui passe la main à un autre
 processus. Une nouvelle fenêtre n'est liée, avec `handedOffToProcessId`, que si
 elle peut être rattachée à l'application : son titre contient
@@ -575,7 +796,7 @@ une application de terminal qui a sa propre fenêtre pour les voir.
 
 ## `close_app`
 
-Ferme un processus par son id. Par défaut, cela demande un arrêt propre
+Ferme un processus, ou une seule fenêtre. Par défaut, cela demande un arrêt propre
 (`CloseMainWindow`) et attend jusqu'à `timeoutMs` (cinq secondes par défaut).
 Si l'application reste ouverte, l'appel échoue avec `still_running` et liste les
 fenêtres qui la retiennent peut-être. Terminez toute confirmation
@@ -583,17 +804,40 @@ d'enregistrement avant de réessayer. Seul `force=true` tue l'arborescence du
 processus ; une demande d'arrêt propre ne se transforme jamais en arrêt forcé.
 
 Fermer un processus est une action : le processus qui héberge le serveur est
-refusé (`own_host_protected`). Une fermeture réussie n'oublie que la cible par
-défaut de la session et les alias nommés liés à cet identifiant ; les autres
-cibles sont conservées.
+refusé (`own_host_protected`). La fermeture réussie d'un processus oublie la cible
+par défaut de la session et les alias nommés liés à cet identifiant, avec son
+historique d'étapes et les textes saisis ; les autres cibles sont conservées.
 
 **Paramètres**
 
 | Nom         | Type | Obligatoire | Description                                            |
 | ----------- | ---- | ------ | ------------------------------------------------------ |
-| `processId` | int  | oui    | Id du processus à fermer (issu de `launch_app` ou de `list_windows`) |
+| `processId` | int? | non    | Id du processus à fermer ; par défaut, la cible de session |
 | `force`     | bool | non    | Tue immédiatement l'arborescence du processus          |
 | `timeoutMs` | int  | non    | Délai d'un arrêt propre. 5000 par défaut ; de 1 à 30000 |
+| `windowHandle` | long? | non | Ferme uniquement cette fenêtre de premier niveau. Pas avec `force` (`invalid_arguments`) |
+
+**Une seule fenêtre.** Avec `windowHandle`, la fenêtre est invitée à se fermer et
+l'appel attend qu'elle quitte l'écran. Un succès vaut `{processId, windowHandle,
+closed: true, processExited}`, avec `hidden: true` quand l'application a masqué la
+fenêtre et tourne toujours sans elle. Une fenêtre qui reste donne `still_open`
+avec `blockingWindows`. Le handle est vérifié comme pour
+[`manage_window`](#manage_window). Les cibles sont abandonnées quand le processus
+s'est terminé. Fermer la fenêtre que `launch_app` a retenue comme cible (voir
+ci-dessous) efface aussi la cible par défaut ; les alias nommés sont alors
+conservés.
+
+**Hôtes partagés.** `ApplicationFrameHost` et `explorer` affichent les fenêtres de
+plusieurs applications ; ils ne sont donc jamais fermés en entier. Sans
+`windowHandle`, `close_app` ferme la fenêtre que `launch_app` a retenue comme
+cible ; sinon, et quel que soit `force`, il échoue avec `shared_host_process`
+(`data.suggestedArgs` donne `{processId, windowHandle}` quand une fenêtre est
+retenue). Quand la fenêtre retenue a déjà disparu, ou montre maintenant une autre
+application, la réponse est un succès avec `alreadyClosed: true`, rien n'est
+envoyé et la cible par défaut est effacée. Tant qu'une liste de refus est définie,
+un cadre n'est fermé que si ce qu'il montre est lisible et permis : une
+application refusée donne `policy_denied`, un contenu illisible
+`frame_content_unknown` (restaurer d'abord une fenêtre réduite).
 
 **Renvoie**: `OperationResult` dont `data` indique `processId` et si le
 processus a été tué de force; un processus déjà terminé est signalé comme un
@@ -661,7 +905,9 @@ info-bulles) sont ainsi découvrables, et pas seulement atteignables.
 mode bureau entier (sans `processId`), tout processus autre que la cible de la
 session reçoit `title: ""` et `titleWithheld: true`, y compris quand aucune
 cible n'est définie, car les titres du bureau peuvent révéler des documents,
-des conversations et des onglets de navigateur sans rapport. Chaque entrée porte
+des conversations et des onglets de navigateur sans rapport. Sur un hôte de
+fenêtres partagé retenu par `launch_app`, les autres cadres sont masqués aussi.
+Chaque entrée porte
 `titleWithheld`. Découvrez les cibles par `processName`, `className` et bornes,
 ou passez `includeTitles=true` quand un titre est nécessaire. Le mode par
 processus (`processId` défini) est inchangé et renvoie toujours les titres
@@ -910,6 +1156,31 @@ et clique dessus.
 | `index`        | int?    | non          | Choisit parmi plusieurs correspondances            |
 | `windowTitle`  | string? | non          | Limite aux fenêtres dont le titre contient ce texte |
 | `clickStyle`   | string? | non          | `single` (défaut), `double` ou `right`             |
+| `backgroundOnly` | bool  | non         | N'agit que par UI Automation (voir ci-dessous). false par défaut |
+
+**Agir en arrière-plan** - `click_element`, `type_text` et `select_item`
+acceptent `backgroundOnly=true` : l'action passe par les patterns UI Automation,
+sans focus, souris ni clavier, et aucune fenêtre n'est mise au premier plan. Elle
+s'exécute quand une personne est active (`WINSIGHT_YIELD_TO_USER_MS` n'est pas
+appliquée) ; les listes de processus, la protection de l'hôte, la simulation,
+l'interrupteur d'arrêt et `session_locked` s'appliquent toujours. Quand aucun
+pattern ne peut le faire, la réponse est `background_unsupported` (`retryable:
+false`), aucune saisie de pointeur ou de clavier n'est envoyée, et il n'y a pas de
+repli. Un succès porte `data.background: true`.
+
+- `click_element` essaie Invoke, Toggle, SelectionItem, puis ExpandCollapse. Un
+  double clic ou un clic droit est refusé.
+- `type_text` exige un pattern Value inscriptible. Un champ de mot de passe et un
+  élément dans WebView2 sont refusés ; `focusWindow` ou `allowWebView2Input` avec
+  lui donne `invalid_arguments`.
+- `select_item` cherche les éléments comme d'habitude. Une liste déroulante qui ne
+  se ferme que par un vrai clic (WinForms éditable) est refusée, comme un
+  conteneur ou un élément sans le pattern nécessaire ; une liste déroulante a pu
+  être ouverte puis refermée.
+
+`act_verified` et `run_verified_steps` l'acceptent aussi (voir le
+[contrôle vérifié](verified-control.md)) ; `run_steps` et les autres outils de
+saisie, non.
 
 **Ordre de résolution** (`single`): motif Invoke → motif Toggle → clic de
 souris au centre. `double` et `right` sont toujours des actions physiques de la
@@ -926,8 +1197,10 @@ pointeur puis après la pause, et le pointeur est relu juste avant l'appui.
 Refus : `point_occluded` (`data` : `occluderHandle`, `occluderProcessId`,
 `occluderProcessName` ; le conseil désigne un dialogue modal quand la fenêtre de
 l'élément est désactivée), `element_has_no_bounds` et `point_off_desktop`.
-Invoke et Toggle ne sont pas contrôlés : ils fonctionnent toujours sur une
-fenêtre couverte ou réduite. Les actions `right_click`, `double_click` et
+Invoke et Toggle ne sont pas contrôlés de cette façon : ils fonctionnent
+toujours sur une fenêtre couverte ou réduite (sauf une application empaquetée
+réduite quand une liste de refus est définie, voir
+[Garde-fous du propriétaire](#garde-fous-du-propriétaire--liste-de-refus-hôte-du-serveur-interrupteur-darrêt)). Les actions `right_click`, `double_click` et
 `drag_to` de `act_verified` suivent la même règle.
 
 **Renvoie**: `OperationResult`:
@@ -967,7 +1240,7 @@ masquée pour que le clic l'atteigne.
 | `allowOutOfWindow` | bool   | non    | Avec `coordinateSpace=screen`, autorise des points hors des limites de la fenêtre cible. Défaut false. |
 | `focusWindow`     | bool    | non    | Amène la fenêtre cible au premier plan et vérifie qu'elle détient le premier plan avant la validation du point. Défaut false. |
 | `settleMs`        | int?    | non    | Millisecondes pendant lesquelles le pointeur reste sur le point avant l'appui, de 0 à 2000. Défaut 150. |
-| `captureId`       | string? | non    | `captureId` d'une capture `capture_screenshot` réduite ou recadrée: `x,y` sont alors des pixels de cette image |
+| `captureId`       | string? | non    | `captureId` d'une capture `capture_screenshot` réduite ou recadrée, ou d'`observe_desktop` : `x,y` sont alors des pixels de cette image |
 
 **Pixels d'une capture allégée**: avec `captureId`, le serveur convertit `x,y`
 (le centre de ce pixel d'image) en coordonnées de fenêtre et envoie l'entrée à
@@ -978,7 +1251,26 @@ la fenêtre capturée, même si elle s'est déplacée. Refusé, sans rien envoye
 captures sont conservées, par serveur); `capture_stale` quand la capture ne
 décrit plus la cible, avec `data.reason` `window_closed`, `process_changed`,
 `window_resized` ou `window_title` (`windowTitle` fourni et ne correspondant pas
-à la fenêtre capturée). Les deux portent `data.code` et `data.captureId`.
+à la fenêtre capturée). Les deux portent `data.code` et `data.captureId`. Quand
+la seule différence est le `processId` de l'appel, `data.processId` donne le
+propriétaire : passez-le avec le même `captureId`.
+
+Un `captureId` d'[`observe_desktop`](#observe_desktop) fonctionne de la même
+façon, avec un refus de plus, `capture_point_unowned`, rien n'étant envoyé :
+
+- un pixel d'une fenêtre d'un autre processus : `data.processId` le nomme,
+  passez-le avec le même `captureId` ;
+- une fenêtre qui pouvait être montrée mais n'a donné aucun pixel (elle ne répond
+  pas ou ne peut pas être imprimée) : `data.processId` et
+  `data.retryable: true`. Attendez puis rappelez `observe_desktop`, ou faites
+  `set_target` sur ce processus et utilisez `capture_screenshot` avec
+  `captureSource="screen"` ;
+- une fenêtre que Windows étire, qui n'est jamais composée : `data.processId` et
+  `data.retryable: false`. Faites `set_target` sur ce processus, utilisez
+  `capture_screenshot` avec `captureSource="screen"` sur la fenêtre, puis passez
+  `x,y` de cette image (avec son `captureId` quand elle en rend un) ;
+- une fenêtre masquée ou aucune fenêtre : faites `set_target` sur le processus
+  visé et rappelez `observe_desktop`.
 
 `coordinateSpace=window` interprète `x,y` dans l'espace de coordonnées de la
 fenêtre cible, avec la **même origine qu'une capture d'écran de la fenêtre
@@ -1084,6 +1376,7 @@ Localise un élément et y écrit du texte. Mêmes paramètres de localisateur q
 | `text` | string | oui    | Texte à envoyer  |
 | `focusWindow` | bool | non | Amène la fenêtre de premier niveau correspondante au premier plan avant d'écrire; échoue si `GetForegroundWindow` ne correspond pas |
 | `allowWebView2Input` | bool | non | Écrit même quand l'élément se trouve dans une surface WebView2 (défaut false) |
+| `backgroundOnly` | bool | non | Écrit la valeur sans focus ni clavier (voir [`click_element`](#click_element)) |
 
 **Ordre de résolution**: motif Value (s'il est modifiable) → focus +
 keyboard.Type.
@@ -1275,6 +1568,9 @@ exactement l'un des paramètres suivants:
 | `itemNameContains` | string? | Sous-chaîne du nom, insensible à la casse            |
 | `itemNamePattern`  | string? | Expression régulière .NET à laquelle le nom doit correspondre (évaluation plafonnée à 250 ms) |
 
+`backgroundOnly=true` sélectionne sans focus ni saisie (voir
+[`click_element`](#click_element)).
+
 La sélection par sous-chaîne et par motif résiste aux noms qui portent des
 données vivantes, comme une ligne d'arborescence nommée
 `lab-c, protocol SFTP, state Reachable (1 ms) · 13:03:33` dont l'horloge change
@@ -1372,6 +1668,12 @@ pas recevoir d'entrée (liste de refus, listes d'autorisation, hôte du serveur)
 quand le propriétaire de cette fenêtre est illisible alors qu'une liste de
 processus est définie. Le refus porte le `data.code` correspondant.
 
+L'interrupteur d'arrêt est lu avant chaque déplacement et avant le relâchement :
+un glisser arrêté répond `stopped_by_user` (non réessayable). Juste avant le
+relâchement, le propriétaire de la fenêtre sous le pointeur est revérifié
+(`point_occluded`, ou le refus du destinataire avec `allowOutOfWindow`). Dans les
+deux cas, le bouton est relâché au point de départ : rien n'est déposé.
+
 Le bouton n'est enfoncé qu'après l'arrivée du pointeur sur la source et un
 nouveau contrôle de celle-ci ; sinon rien n'est enfoncé (`cursor_moved`,
 `move_not_applied` ou `point_occluded`).
@@ -1429,16 +1731,33 @@ champ du nom de fichier, quand il est lisible).
 
 ## `manage_window`
 
-Déplace, redimensionne, agrandit, réduit ou restaure une fenêtre de premier
-niveau du processus cible: la fenêtre principale par défaut, ou la première
-fenêtre dont le titre contient `windowTitle`.
+Déplace, redimensionne, agrandit, réduit, restaure ou active une fenêtre de
+premier niveau du processus cible : la fenêtre principale par défaut, la première
+fenêtre dont le titre contient `windowTitle`, ou `windowHandle`.
 
 | Nom | Type | Description |
 | ---- | ---- | ----------- |
-| `action` | string | `move`, `resize`, `set_bounds`, `maximize`, `minimize` ou `restore` |
+| `action` | string | `move`, `resize`, `set_bounds`, `maximize`, `minimize`, `restore` ou `activate` |
 | `x`, `y` | int? | Position du cadre extérieur en pixels d'écran, pour `move` et `set_bounds` |
 | `width`, `height` | int? | Taille du cadre extérieur en pixels, pour `resize` et `set_bounds` |
 | `windowTitle` | string? | Agit sur cette fenêtre au lieu de la fenêtre principale |
+| `windowHandle` | long? | Agit sur cette fenêtre du processus. Pas avec `windowTitle` (`invalid_arguments`) |
+
+`activate` met la fenêtre au premier plan, en la restaurant si elle est réduite,
+et répond l'état de la fenêtre avec `foreground: true` ; comme toute saisie, elle
+s'efface devant la personne et respecte le verrouillage et l'interrupteur d'arrêt.
+
+Un handle mort, caché ou qui n'est pas de premier niveau donne
+`window_not_found` ; une fenêtre d'un autre processus donne
+`window_not_in_process` avec `data.ownerProcessId`. Sans `processId` ni cible de
+session, le handle donne le processus.
+
+Tant qu'une liste de refus est définie, chaque action sauf `minimize` vérifie une
+application empaquetée une fois à l'écran : une application refusée est réduite à
+nouveau et la réponse est `policy_denied`. Quand son contenu est illisible, la
+réponse est `frame_content_unknown` et dit que l'action a été appliquée. Une
+action qui échoue après avoir restauré la fenêtre est vérifiée aussi : une
+application refusée est réduite à nouveau, sinon l'échec d'origine est répondu.
 
 Déplacer ou redimensionner une fenêtre agrandie ou réduite la restaure d'abord.
 `restore` revient toujours aux limites normales, même depuis une réduction qui a
@@ -1768,6 +2087,12 @@ coupée. Une étape refusée avec `user_active` porte `data: { code, humanIdleMs
 retryAfterMs, suggestedTool, suggestedArgs }` ; `session_locked` porte
 `data: { code, source }`.
 
+Avec une liste de refus ou d'autorisation, la politique est redemandée avant
+chaque étape, lectures et attentes comprises ; un refus termine le lot, quelle que
+soit la valeur de `stopOnError`. Les étapes `type` avec `focusWindow`,
+`key_chord`, `type_keys`, `click_point` et `scroll_point` la redemandent aussi une
+fois la fenêtre au premier plan.
+
 ## `replay_steps`
 
 Rejoue un artefact de `run_steps`. C'est une simulation par défaut:
@@ -1844,7 +2169,7 @@ noir.
 | `includeImage` | bool  | non         | Joint le PNG capturé en image intégrée (true par défaut). Passez false pour ne renvoyer que le chemin JSON. |
 | `mainWindow`  | bool   | non         | Capture la fenêtre principale du processus même quand un dialogue ou une surcouche la recouvre; ignoré avec `windowTitle` |
 | `captureSource` | string | non       | `window` (défaut, `PrintWindow` sur un HWND) ou `screen` (rectangle du bureau composé par DWM correspondant aux bornes de la fenêtre cible, faisant apparaître les menus, listes déroulantes et info-bulles flottants tout en conservant des coordonnées relatives à la fenêtre pour `click_point`) |
-| `allowOccluded` | bool | non         | Avec `captureSource="screen"`, autorise la capture même si une fenêtre d'un autre processus recouvre la cible (`false` par défaut). Les fenêtres réduites, masquées ou cachées restent refusées. |
+| `allowOccluded` | bool | non         | Avec `captureSource="screen"`, autorise la capture même si une fenêtre d'un autre processus recouvre la cible (`false` par défaut). Les fenêtres réduites, masquées ou cachées restent refusées. Refusé avec `policy_denied` tant qu'une liste de processus est définie. |
 | `scale`       | number | non         | Échelle de l'image, de 0.1 à 1 (défaut 1), réduction de haute qualité de l'image écrite et renvoyée |
 | `region`      | object | non         | `{ x, y, width, height }` en pixels de fenêtre, à l'intérieur de la fenêtre. Défaut: la fenêtre entière |
 
@@ -2608,7 +2933,13 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `foreground_rejects_synthetic_input` | Échecs d'entrée pointeur | Le déplacement n'a pas été appliqué et soit la sonde `SetCursorPos` a renvoyé `FALSE` avec `GetLastError() == 0`, soit le processus au premier plan figure dans `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` (par exemple VMware Workstation lorsqu'une VM allumée est affichée dans l'onglet actif; l'interface hôte VMware sans VM en cours dans l'onglet actif accepte les entrées synthétiques). |
 | `warning` (`foreground_may_reject_synthetic_input`) | `send_key_chord`, `type_keys`, repli clavier de `type_text` | Avertissement non bloquant joint aux résultats clavier réussis quand le processus au premier plan figure dans `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS`. |
 | `output_path_not_png` / `output_path_not_overwritten` | `capture_screenshot`, étape `screenshot` de `run_steps` | `outputPath` ne se termine pas par `.png`, ou désigne un fichier existant non vide qui n'est pas un PNG. Rien n'est capturé ni écrit. |
-| `capture_unknown` / `capture_stale` | `click_point`, `hover_point`, `scroll_point` avec `captureId` | L'identifiant de capture est inconnu ou expiré, ou la fenêtre, sa taille ou son processus ont changé. Recapturez. Rien n'est envoyé. |
+| `capture_unknown` / `capture_stale` | `click_point`, `hover_point`, `scroll_point` avec `captureId` | L'identifiant de capture est inconnu ou expiré, ou la fenêtre, sa taille ou son processus ont changé. Recapturez ; quand `data.processId` est donné, passez-le avec le même `captureId`. Rien n'est envoyé. |
+| `capture_point_unowned` | `click_point`, `hover_point`, `scroll_point` avec un `captureId` du bureau | Le pixel est uni, vide ou sur la fenêtre d'un autre processus. Voir [`click_point`](#click_point). Rien n'est envoyé. |
+| `background_unsupported` | `click_element`, `type_text`, `select_item`, `act_verified`, `run_verified_steps` avec `backgroundOnly` | Aucun pattern UI Automation ne peut le faire. Non réessayable. Rappeler sans `backgroundOnly`. |
+| `shared_host_process` | `close_app` | Le processus affiche les fenêtres d'autres applications : en fermer une avec `windowHandle`. |
+| `frame_content_unknown` | Outils de saisie, `manage_window`, `close_app`, `act_verified` | Avec une liste de refus, l'application montrée par une fenêtre de l'hôte de cadres est illisible. Restaurer la fenêtre si elle est réduite, observer, puis réessayer. |
+| `target_process_replaced` | Outils qui utilisent la cible de session | Son processus s'est terminé et l'identifiant appartient à un autre. Appeler `set_target`. |
+| `window_not_found` / `window_not_in_process` | `manage_window`, `close_app` avec `windowHandle` | Le handle n'est pas une fenêtre de premier niveau visible, ou appartient à `data.ownerProcessId`. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` capture le rectangle du bureau composé par DWM aux bornes de la fenêtre cible (incluant popups, menus et info-bulles flottants avec coordonnées relatives à la fenêtre); refusé si la fenêtre n'est pas visible ou est recouverte par un autre processus sauf avec `allowOccluded=true`. `ScreenshotResult.captureSource` indique le mode utilisé. Seul le cadre étendu DWM est copié (les bandes de bordure de redimensionnement restent transparentes; l'image garde la taille du rectangle de la fenêtre), avec repli sur le rectangle complet quand le cadre est indisponible. |
 | `warning` (`region_uniform`) | `capture_screenshot`, `capture_scene`, `read_text_visually` | Présent quand la zone capturée ou lue est d'une seule couleur (échantillonnage): vérifiez l'application (session périmée ou déconnectée) avant de conclure que rien n'est affiché. Une fenêtre légitimement vide le déclenche aussi. Joint par `" | "` quand un autre avertissement s'applique. |
 | `warning` (`ocr_language_fallback`), `requestedLanguage` | `read_text_visually` | La langue OCR demandée n'était pas installée et un reconnaisseur de la même écriture a été utilisé; `language` est celui qui a servi. |
@@ -2618,18 +2949,18 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `sessionLockSource` | `get_user_activity` | Indique la méthode ayant produit `sessionLocked`: `wts`, `input_desktop` ou `unknown`. |
 | `inputHookWarning` | `get_user_activity` (`diagnostics`) | Présent quand `WINSIGHT_INPUT_HOOK=1` n'a pas pu s'installer, s'est bloqué ou a été retiré silencieusement par Windows (`LowLevelHooksTimeout`), accompagné de `inputHookActive=false`. |
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Filtre anti-jiggler optionnel (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, `15` px par défaut, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, `25`% par défaut): les petits déplacements souris réguliers ne réinitialisent pas `humanIdleMs` et la période apprise est conservée après les interruptions Winsight ou humaines. Un échantillonneur léger en arrière-plan (`WINSIGHT_ACTIVITY_SAMPLE_MS`, `250` ms par défaut, `0` désactive) alimente le détecteur et `recentInputs` entre les appels d'outils. |
-| `policy_denied` | Tout outil lié à un processus, `launch_app` | La liste de refus ou une liste d'autorisation refuse le processus ou l'exécutable, ou `allowOccluded=true` avec `captureSource="screen"` alors qu'une liste de refus est définie. Ne pas contourner. |
+| `policy_denied` | Tout outil lié à un processus, `launch_app` | La liste de refus ou une liste d'autorisation refuse le processus ou l'exécutable, ou `allowOccluded=true` avec `captureSource="screen"` alors qu'une liste de processus est définie. Ne pas contourner. |
 | `own_host_protected` | Tout outil qui agit sur un processus | La cible héberge ce serveur. `WINSIGHT_ALLOW_OWN_HOST` lève le refus. |
 | `stopped_by_user` | Toute action | La personne a arrêté Winsight. Quand l'action est refusée avant de commencer, `data` vaut `{ code, source, retryable, stoppedSinceUtc? }`. Ne pas réessayer. |
 | `target_disabled` | `act_verified`, lots vérifiés | La cible est désactivée et par ailleurs inchangée ; statut `stale`, rien d'envoyé. |
 | `process_exited` | `act_verified`, lots vérifiés | Le processus s'est terminé après l'action : `dispatched_unconfirmed` avec `evidence: { processExited, exitCode?, exception? }`, sauf `window_closed` avec le code de sortie `0`, qui est `verified`. |
 | `window_renamed` | `act_verified` `absent`, lots vérifiés | La fenêtre désignée par l'attente existe encore sous un autre titre : l'absence n'est pas prouvée. |
-| `expect_window_not_observed` | `act_verified`, lots vérifiés | `window_closed` ou `absent` désigne une fenêtre absente de l'observation : `blocked`, rien d'envoyé, `data.windows` liste les titres. |
+| `expect_window_not_observed` | `act_verified`, lots vérifiés | `window_closed`, `absent` ou `any_change` désigne une fenêtre absente de l'observation : `blocked`, rien d'envoyé, `data.windows` liste les titres. |
 | `target_gone` | `act_verified` (preuve) | L'élément agi est illisible après l'action quand l'attente omet `locator`. |
 | `step_target_ambiguous` / `step_target_not_found` / `scene_incomplete` | `run_verified_steps`, `run_app_profile` | La cible de l'étape désigne plusieurs éléments, aucun, ou la recherche a été tronquée (`truncationReason`). Rien d'envoyé pour cette étape. |
 | `expected_contains_typed_text` | `save_verified_history_as_profile` (`data.skippedSteps`) | Une étape a été écartée parce que l'enregistrer écrirait un texte saisi dans le profil. |
 | `session_locked` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Refuse les entrées UI tant que `sessionLocked` vaut `true`; les outils en lecture seule restent disponibles. Quand un outil est refusé avant d'agir, `data` vaut `{ code, source }`. |
-| `user_active` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Une personne a utilisé le bureau plus récemment que `WINSIGHT_YIELD_TO_USER_MS`. Les actions `backgroundOnly=true` en sont exemptées. Quand un outil est refusé avant d'agir, `data` vaut `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` valant `wait_for_user_idle`. |
+| `user_active` | Tous les outils d'entrée, `act_verified`, `run_steps`, `run_verified_steps` | Une personne a utilisé le bureau plus récemment que `WINSIGHT_YIELD_TO_USER_MS`. Les actions `backgroundOnly=true` en sont exemptées (`act_verified`, `run_verified_steps`, `click_element`, `type_text`, `select_item`). Quand un outil est refusé avant d'agir, `data` vaut `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` valant `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Présent lorsqu'un lanceur relais ou alias d'exécution quitte avec le code `0` et passe la main à une nouvelle fenêtre de premier niveau dans un autre processus. |
 | `handoff_unconfirmed` | `launch_app` | Le processus démarré a quitté avec le code `0` et aucune nouvelle fenêtre n'a pu être rattachée à l'application. Ne relancez pas : choisissez un processus de `candidates` avec `set_target`. |
 

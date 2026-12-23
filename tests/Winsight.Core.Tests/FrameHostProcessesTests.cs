@@ -36,4 +36,12 @@ public sealed class FrameHostProcessesTests
 
         FrameHostProcesses.Hosted(Frame, () => top, handle => children[handle]).Should().Equal(App);
     }
+
+    [Fact]
+    public void A_frame_does_not_show_the_core_windows_of_its_own_process()
+    {
+        FrameWindow[] children = [new(3, Frame, CoreWindow), new(4, App, CoreWindow), new(5, 30, "Edit")];
+
+        FrameHostProcesses.HostedIn(1, _ => Frame, _ => children).Should().Equal(App);
+    }
 }

@@ -2,17 +2,26 @@
 
 *[English version](README.md)*
 
-> Un framework de test natif Windows pour les agents IA.
+> Permettre à un agent IA de voir et de piloter un ordinateur Windows, et d'y tester des applications.
 
 Winsight est un serveur et un SDK [Model Context Protocol](https://modelcontextprotocol.io)
-qui permet aux agents IA (Claude Code, Cursor, Windsurf, agents sur mesure)
-d'inspecter, de piloter et de vérifier par assertions des applications de bureau
-Windows en cours de développement, au-delà de ce que permet UI Automation seul.
+qui permet aux agents IA (Claude Code, Cursor, Windsurf, agents sur mesure) de
+voir et de piloter un ordinateur Windows, au-delà de ce que permet UI Automation
+seul. Il a deux usages :
+
+- **travailler dans n'importe quelle application de bureau** : voir les écrans et
+  leurs fenêtres, démarrer un programme installé par son nom, lire et agir ;
+- **tester une application en cours de développement** : état managé, compteurs
+  et événements d'exécution, régression visuelle.
+
+Limites : depuis une session normale, les programmes lancés en administrateur sont
+hors d'atteinte, comme l'écran de verrouillage et les invites UAC, et un programme
+qui n'expose aucun arbre d'accessibilité se pilote par son image et par OCR.
 
 ## Démarrer en 60 secondes
 
-**Recommandé:** téléchargez `Winsight-Setup-0.8.3-win-x64.exe` depuis
-[v0.8.3](https://github.com/VBlackJack/winsight/releases/tag/v0.8.3) et suivez
+**Recommandé:** téléchargez `Winsight-Setup-0.9.0-win-x64.exe` depuis
+[v0.9.0](https://github.com/VBlackJack/winsight/releases/tag/v0.9.0) et suivez
 l'assistant. Sélectionnez **Codex, Claude Desktop, Claude Code et/ou Gemini CLI**,
 puis redémarrez-les. Aucune commande en terminal ni aucune installation de .NET
 n'est nécessaire. Les clients eux-mêmes doivent déjà être installés. Lors d'une
@@ -21,14 +30,14 @@ d'exécution. Redémarrez ensuite les applications clientes qui les ont lancés.
 l'installation signale encore un fichier utilisé, fermez ces applications et
 choisissez **Recommencer**. Consultez le [guide d'installation](docs/installation.html).
 
-Pour la version portable Windows x64, téléchargez `winsight-0.8.3-win-x64.zip` et
-`SHA256SUMS.txt` depuis [v0.8.3](https://github.com/VBlackJack/winsight/releases/tag/v0.8.3).
+Pour la version portable Windows x64, téléchargez `winsight-0.9.0-win-x64.zip` et
+`SHA256SUMS.txt` depuis [v0.9.0](https://github.com/VBlackJack/winsight/releases/tag/v0.9.0).
 Vérifiez l'archive avec `Get-FileHash -Algorithm SHA256`, extrayez-la, puis
 déclarez le chemin absolu de `winsight-mcp.exe` comme commande stdio de votre
 client MCP. L'archive inclut le runtime .NET; aucune installation de SDK n'est
 requise. Les poids des modèles de vision et les identifiants d'API se
 configurent séparément. Consultez les
-[notes de version](docs/fr/release-notes/v0.8.3.md) pour la configuration et les
+[notes de version](docs/fr/release-notes/v0.9.0.md) pour la configuration et les
 limites de validation.
 
 Pour compiler depuis les sources:
@@ -37,7 +46,7 @@ Pour compiler depuis les sources:
 git clone https://github.com/VBlackJack/winsight.git
 cd winsight
 dotnet build -c Release
-.\tools\smoke-mcp.ps1                  # confirms the server speaks MCP and lists 71 tools (count derived from the sources)
+.\tools\smoke-mcp.ps1                  # confirms the server speaks MCP and lists 72 tools (count derived from the sources)
 ```
 
 Ensuite, dans Claude Code, le fichier `.mcp.json` à la racine du dépôt déclare
@@ -249,7 +258,7 @@ verrouille le fichier et peut bloquer `dotnet build`.
 | Windsurf    | `~/.codeium/windsurf/mcp_config.json`                    |
 
 Après la déclaration, lancez `/mcp` dans Claude Code pour confirmer que le
-serveur `winsight` est connecté et liste les 71 outils (définir `WINSIGHT_TOOL_PROFILE=compact` pour un jeu réduit de 33 outils autonomes).
+serveur `winsight` est connecté et liste les 72 outils (définir `WINSIGHT_TOOL_PROFILE=compact` pour un jeu réduit de 33 outils autonomes).
 Après une recompilation de Winsight, redémarrez la session client: une session
 conserve le processus serveur, et la liste d'outils, avec lesquels elle a
 démarré. `get_winsight_guide` indique la version compilée qu'exécute une
@@ -320,17 +329,20 @@ toujours prioritaire.
 Pour les agents IA, privilégiez d'abord les outils vérifiés et ne revenez aux
 primitives qu'en cas de besoin:
 
-1. `launch_app`, ou `list_windows` puis `set_target`.
-2. `observe_scene` pour obtenir des références de cible à durée de vie limitée,
-   les fenêtres, les états et les actions prises en charge; `capture_scene` quand
-   la disposition compte.
-3. `act_verified` avec une postcondition explicite, avec `dryRun=true` pour
+1. Quand la cible est inconnue, `observe_desktop` pour voir les écrans et leurs
+   fenêtres.
+2. `launch_app`, par `path` ou par le nom d'une application installée avec `app`
+   (il définit la cible de session), ou `list_windows` puis `set_target`.
+3. `observe_scene` pour obtenir des références de cible à durée de vie limitée,
+   les fenêtres, les états et les actions prises en charge; `format="compact"`
+   pour lire une fenêtre entière; `capture_scene` quand la disposition compte.
+4. `act_verified` avec une postcondition explicite, avec `dryRun=true` pour
    prévisualiser, puis avec `dryRun=false`.
-4. Observez de nouveau après chaque envoi, et ne répétez jamais à l'aveugle une
+5. Observez de nouveau après chaque envoi, et ne répétez jamais à l'aveugle une
    action `dispatched_unconfirmed`.
-5. `run_verified_steps` pour un formulaire ou un assistant. Après un lot annulé
+6. `run_verified_steps` pour un formulaire ou un assistant. Après un lot annulé
    ou perdu, lisez `memory.lastBatch` dans `get_agent_state` avant de le relancer.
-6. `save_app_profile` et `run_app_profile` pour un parcours à réutiliser.
+7. `save_app_profile` et `run_app_profile` pour un parcours à réutiliser.
 
 Pour écrire plutôt un scénario, utilisez `observe`, `plan_steps`, puis
 `run_steps` avec `dryRun=true` avant `dryRun=false`, et `repair_locator` quand un
@@ -386,6 +398,7 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 | Outil                         | Rôle                                                   |
 | ----------------------------- | ------------------------------------------------------ |
 | `set_target` / `switch_target` / `get_target` / `clear_target` | Définir (avec un alias facultatif), changer, lire ou effacer le processus par défaut de la session, pour que les outils liés à un processus puissent omettre `processId` |
+| `observe_desktop`             | Voir tous les écrans et leurs fenêtres, avec en option une image d'un écran dont les pixels sont cliquables; les autres fenêtres sont unies et leurs titres masqués sauf demande |
 | `observe`                     | Orientation en un appel: fenêtres, éléments actionnables, localisateurs recommandés, actions probables, mémoire, capture d'écran facultative |
 | `plan_steps`                  | Ébaucher un plan `run_steps` prudent à partir d'un objectif en langage naturel |
 | `repair_locator`              | Classer des localisateurs de remplacement à partir de l'interface courante et de la mémoire de session |
@@ -397,7 +410,7 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 | `get_agent_state`             | Contexte compact: cible, garde-fous, mémoire, dernier échec et recettes intégrées |
 | `get_session_memory` / `clear_session_memory` | Inspecter ou réinitialiser les localisateurs observés, les échecs récents réparables et le journal du dernier lot |
 | `get_winsight_guide`          | Mode opératoire intégré pour la boucle recommandée et la politique de réparation, plus la version compilée en cours et ses outils déclarés |
-| `observe_scene`               | Observation à durée de vie limitée avec des références de cible `eN`, fenêtres, focus, états et actions prises en charge |
+| `observe_scene`               | Observation à durée de vie limitée avec des références de cible `eN`, fenêtres, focus, états et actions prises en charge; `format="compact"` lit une fenêtre entière en lignes courtes |
 | `act_verified`                | Agir une fois sur une référence `observe_scene` et vérifier une postcondition explicite |
 | `run_verified_steps`          | Exécuter de 1 à 20 étapes vérifiées en un appel, chacune sur une nouvelle observation; s'arrête à la première étape non vérifiée |
 | `capture_scene`               | Capturer une fenêtre d'une observation, annotée avec ses références `eN` |
@@ -405,16 +418,16 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 | `locate_scene_target`         | Repli sur la vision qui ajoute une cible localisée à une nouvelle observation |
 | `save_app_profile` / `run_app_profile` / `list_app_profiles` / `delete_app_profile` | Enregistrer, exécuter, lister ou supprimer une recette liée à la version et au SHA256 de l'exécutable |
 | `save_verified_history_as_profile` | Transformer les actions vérifiées de la session en une telle recette |
-| `launch_app`                  | Démarrer une application et attendre que sa fenêtre soit prête (renvoie un descripteur classé) |
-| `close_app`                   | Demander une fermeture propre, ou forcer explicitement l'arrêt |
+| `launch_app`                  | Démarrer une application, par son chemin ou par son nom d'application installée, et attendre que sa fenêtre soit prête (renvoie un descripteur classé) |
+| `close_app`                   | Demander la fermeture propre d'un processus ou d'une seule fenêtre, ou forcer explicitement l'arrêt |
 | `list_windows`                | Énumérer les fenêtres de premier niveau (classées; par processus, fait apparaître dialogues, popups et menus) |
 | `inspect_ui_tree`             | Renvoyer l'arbre UIA d'un processus (filtrable, avec valeurs) |
 | `describe_ui`                 | Lister les éléments actionnables d'une fenêtre avec des localisateurs prêts à l'emploi ("que puis-je faire ici?") |
 | `snapshot_ui` / `diff_ui`     | Capturer une référence de l'interface et indiquer ce qu'une action a modifié (fenêtres, éléments, valeurs des champs) |
-| `click_element`               | Cliquer sur un élément localisé (simple/double/droit, localisateurs stricts) |
+| `click_element`               | Cliquer sur un élément localisé (simple/double/droit, localisateurs stricts); `backgroundOnly=true` n'agit que par UI Automation |
 | `click_point`                 | Cliquer sur une coordonnée relative à la fenêtre ou une coordonnée d'écran bornée (agit sur un point ancré visuellement); le pointeur se stabilise avant l'appui, et `focusWindow` met d'abord la cible au premier plan |
 | `diagnose_pointer`            | Essayer quatre façons de déplacer le pointeur vers un point, sans cliquer, pour comprendre pourquoi un clic est refusé |
-| `type_text`                   | Saisir dans un élément localisé (refuse les cibles WebView2) |
+| `type_text`                   | Saisir dans un élément localisé (refuse les cibles WebView2); `backgroundOnly=true` écrit la valeur sans le clavier |
 | `send_key_chord`              | Donner le focus à une fenêtre et envoyer une combinaison de touches avec codes de balayage et indicateurs de touches étendues |
 | `get_focused_element`         | Indiquer l'élément qui détient le focus clavier, et s'il se trouve dans WebView2 |
 | `get_user_activity`           | Indiquer si une personne utilise le bureau: temps écoulé depuis la dernière saisie humaine (hors saisies de Winsight), fenêtre de premier plan, session verrouillée |
@@ -425,10 +438,10 @@ consultez [l'évaluation des modèles](docs/fr/model-evaluation.md)
 | `wait_for_visual_change` / `wait_for_visual_stable` | Attendre qu'une fenêtre ou une zone change d'aspect, ou cesse de changer, au lieu d'une pause fixe |
 | `read_text_visually`          | Lire le texte affiché par une fenêtre avec le moteur OCR hors ligne de Windows, avec des rectangles en coordonnées de fenêtre |
 | `hover_element`               | Survoler un élément et capturer/vérifier sa fenêtre d'infobulle (ou repli sur HelpText) |
-| `select_item`                 | Sélectionner un élément par nom exact, sous-chaîne ou motif dans un ComboBox/ListBox/Tab/Tree |
+| `select_item`                 | Sélectionner un élément par nom exact, sous-chaîne ou motif dans un ComboBox/ListBox/Tab/Tree; `backgroundOnly=true` laisse le focus où il est |
 | `select_file_dialog`          | Saisir un chemin dans une boîte de dialogue Windows ouverte (Ouvrir, Enregistrer ou dossier) et la valider |
 | `drag`                        | Glisser entre des éléments ou des points, au rythme du glisser-déposer OLE |
-| `manage_window`               | Déplacer, redimensionner, agrandir, réduire ou restaurer une fenêtre |
+| `manage_window`               | Déplacer, redimensionner, agrandir, réduire, restaurer ou activer une fenêtre |
 | `get_element_state`           | Lire l'état d'un élément (valeur, bascule, sélection, focus) |
 | `wait_for_element`            | Attendre qu'un élément existe, disparaisse, soit activé ou visible, que sa valeur ou son nom corresponde, qu'un nombre d'enfants soit atteint, ou que son état soit stable |
 | `wait_any`                    | Attendre que la première de 1 à 10 conditions soit remplie (élément, valeur, fenêtre, texte OCR ou changement visuel) |
@@ -456,7 +469,8 @@ Winsight est un **outil de développement pour la machine sur laquelle il
 s'exécute**. Par conception, il accorde à l'agent connecté de larges capacités
 sur cette session de bureau:
 
-- `launch_app` démarre un exécutable arbitraire; `close_app` met fin à une arborescence de processus.
+- `launch_app` démarre un exécutable ou une application installée arbitraire; `close_app` met fin à une arborescence de processus.
+- `observe_desktop` liste toutes les fenêtres du bureau; avec `includeOtherWindows=true` il renvoie leurs titres et les met en image.
 - `evaluate_javascript` exécute du JavaScript arbitraire dans une page WebView2 intégrée.
   Les outils CDP ne se connectent qu'aux ports signalés par `detect_webview2_endpoints`
   pour la cible de session autorisée ou un processus hôte explicite.
@@ -481,6 +495,7 @@ Ce que la personne devant la machine contrôle:
 
 - une liste de refus d'applications (`WINSIGHT_DENIED_PROCESS_NAMES`);
 - la protection de l'application qui héberge le serveur, active par défaut;
+- un verrou sur ce qu'`observe_desktop` peut montrer (`WINSIGHT_DESKTOP_CAPTURE`);
 - un interrupteur d'arrêt: "Arrêter Winsight" et "Reprendre Winsight" dans le
   menu Démarrer (avec l'installeur), ou `winsight-mcp --stop` et
   `winsight-mcp --resume` avec le chemin complet de `winsight-mcp.exe`.
@@ -506,10 +521,11 @@ Garde-fous facultatifs:
 | `WINSIGHT_ALLOWED_PROCESS_NAMES` | Liste d'autorisation, séparée par virgules ou points-virgules, des noms de processus que tout outil lié à un processus doit respecter |
 | `WINSIGHT_ALLOWED_EXECUTABLES` | Liste d'autorisation, séparée par virgules ou points-virgules, des chemins d'exécutables pour `launch_app` |
 | `WINSIGHT_DENIED_PROCESS_NAMES` | Noms de processus, séparés par virgules ou points-virgules, qui ne peuvent être ni lus, ni pilotés, ni lancés; l'emporte sur les listes d'autorisation. Vide par défaut |
+| `WINSIGHT_DESKTOP_CAPTURE` | Verrou d'`observe_desktop` : `masked` interdit les titres et les images des autres fenêtres, `off` interdit en plus toute image et tous les titres. Non définie, un appel peut demander les autres fenêtres |
 | `WINSIGHT_ALLOW_OWN_HOST` | `1`/`true`/`yes`/`on` autorise les actions sur l'application qui héberge le serveur (l'IDE, le terminal ou le client de discussion qui l'a démarré); refusées par défaut |
 | `WINSIGHT_DRY_RUN` | `1`/`true`/`yes` bloque les outils qui modifient l'état et les écritures de captures de `run_steps`, et renvoie ce qui aurait été exécuté |
 | `WINSIGHT_ALLOW_CLIPBOARD` | `1`/`true`/`yes` active les outils de presse-papiers et `type_keys mode=paste`; désactivé par défaut car le presse-papiers peut contenir des secrets |
-| `WINSIGHT_YIELD_TO_USER_MS` | Millisecondes: toute action qui modifie l'écran échoue avec `user_active` tant qu'une saisie humaine est plus récente que cette durée, sauf les actions `backgroundOnly`, qui n'envoient aucune saisie. Non défini ou `0` le désactive |
+| `WINSIGHT_YIELD_TO_USER_MS` | Millisecondes: toute action qui modifie l'écran échoue avec `user_active` tant qu'une saisie humaine est plus récente que cette durée, sauf les actions `backgroundOnly` (`act_verified`, `run_verified_steps`, `click_element`, `type_text`, `select_item`), qui n'envoient aucune saisie. Non défini ou `0` le désactive |
 | `WINSIGHT_MAX_CALL_MS` | Millisecondes, 1000 ou plus: les outils d'attente répondent `call_capped` à cette limite, et `run_steps` l'utilise comme budget par défaut, pour qu'un client qui limite la durée des requêtes reçoive quand même une réponse. Non défini ou `0` le désactive |
 | `WINSIGHT_TRACE` / `WINSIGHT_TRACE_DIR` | Écrire les traces JSONL des outils et les artefacts de relecture de `run_steps` |
 

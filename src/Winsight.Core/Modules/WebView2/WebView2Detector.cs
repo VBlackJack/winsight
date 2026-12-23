@@ -22,7 +22,8 @@ namespace Winsight.Core.Modules.WebView2;
 [SupportedOSPlatform("windows")]
 public sealed class WebView2Detector
 {
-    private const string WebView2ProcessName = "msedgewebview2.exe";
+    /// <summary>Image name of the processes that render WebView2 content.</summary>
+    public const string WebView2ProcessName = "msedgewebview2.exe";
 
     private readonly ProcessSnapshotSource _snapshot;
     private readonly Func<int, string?> _readCommandLine;

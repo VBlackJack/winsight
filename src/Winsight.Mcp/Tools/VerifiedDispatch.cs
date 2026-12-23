@@ -79,7 +79,7 @@ internal sealed class VerifiedDispatch(
         {
             if (Exit() is { } exit) return AfterExit(exit, exception.Message);
             (bool passed, object? observed, object? hint) = await EvaluateAsync(cancellationToken).ConfigureAwait(false);
-            evidence = new { exception = exception.Message, observed };
+            evidence = new { exception = exception.Message, observed = Present(observed, besideDiff: false) };
             if (passed) return ConfirmedOrExited(evidence, hint, exception.Message, observeAfter: false);
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or StackOverflowException))
@@ -139,13 +139,24 @@ internal sealed class VerifiedDispatch(
         if (observeAfter && node.Source != "dom" && !process.HasExited)
         {
             next = VerifiedSceneTool.Capture(store, entry.ProcessId, entry.EffectiveFilter);
-            diff = VerifiedSceneTool.ComputeDiff(entry.Capture, next.Capture);
+            diff = Present(
+                VerifiedSceneTool.ComputeDiff(
+                    VerifiedSceneTool.ObservedBaseline(entry), next.Capture, entry.EffectiveFilter.WindowTitle),
+                besideDiff: false);
         }
         return VerifiedSceneTool.Serialize(new VerifiedActionResult(
-            "verified", true, true, VerifiedMessage, entry.Id, evidence, NextObservation: next, Diff: diff, Hint: hint));
+            "verified", true, true, VerifiedMessage, entry.Id, Present(evidence, besideDiff: diff is not null), NextObservation: next is null ? null : SceneCompactWriter.Shape(next), Diff: diff, Hint: hint));
     }
 
     private string Unconfirmed(string message, object? evidence, object? hint) =>
         VerifiedSceneTool.Serialize(new VerifiedActionResult(
-            "dispatched_unconfirmed", true, false, message, entry.Id, evidence, Hint: hint));
+            "dispatched_unconfirmed", true, false, message, entry.Id, Present(evidence, besideDiff: false), Hint: hint));
+
+    // A compact observation bounds its diffs. Beside a diff, whose references belong to the
+    // stored observation, the evidence of the same change keeps its counts only.
+    private object? Present(object? evidence, bool besideDiff)
+    {
+        if (!entry.EffectiveFilter.Compact || evidence is not VerifiedSceneTool.SceneDiff changes) return evidence;
+        return besideDiff ? SceneDiffBudget.Count(changes) : SceneDiffBudget.Bound(changes);
+    }
 }

@@ -35,6 +35,11 @@ namespace Winsight.Core.Modules.UiAutomation;
 public sealed partial class ActionInvoker
 {
     private static readonly object DesktopInputGate = new();
+
+    // Seams: tests stand in for the two ways an action brings a window forward.
+    internal Func<int, string?, WindowFocusResult> FocusProcess { get; init; } = WindowFocus.FocusProcessWindow;
+
+    internal Func<IntPtr, string, int, WindowFocusResult> FocusHandle { get; init; } = WindowFocus.FocusWindow;
     internal const int DefaultTooltipTimeoutMs = 1500;
     internal const int MaxTooltipTimeoutMs = 10_000;
     private const int TooltipPollIntervalMs = 50;
@@ -60,12 +65,14 @@ public sealed partial class ActionInvoker
     /// Click the located element. <see cref="ClickStyle.Primary"/> prefers the
     /// Invoke pattern, then Toggle, then a physical left click; DoubleClick
     /// and RightClick are always physical mouse actions at the element's location.
+    /// <paramref name="raisedCheck"/> is asked before a pattern call and its focus.
     /// </summary>
     public OperationResult Click(
         int processId,
         ElementLocator locator,
         ClickStyle style = ClickStyle.Primary,
-        string? windowTitle = null)
+        string? windowTitle = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (CheckInputIntegrity(processId, out IntegrityComparison integrity) is { } blocked)
         {
@@ -91,7 +98,8 @@ public sealed partial class ActionInvoker
                     return ClickElement(automation, element, search.Match!.WindowHandle, style, integrity);
 
                 default:
-                    return InvokePrimaryAction(automation, element, search.Match!.WindowHandle, integrity);
+                    return InvokePrimaryAction(
+                        automation, element, search.Match!.WindowHandle, integrity, processId, raisedCheck);
             }
         }
     }
@@ -108,7 +116,8 @@ public sealed partial class ActionInvoker
         string text,
         string? windowTitle = null,
         bool focusWindow = false,
-        bool allowWebView2Input = false)
+        bool allowWebView2Input = false,
+        RaisedWindowCheck? raisedCheck = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         if (CheckInputIntegrity(processId, out IntegrityComparison integrity) is { } blocked)
@@ -132,16 +141,11 @@ public sealed partial class ActionInvoker
                 return OperationResult.Failure(WebView2InputRefusal("The located element", evidence));
             }
             ScrollIntoViewIfOffscreen(element);
-            if (focusWindow)
+            if (focusWindow &&
+                BringForward(search.Match!.WindowHandle, search.Match.Candidate.WindowTitle, processId, raisedCheck)
+                    is { } notRaised)
             {
-                WindowFocusResult focus = WindowFocus.FocusWindow(
-                    search.Match!.WindowHandle,
-                    search.Match.Candidate.WindowTitle,
-                    processId);
-                if (!focus.Success)
-                {
-                    return focus.ToOperationResult();
-                }
+                return notRaised;
             }
 
             FlaUI.Core.Patterns.IValuePattern? valuePattern = element.Patterns.Value.PatternOrDefault;
@@ -201,6 +205,16 @@ public sealed partial class ActionInvoker
         }
     }
 
+    /// <summary>Raise a window for input: why nothing may be sent to it, or null.</summary>
+    internal OperationResult? BringForward(
+        IntPtr window, string title, int processId, RaisedWindowCheck? raisedCheck)
+    {
+        WindowFocusResult focus = FocusHandle(window, title, processId);
+        return focus.Success
+            ? raisedCheck?.Invoke(processId, focus.WindowHandle.ToInt64())
+            : focus.ToOperationResult();
+    }
+
     /// <summary>
     /// Focus a process window, verify it became the foreground window, and
     /// dispatch a keyboard chord such as "Ctrl+Shift+N". The chord is refused
@@ -212,7 +226,8 @@ public sealed partial class ActionInvoker
         int processId,
         string chord,
         string? windowTitle = null,
-        bool allowWebView2Input = false)
+        bool allowWebView2Input = false,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (CheckInputIntegrity(processId, out IntegrityComparison integrity) is { } blocked)
         {
@@ -226,10 +241,14 @@ public sealed partial class ActionInvoker
                 return OperationResult.Failure(parseError!);
             }
 
-            WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
+            WindowFocusResult focus = FocusProcess(processId, windowTitle);
             if (!focus.Success)
             {
                 return focus.ToOperationResult();
+            }
+            if (raisedCheck?.Invoke(processId, focus.WindowHandle.ToInt64()) is { } refused)
+            {
+                return refused;
             }
 
             Thread.Sleep(FocusInputSettleMs);
@@ -287,7 +306,8 @@ public sealed partial class ActionInvoker
         string? windowTitle = null,
         bool paste = false,
         bool allowWebView2Input = false,
-        int? restoreDelayMs = null)
+        int? restoreDelayMs = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (TextTyper.Validate(text) is { } invalid)
         {
@@ -308,10 +328,14 @@ public sealed partial class ActionInvoker
         using DesktopInputLease desktopLease = DesktopInputLease.Acquire();
         lock (DesktopInputGate)
         {
-            WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
+            WindowFocusResult focus = FocusProcess(processId, windowTitle);
             if (!focus.Success)
             {
                 return focus.ToOperationResult();
+            }
+            if (raisedCheck?.Invoke(processId, focus.WindowHandle.ToInt64()) is { } refused)
+            {
+                return refused;
             }
             Thread.Sleep(FocusInputSettleMs);
             FocusedElementInfo? focused;
@@ -487,23 +511,40 @@ public sealed partial class ActionInvoker
             });
     }
 
+    // Asked before the focus: a refused call must not raise the window it is refused for.
+    internal static OperationResult AfterRaisedCheck(
+        RaisedWindowCheck? raisedCheck, int processId, IntPtr window, Func<OperationResult> act) =>
+        raisedCheck?.Invoke(processId, window.ToInt64()) ?? act();
+
+    // The physical click has its own checks: the raised-window one covers the pattern calls only.
     private static OperationResult InvokePrimaryAction(
-        UIA3Automation automation, AutomationElement element, IntPtr matchedWindow, IntegrityComparison integrity)
+        UIA3Automation automation,
+        AutomationElement element,
+        IntPtr matchedWindow,
+        IntegrityComparison integrity,
+        int processId,
+        RaisedWindowCheck? raisedCheck)
     {
         FlaUI.Core.Patterns.IInvokePattern? invokePattern = element.Patterns.Invoke.PatternOrDefault;
         if (invokePattern is not null)
         {
-            UiaClient.FocusBeforePattern(element);
-            invokePattern.Invoke();
-            return OperationResult.Ok();
+            return AfterRaisedCheck(raisedCheck, processId, matchedWindow, () =>
+            {
+                UiaClient.FocusBeforePattern(element);
+                invokePattern.Invoke();
+                return OperationResult.Ok();
+            });
         }
 
         FlaUI.Core.Patterns.ITogglePattern? togglePattern = element.Patterns.Toggle.PatternOrDefault;
         if (togglePattern is not null)
         {
-            UiaClient.FocusBeforePattern(element);
-            togglePattern.Toggle();
-            return OperationResult.Ok();
+            return AfterRaisedCheck(raisedCheck, processId, matchedWindow, () =>
+            {
+                UiaClient.FocusBeforePattern(element);
+                togglePattern.Toggle();
+                return OperationResult.Ok();
+            });
         }
 
         return ClickElement(automation, element, matchedWindow, ClickStyle.Primary, integrity);

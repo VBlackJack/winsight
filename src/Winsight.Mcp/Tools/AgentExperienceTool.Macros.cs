@@ -125,7 +125,8 @@ public static partial class AgentExperienceTool
 
             UiSnapshot before = snapshotter.Capture(pid, windowTitle);
             cancellationToken.ThrowIfCancellationRequested();
-            OperationResult click = invoker.Click(pid, clickLocator, ClickStyle.Primary, windowTitle);
+            OperationResult click = invoker.Click(
+                pid, clickLocator, ClickStyle.Primary, windowTitle, ToolAccessPolicy.RaisedWindowRefusal);
             int requestedMs = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
             int? capMs = CallCapPolicy.CapFor(requestedMs);
             OperationResult wait = click.Success
@@ -176,7 +177,8 @@ public static partial class AgentExperienceTool
         [Description("Scope to a window title substring.")]
         string? windowTitle = null,
         [Description("Target process id. Optional; falls back to set_target.")]
-        int? processId = null)
+        int? processId = null,
+        SessionMemory? memory = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -228,6 +230,7 @@ public static partial class AgentExperienceTool
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
 
+            memory?.RememberTypedText(pid, text);
             OperationResult type = invoker.Type(pid, typeLocator, text, windowTitle, focusWindow: false);
             OperationResult assertion;
             if (type.Success)

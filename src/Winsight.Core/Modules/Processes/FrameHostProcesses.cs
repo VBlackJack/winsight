@@ -28,7 +28,10 @@ public static class FrameHostProcesses
     /// <summary>Process name of the shared frame host.</summary>
     public const string HostProcessName = "ApplicationFrameHost";
 
-    private const string CoreWindowClass = "Windows.UI.Core.CoreWindow";
+    /// <summary>Class of a window that shows a packaged application.</summary>
+    public const string FrameWindowClass = "ApplicationFrameWindow";
+
+    internal const string CoreWindowClass = "Windows.UI.Core.CoreWindow";
     private const int MaxClassNameLength = 256;
 
     private delegate bool WindowVisitor(IntPtr window, IntPtr state);
@@ -40,18 +43,43 @@ public static class FrameHostProcesses
     public static IReadOnlyList<int> Hosted(int frameProcessId) =>
         Hosted(frameProcessId, TopLevelWindows, ChildWindows);
 
+    /// <summary>The processes shown by one frame window.</summary>
+    public static IReadOnlyList<int> HostedIn(long frameWindow) =>
+        HostedIn(new IntPtr(frameWindow), OwnerOf, ChildWindows);
+
+    /// <summary>The class of a window, or an empty string when it cannot be read.</summary>
+    public static string ClassOf(long window) => ClassOf(new IntPtr(window));
+
+    internal static IReadOnlyList<int> HostedIn(
+        IntPtr frameWindow,
+        Func<IntPtr, int> ownerOf,
+        Func<IntPtr, IEnumerable<FrameWindow>> childWindows) =>
+        Applications(childWindows(frameWindow), ownerOf(frameWindow));
+
     internal static IReadOnlyList<int> Hosted(
         int frameProcessId,
         Func<IEnumerable<FrameWindow>> topLevelWindows,
         Func<IntPtr, IEnumerable<FrameWindow>> childWindows) =>
-        topLevelWindows()
-            .Where(frame => frame.ProcessId == frameProcessId)
-            .SelectMany(frame => childWindows(frame.Handle))
-            .Where(child => child.ProcessId != frameProcessId &&
+        Applications(
+            topLevelWindows()
+                .Where(frame => frame.ProcessId == frameProcessId)
+                .SelectMany(frame => childWindows(frame.Handle)),
+            frameProcessId);
+
+    // The frame host owns core windows of its own: they are no application it shows.
+    private static List<int> Applications(IEnumerable<FrameWindow> children, int hostProcessId) =>
+        children
+            .Where(child => child.ProcessId != hostProcessId &&
                             string.Equals(child.ClassName, CoreWindowClass, StringComparison.Ordinal))
             .Select(child => child.ProcessId)
             .Distinct()
             .ToList();
+
+    private static int OwnerOf(IntPtr window)
+    {
+        _ = GetWindowThreadProcessId(window, out uint processId);
+        return (int)processId;
+    }
 
     private static List<FrameWindow> TopLevelWindows()
     {
@@ -69,11 +97,16 @@ public static class FrameHostProcesses
 
     private static bool Collect(List<FrameWindow> windows, IntPtr window)
     {
+        _ = GetWindowThreadProcessId(window, out uint processId);
+        windows.Add(new FrameWindow(window, (int)processId, ClassOf(window)));
+        return true;
+    }
+
+    private static string ClassOf(IntPtr window)
+    {
         char[] className = new char[MaxClassNameLength];
         int length = GetClassNameW(window, className, className.Length);
-        _ = GetWindowThreadProcessId(window, out uint processId);
-        windows.Add(new FrameWindow(window, (int)processId, new string(className, 0, length)));
-        return true;
+        return new string(className, 0, length);
     }
 
     [DllImport("user32.dll")]

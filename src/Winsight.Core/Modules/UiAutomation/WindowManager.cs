@@ -15,8 +15,18 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
+
+internal interface IWindowSurface
+{
+    int? OwnerOf(long windowHandle);
+    List<(IntPtr Handle, string Title)> VisibleWindows(int processId);
+    IDisposable AcquireInputLease();
+    WindowFocusResult Focus(IntPtr window, string title, int processId);
+    (string State, WindowBounds Bounds)? Read(IntPtr window);
+}
 
 /// <summary>Window operations accepted by <see cref="WindowManager"/>.</summary>
 public enum WindowAction
@@ -27,6 +37,7 @@ public enum WindowAction
     Maximize,
     Minimize,
     Restore,
+    Activate,
 }
 
 /// <summary>Parses wire-format window action names.</summary>
@@ -40,9 +51,10 @@ public static class WindowActionParser
         ["maximize"] = WindowAction.Maximize,
         ["minimize"] = WindowAction.Minimize,
         ["restore"] = WindowAction.Restore,
+        ["activate"] = WindowAction.Activate,
     };
 
-    public const string AcceptedValues = "move, resize, set_bounds, maximize, minimize, restore";
+    public const string AcceptedValues = "move, resize, set_bounds, maximize, minimize, restore, activate";
 
     public static bool TryParse(string? raw, out WindowAction action) =>
         Names.TryGetValue((raw ?? string.Empty).Trim().Replace("_", string.Empty, StringComparison.Ordinal), out action);
@@ -92,10 +104,26 @@ public sealed class WindowManager
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpAsyncWindowPos = 0x4000;
 
+    private readonly IWindowSurface _surface;
+
+    public WindowManager()
+        : this(NativeWindowSurface.Instance)
+    {
+    }
+
+    internal WindowManager(IWindowSurface surface)
+    {
+        _surface = surface;
+    }
+
+    /// <summary>The process of a visible top-level window, or null when the handle is not one.</summary>
+    public int? WindowProcessId(long windowHandle) => _surface.OwnerOf(windowHandle);
+
     /// <summary>
     /// Apply <paramref name="action"/> to the process main window, or to the
     /// first window whose title contains <paramref name="windowTitle"/>.
     /// Moving or resizing a maximized or minimized window restores it first.
+    /// <paramref name="windowHandle"/> names one window of the process instead.
     /// </summary>
     public OperationResult Apply(
         int processId,
@@ -104,25 +132,42 @@ public sealed class WindowManager
         int? y = null,
         int? width = null,
         int? height = null,
-        string? windowTitle = null)
+        string? windowTitle = null,
+        long? windowHandle = null) =>
+        Apply(processId, action, x, y, width, height, windowTitle, windowHandle, out _);
+
+    /// <summary>
+    /// The same, telling which window was picked whatever the outcome: a failed action may
+    /// already have restored it. Null when no window was picked.
+    /// </summary>
+    public OperationResult Apply(
+        int processId,
+        WindowAction action,
+        int? x,
+        int? y,
+        int? width,
+        int? height,
+        string? windowTitle,
+        long? windowHandle,
+        out long? pickedHandle)
     {
+        pickedHandle = null;
         string? invalid = WindowActionParser.ValidateArguments(action, x, y, width, height);
         if (invalid is not null)
         {
             return OperationResult.Failure(invalid);
         }
 
-        List<(IntPtr Handle, string Title)> candidates = WindowGeometry.FilterByTitle(
-            NativeWindowEnumerator.VisibleTopLevelWindows(processId), windowTitle);
-        if (candidates.Count == 0)
+        (IntPtr handle, string title, OperationResult? refused) = Pick(processId, windowTitle, windowHandle);
+        if (refused is not null)
         {
-            return OperationResult.Failure(string.IsNullOrWhiteSpace(windowTitle)
-                ? $"No top-level window found for process {processId}."
-                : $"No window of process {processId} has a title containing \"{windowTitle}\".");
+            return refused;
         }
-        (IntPtr handle, string title) = string.IsNullOrWhiteSpace(windowTitle)
-            ? NativeWindowEnumerator.PreferMainWindow(processId, candidates)[0]
-            : NativeWindowEnumerator.PreferPrimary(candidates)[0];
+        pickedHandle = handle.ToInt64();
+        if (action == WindowAction.Activate)
+        {
+            return Activate(processId, handle, title, windowHandle);
+        }
 
         switch (action)
         {
@@ -184,6 +229,96 @@ public sealed class WindowManager
             rect.Right - rect.Left,
             rect.Bottom - rect.Top,
             settled));
+    }
+
+    /// <summary>Whether the window still exists and is not minimized.</summary>
+    public bool IsOnScreen(long windowHandle) =>
+        _surface.Read(new IntPtr(windowHandle)) is { } shown && shown.State != StateMinimized;
+
+    private (IntPtr Handle, string Title, OperationResult? Refused) Pick(
+        int processId, string? windowTitle, long? windowHandle)
+    {
+        if (windowHandle is { } requested)
+        {
+            if (!string.IsNullOrWhiteSpace(windowTitle))
+            {
+                return (default, string.Empty, OperationResult.FailureWith(
+                    "Pass windowHandle or windowTitle, not both.",
+                    new { code = FailureClassifier.InvalidArgumentsCode }));
+            }
+            if (WindowHandleCheck.Refusal(requested, processId, _surface.OwnerOf(requested)) is { } refused)
+            {
+                return (default, string.Empty, refused);
+            }
+            IntPtr wanted = new(requested);
+            string name = _surface.VisibleWindows(processId).FirstOrDefault(w => w.Handle == wanted).Title;
+            return (wanted, name ?? string.Empty, null);
+        }
+
+        List<(IntPtr Handle, string Title)> candidates = WindowGeometry.FilterByTitle(
+            _surface.VisibleWindows(processId), windowTitle);
+        if (candidates.Count == 0)
+        {
+            return (default, string.Empty, OperationResult.Failure(string.IsNullOrWhiteSpace(windowTitle)
+                ? $"No top-level window found for process {processId}."
+                : $"No window of process {processId} has a title containing \"{windowTitle}\"."));
+        }
+        (IntPtr handle, string title) = string.IsNullOrWhiteSpace(windowTitle)
+            ? NativeWindowEnumerator.PreferMainWindow(processId, candidates)[0]
+            : NativeWindowEnumerator.PreferPrimary(candidates)[0];
+        return (handle, title, null);
+    }
+
+    // Taking the foreground is input: the lease makes it yield to the person, the lock and the stop switch.
+    private OperationResult Activate(int processId, IntPtr handle, string title, long? windowHandle)
+    {
+        using IDisposable lease = _surface.AcquireInputLease();
+        if (windowHandle is { } requested &&
+            WindowHandleCheck.Refusal(requested, processId, _surface.OwnerOf(requested)) is { } refused)
+        {
+            return refused;
+        }
+        WindowFocusResult focus = _surface.Focus(handle, title, processId);
+        if (!focus.Success)
+        {
+            return focus.ToOperationResult();
+        }
+        if (_surface.Read(handle) is not { } shown)
+        {
+            return OperationResult.Failure($"The window 0x{handle.ToInt64():x} closed during {WindowAction.Activate}.");
+        }
+        return OperationResult.OkWith(new WindowStateResult(
+            handle.ToInt64(),
+            title,
+            WindowAction.Activate.ToString(),
+            shown.State,
+            shown.Bounds.Left,
+            shown.Bounds.Top,
+            shown.Bounds.Width,
+            shown.Bounds.Height,
+            MatchesRequest: true,
+            Foreground: true));
+    }
+
+    private sealed class NativeWindowSurface : IWindowSurface
+    {
+        public static readonly NativeWindowSurface Instance = new();
+
+        public int? OwnerOf(long windowHandle) => WindowHandleCheck.OwnerOf(windowHandle);
+
+        public List<(IntPtr Handle, string Title)> VisibleWindows(int processId) =>
+            NativeWindowEnumerator.VisibleTopLevelWindows(processId);
+
+        public IDisposable AcquireInputLease() => DesktopInputLease.Acquire();
+
+        public WindowFocusResult Focus(IntPtr window, string title, int processId) =>
+            WindowFocus.FocusWindow(window, title, processId);
+
+        public (string State, WindowBounds Bounds)? Read(IntPtr window) =>
+            GetWindowRect(window, out NativeRect rect)
+                ? (ReadState(window), new WindowBounds(
+                    rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top))
+                : null;
     }
 
     private static bool Matches(IntPtr handle, WindowAction action, int? x, int? y, int? width, int? height)

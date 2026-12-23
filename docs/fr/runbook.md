@@ -6,9 +6,12 @@
 
 Utilisez d'abord les outils vérifiés:
 
-1. `launch_app`, ou `list_windows` puis `set_target`.
+1. Quand la cible est inconnue, `observe_desktop`. Puis `launch_app`, par `path`
+   ou par le nom d'une application installée avec `app`, ou `list_windows` puis
+   `set_target`.
 2. `observe_scene` pour obtenir des références de cible à durée de vie limitée,
-   les fenêtres, les états et les actions prises en charge.
+   les fenêtres, les états et les actions prises en charge; `format="compact"`
+   pour lire une fenêtre entière.
 3. `act_verified` avec une postcondition explicite, avec `dryRun=true` pour
    prévisualiser, puis avec `dryRun=false`.
 4. Observez de nouveau après chaque envoi. Ne répétez jamais à l'aveugle une
@@ -112,7 +115,7 @@ absent de `registeredTools` signifie la même chose.
    l'archive portable, c'est le même fichier dans le dossier où elle a été
    extraite.
 2. Les lectures et les attentes fonctionnent toujours. Une saisie en cours
-   s'arrête entre deux caractères ; un glisser déjà engagé se termine.
+   s'arrête entre deux caractères ; un glisser en cours est annulé avant le dépôt.
 3. Pour autoriser de nouveau les actions, choisir "Reprendre Winsight", ou lancer
    le même `winsight-mcp.exe` avec `--resume`. Aucun outil ni redémarrage ne le
    fait.
@@ -128,6 +131,25 @@ absent de `registeredTools` signifie la même chose.
 | `process_exited` | L'application s'est terminée après l'action. Lire `evidence.exitCode`, puis `list_windows` ou `launch_app`. Ne pas répéter l'action. |
 | `window_renamed` | La fenêtre existe encore sous un autre titre. `observe_scene`, puis vérifier avec le nouveau titre. |
 | `expect_window_not_observed` | L'attente désigne une fenêtre qui n'a pas été observée. Reprendre un titre de `data.windows`, ou observer de nouveau. Rien n'a été envoyé. |
+| `app_not_found` | Rien n'a été démarré. Rappeler `launch_app` avec l'`appId` exact d'un des `data.candidates`, ou utiliser `path`. |
+| `app_ambiguous` | Rien n'a été démarré. Choisir un des `data.candidates` par son `appId`. Si la liste est vide, ne pas réessayer avec ce nom. |
+| `activation_unconfirmed` | L'application peut encore démarrer. Ne pas rappeler `launch_app` tout de suite ; vérifier avec `list_windows`. |
+| `desktop_changed` | Les fenêtres n'ont cessé de bouger pendant la copie d'écran. Rappeler `observe_desktop`. |
+| `capture_point_unowned` | Rien n'a été envoyé. Le message dit de quel cas il s'agit. Fenêtre dessinée d'un autre processus : passer `data.processId` avec le même `captureId`. Fenêtre qui n'a donné aucun pixel : attendre et rappeler `observe_desktop`, ou la cibler et utiliser `capture_screenshot` avec `captureSource="screen"`. Fenêtre que Windows étire (`retryable: false`) : attendre ne sert à rien, la cibler et utiliser `capture_screenshot` avec `captureSource="screen"`. Fenêtre masquée ou pixel vide : `set_target` sur le processus visé puis `observe_desktop` à nouveau. |
+| `background_unsupported` | Rien n'a été envoyé. Rappeler le même outil sans `backgroundOnly`, qui prend alors le focus, le pointeur ou le clavier. |
+| `shared_host_process` | Le processus (`ApplicationFrameHost`, `explorer`) affiche aussi d'autres applications. Fermer une fenêtre avec `close_app(windowHandle)`, pris dans `list_windows` ou `data.suggestedArgs`. |
+| `frame_content_unknown` | Avec une liste de refus, l'application empaquetée de la fenêtre est illisible. Restaurer la fenêtre si elle est réduite, observer, puis réessayer. |
+| `target_process_replaced` | Le processus de la cible s'est terminé et son identifiant a été réutilisé. Rappeler `set_target`. |
+
+## Limites connues
+
+- Une fenêtre que Windows étire à l'échelle de son écran est unie dans l'image
+  composée par `observe_desktop`. Utiliser `observe_scene`, ou
+  `capture_screenshot` avec `captureSource="screen"`.
+- Tant qu'une liste de refus est définie, une application empaquetée réduite doit
+  être restaurée avant que `close_app` puisse la fermer.
+- Les programmes lancés en administrateur sont hors d'atteinte depuis une session
+  normale, comme l'écran de verrouillage et les invites UAC.
 
 ## Piloter UIA via MCP
 

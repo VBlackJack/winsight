@@ -46,21 +46,27 @@ public static class WindowListProjection
     /// Project discovered windows for the wire. A title is kept when
     /// <paramref name="includeTitles"/> is true or the window belongs to
     /// <paramref name="targetProcessId"/>; otherwise it is blanked and flagged.
-    /// Every other field is copied unchanged.
+    /// Every other field is copied unchanged. <paramref name="isTarget"/> narrows the
+    /// target to some windows of its process; <paramref name="isHidden"/> withholds a
+    /// title whatever was asked.
     /// </summary>
     public static IReadOnlyList<ListedWindow> Project(
         IEnumerable<WindowDescriptor> windows,
         int? targetProcessId,
         bool includeTitles,
-        Func<int, bool>? mayReveal = null)
+        Func<int, bool>? mayReveal = null,
+        Func<WindowDescriptor, bool>? isTarget = null,
+        Func<WindowDescriptor, bool>? isHidden = null)
     {
         ArgumentNullException.ThrowIfNull(windows);
         return windows
             .Select(window =>
             {
                 bool keep = (includeTitles ||
-                        (targetProcessId is int target && window.ProcessId == target)) &&
-                    mayReveal?.Invoke(window.ProcessId) != false;
+                        (isTarget?.Invoke(window) ??
+                            (targetProcessId is int target && window.ProcessId == target))) &&
+                    mayReveal?.Invoke(window.ProcessId) != false &&
+                    isHidden?.Invoke(window) != true;
                 return new ListedWindow(
                     window.ProcessId,
                     window.WindowHandle,

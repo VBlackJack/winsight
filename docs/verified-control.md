@@ -45,11 +45,27 @@ UIA is sampled sequentially: observations are not atomic application snapshots.
 | `preview` | Arguments accepted; no dispatch and no reference consumption | Execute when authorized; live state will be checked again |
 | `verified` | The explicit predicate was observed after dispatch | Observe before the next action |
 | `dispatched_unconfirmed` | Dispatch occurred or may have occurred; outcome is unproved | Observe and decide; never repeat blindly |
-| `stale` | Refused before dispatch: the observation expired or was already used, the process was replaced, the target changed, is offscreen or is covered, a live check refuses the action (for example `backgroundOnly` on a target without Invoke or Toggle), or a DOM selector is invalid | Read `message`, then use the returned recovery observation or observe again |
+| `stale` | Refused before dispatch: the observation expired or was already used, the process was replaced, the target changed, is offscreen or is covered, a live check refuses the action (for example `backgroundOnly` on a target without Invoke or Toggle), or a DOM selector is invalid | Read `message`, then use the returned recovery observation when there is one, or observe again |
 | `blocked` | Invalid input, policy rejection, cancellation before dispatch or unavailable target | Resolve the reported cause |
 
 A DOM node that changed since the observation is only detected in the page, after
 the dispatch mark: it reports `dispatched_unconfirmed`, not `stale`.
+
+A `backgroundOnly` action that no pattern can do is refused with
+`data.code="background_unsupported"`, `retryable: false` and no recovery
+observation. The status is `blocked` for `focus`, `key_chord`, `right_click`,
+`double_click`, `drag_to`, OCR and vision targets, and `stale` when the target
+lacks the pattern. With a deny list set, an action that raises a
+minimized packaged application asks the policy again once the window is shown:
+`policy_denied` or `frame_content_unknown`, status `blocked`, nothing sent, no
+recovery. For a minimized window the message adds that the target had been asked
+to take the keyboard focus. With `backgroundOnly=true`, a pattern call
+(`scroll_into_view` excepted) asks too, without raising the window or taking the
+focus.
+
+To read a whole window in one reply, call `observe_scene(format="compact")`:
+references are valid in both formats. See the
+[tools reference](tools-reference.md#compact-format).
 
 Verification proves the supplied predicate, not the entire user's intention or
 causality. Choose a discriminating predicate: checking that an existing button
@@ -99,8 +115,8 @@ Boolean expected values are `"true"` or `"false"`.
 - **`window_closed`** passes when all the windows that had the title at
   observation are gone. A renamed window is not closed.
 - **Unknown window.** `window_closed` for a title that no observed window has,
-  and `absent` with a `windowTitle` that no observed title contains (case
-  ignored), answer `blocked` with `data: { code: "expect_window_not_observed",
+  and `absent` or `any_change` with a `windowTitle` that no observed title
+  contains (case ignored), answer `blocked` with `data: { code: "expect_window_not_observed",
   windows }`. Nothing is sent and the observation is not consumed, also under
   `dryRun`.
 - An unknown `kind` is refused with the accepted list.
@@ -205,24 +221,34 @@ name, and an action that renames its window breaks the saved window title.
 **Typed text is not saved by the history promotion.**
 `save_verified_history_as_profile` records `set_value` as `textParameter`
 `text_N`, `N` being the position of the verified step (left-out steps leave gaps).
-An expectation equal to the typed text becomes `expectedParameter`. A step is
+An expectation equal to the typed text becomes `expectedParameter`. A
+`set_value` step whose `value` or `value_contains` check reads its own field is
+left out unless it became `expectedParameter`. Expected texts are also compared
+on letters and digits only, ignoring case; a reformatted fragment of a typed text
+counts when it is at least half of it. A step is
 left out, and listed in `data.skippedSteps` as `{ index, reason:
 "expected_contains_typed_text" }` (0-based), when its expected value contains a
 typed text or is part of one (four characters or more; not for `selected`,
 `toggle`, `focused`, `visible`), or when the target name, expected locator name,
 expected window title or item name equals a typed text or contains one of four
 characters or more. An observed window title that carries typed text is omitted.
-The typed texts are those of `set_value` in `act_verified` and verified batches
-(up to 200 per process, in memory, forgotten by `clear_session_memory`): text
-typed with `type_text` or `type_keys` is not known and is not filtered, and
-shorter fragments are not detected. Check a saved profile before sharing it.
+A typed text of fewer than four characters is found inside an expected value only
+when it has a letter or a digit and stands alone there, with no letter or digit
+directly before or after it.
+The typed texts are those the server sent: `set_value`, `type_text`,
+`type_keys`, `type_into_webview`, the typing steps of `run_steps` and the values
+supplied for `expectedParameter` (up to 200 per process for at most 16
+processes, in memory, forgotten by `close_app` and `clear_session_memory`).
+Shorter fragments are not detected. Check a saved profile before sharing it.
 
 `run_app_profile(name, parameters, processId, dryRun)` defaults to preview. It
 checks executable path, version and SHA256, prevalidates all steps/parameters,
 then observes and verifies each action (emitting MCP progress notifications per
 step). Changed executable bytes invalidate the
-profile. Missing or ambiguous targets stop the run with a `recovery` capture. An
-unverified result stops it too, without one: call `observe_scene`.
+profile. Missing or ambiguous targets stop the run with a `recovery` capture, and so does
+an unverified result, except after `policy_denied` or `frame_content_unknown`.
+`recovery` can be absent when the capture fails or the process has ended: call
+`observe_scene`.
 
 In `run_verified_steps` and `run_app_profile`, each step searches the whole
 window, not only the first 200 elements, except for `any_change` steps. A step
@@ -253,11 +279,19 @@ only to the completed run; it does not guarantee all future runs.
 - **Inline Set-of-Mark (`capture_scene`)**: `windowHandle` is optional (defaults
   to the foreground/primary window) and `includeImage=true` (default) returns the
   annotated PNG inline as an MCP image.
+- **Compact replies**: on a `compact` observation, `diff` and the `any_change`
+  evidence are each limited to 4000 characters, names cut to 80, with `omitted`
+  (`windowsAdded`, `windowsRemoved`, `elementsAdded`, `elementsRemoved`,
+  `elementsChanged`) when something was left out. Beside a `diff`, the evidence is
+  reduced to the five counts and `hasChanges`. `json` replies are unchanged.
 - **One-trip `act_verified` & exploratory predicates**: set `observeAfter=true`
   to return `nextObservation` and structural `diff` on `verified` (not for DOM
   targets), reusing the
   source observation's filters (`windowTitle`, `maxResults`, `actionableOnly`,
-  `filterText`, `includeOcr`). Alongside strict predicates, exploratory
+  `filterText`, `includeOcr`). For a `locate_scene_target` observation, the window
+  filter is the located window and `includeOcr` does not apply; `any_change` and
+  `observeAfter` then compare against a capture read just before the input, so
+  `v1` is never reported as removed. Alongside strict predicates, exploratory
   predicates `value_contains`, `name_contains`, `any_change` (which also reuses
   the source observation's filters) and `visual_change` support autonomous
   exploration. For `activate` on a `MenuItem`, `any_change` requires menu
@@ -266,7 +300,10 @@ only to the completed run; it does not guarantee all future runs.
   `dispatched_unconfirmed` with a `click_point` hint centered on the element's
   bounds (handling Win32 custom menubars such as `wui.unibar` that ignore UIA
   `Invoke`). For non-menu controls, `any_change` keeps its exploratory semantics
-  and still verifies on any structural diff, but returns a `hint`
+  and verifies on a structural diff (`expect.windowTitle` narrows the elements
+  compared, on both sides; a walk cut before the action proves no element added,
+  a walk cut after it proves no element removed, and a page cut at `maxResults`
+  proves neither when the order of the windows changed), but returns a `hint`
   (`code="any_change_unrelated"`) suggesting strict kinds (`window_open`,
   `selected`, `value`, `toggle`, ...) whenever verification matched only
   elements unrelated to the target (not the target itself, not its descendants,
@@ -276,7 +313,7 @@ only to the completed run; it does not guarantee all future runs.
   in a single call with fresh `observe_scene` + `act_verified` per step, stops on
   the first unverified step with a fresh `recovery` observation, and reports MCP
   progress between steps. It does not accept `key_chord`, `scroll`, `select_many`
-  or `drag_to`. Winsight being stopped ends the batch at the next step. When the
+  or `drag_to`. The steps in `results` carry no recovery of their own. Winsight being stopped ends the batch at the next step. When the
   client cancels the call, it gets no result: read
   `memory.lastBatch` in `get_agent_state` for the steps that ran.
 - **Standard file dialog fast-path (`select_file_dialog`)**: targets open Windows
@@ -286,7 +323,8 @@ only to the completed run; it does not guarantee all future runs.
   keyboard input and leave the focus where it is (`Invoke`, `Toggle`, `SetValue`,
   `Select`, `Expand`, `Collapse`, `Scroll`). These actions run even while a person
   is active: they are not subject to `WINSIGHT_YIELD_TO_USER_MS`. A locked session
-  still refuses them. The application may still react on its own, for example by
+  still refuses them. `click_element`, `type_text` and `select_item` accept
+  `backgroundOnly` too. The application may still react on its own, for example by
   opening a dialog or, when `select_item` opens a WPF drop-down list or a WinForms
   tab changes, by moving the focus inside its window. So avoid the application the person is working in.
 - **Named multi-app targets (`set_target` + `switch_target`)**: bind short

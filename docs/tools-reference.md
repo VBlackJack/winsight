@@ -91,10 +91,34 @@ default and wins over both allow lists. A denied process cannot be read or acted
 on, and an executable with a denied file name cannot be launched. A running
 process whose name cannot be read is treated as denied. The shared frame host of
 packaged applications is denied while one of its frames shows a denied
-application; a minimized packaged application is detached from its frame and is
-not seen that way. While the list is set, `allowOccluded=true` with
-`captureSource="screen"` is refused (`capture_screenshot`, `capture_scene`,
-`observe`). Refusals start with `policy_denied:`.
+application. A minimized packaged application is detached from its frame, so it
+is judged once the window is brought forward: `focusWindow`,
+`send_key_chord`, `type_keys`, `manage_window`, `drag` and `act_verified` ask
+again then, and send no input to a denied one. When what the frame shows cannot
+be read within 1 s, the answer is `frame_content_unknown:` (retryable): nothing
+was sent, except by [`manage_window`](#manage_window), whose action was already
+applied. `click_element`, the click of `click_and_wait` and the `click` step of
+`run_steps`, `replay_steps` and `act_and_observe` ask before their Invoke or
+Toggle call and do not bring the window forward. On a minimized packaged
+application, a button of the frame itself therefore answers
+`frame_content_unknown`, and an element of the application is not found:
+restore the window first. `act_verified` and `run_verified_steps` with
+`backgroundOnly=true` also ask before their pattern call without bringing the
+window forward (`scroll_into_view` excepted). The list also covers:
+
+- the processes started by a process that is closed with `force=true`: the close
+  is refused when one of them is denied, or when they cannot be listed (the
+  allow lists are not applied to them);
+- a packaged application, judged before it starts by the executable its package
+  names, and refused when that name cannot be read;
+- a Start menu entry whose own arguments name a denied `.exe`;
+- the titles of frames that show no application (usually minimized), withheld
+  also from permitted applications.
+
+While any process list is set (allowed ids, allowed names or denied),
+`allowOccluded=true` with `captureSource="screen"` is refused
+(`capture_screenshot`, `capture_scene`, `observe`). Refusals start with
+`policy_denied:`.
 
 **Own host.** By default, actions on the processes that host the server are
 refused with `own_host_protected:`. These are the server's parent processes (the
@@ -115,8 +139,9 @@ refused and reads and waits keep working. No tool, restart or
 `stopped_by_user: the person stopped Winsight at <time>. Nothing was sent. Do not
 retry; tell the user and wait.` with `data: { code, source: "stop_file",
 retryable: false, stoppedSinceUtc }`. Text being typed stops between two
-characters; a drag already in progress is not interrupted. A batch ends at the
-next step, whatever `stopOnError` says.
+characters; a drag in progress is cancelled before the drop, and the button is
+released back at its start point. A batch ends at the next step, whatever
+`stopOnError` says.
 
 A `policy_denied` or `own_host_protected` refusal of a target carries
 `data: { code, message, cause: "access_policy", retryable: false }` and no
@@ -136,12 +161,23 @@ still overrides the default. This is the ad-hoc counterpart to the batch-level
 
 | Tool           | Purpose                                                                    |
 | -------------- | -------------------------------------------------------------------------- |
-| `set_target`   | Set the session default process. Param `processId` (int). Returns `{ processId, windowCount }}`, where `windowCount` is how many top-level windows the process currently exposes (0 is allowed; it may still be starting). Call it right after `launch_app` or `list_windows`. |
+| `set_target`   | Set the session default process. Param `processId` (int). Returns `{ processId, windowCount }`, where `windowCount` is how many top-level windows the process currently exposes (0 is allowed; it may still be starting). Call it after `list_windows`; `launch_app` already sets the target. |
 | `get_target`   | Return `{ processId }`, or `{ processId: null }` when none is set.          |
 | `clear_target` | Clear the default; subsequent calls must pass `processId` again.            |
 
 When a tool's `processId` is omitted and no session target is set, the call
 fails with a clear message telling you to pass `processId` or call `set_target`.
+
+On `ApplicationFrameHost`, one process that shows several packaged applications,
+the target kept by `launch_app` is the launched window: only that window is
+titled and drawn by `observe_desktop`, `list_windows` without `processId` and
+`winsight://windows`. Calling `set_target` on the process makes every packaged
+application the target.
+
+A target whose process ended and whose id now belongs to another process is
+dropped: the call fails with `target_process_replaced:` (not retryable), and you
+call `set_target` again. `run_steps` and `replay_steps` answer it too when a step
+has no process and no batch `processId` is given.
 Throughout this reference, `processId` on a process-scoped tool is therefore
 **optional** with this fallback, even where the parameter tables mark it required
 for the underlying engine call.
@@ -152,7 +188,8 @@ The preferred tools are `observe_scene`, `act_verified`, `run_verified_steps`,
 `wait_any`, `capture_scene`, `watch_ui_events`, `audit_ui_accessibility`,
 `select_file_dialog`, `switch_target`, `observe_dom_scene`, `locate_scene_target`,
 `list_app_profiles`, `save_app_profile`, `save_verified_history_as_profile`,
-`run_app_profile` and `delete_app_profile`.
+`run_app_profile` and `delete_app_profile`. When the target is unknown, start
+with [`observe_desktop`](#observe_desktop).
 Their [contracts and examples](verified-control.md) distinguish action dispatch
 from verified outcomes. Existing workflows listed below remain compatible.
 
@@ -162,7 +199,7 @@ on every tool, and exposes read-only MCP resources (`winsight://guide`,
 `winsight://state`, `winsight://windows`, `winsight://scene/latest`) plus MCP
 prompts (`explore_app`, `verify_flow`, `diagnose_ui_bug`). Set
 `WINSIGHT_TOOL_PROFILE=compact` to expose a focused 33-tool autonomous subset
-instead of all 71 tools.
+instead of all 72 tools.
 
 These original convenience tools remain available. The lower-level tools remain
 available, but agents should start here because the responses are oriented around
@@ -210,6 +247,39 @@ repairable action.
   then observe again.
 - With `includeOcr=true`, `tN` targets are built from the window that was really
   captured, and there are none when that window is not in the scene.
+
+#### Compact format
+
+`format` is `json` (default) or `compact`; another value is refused. Refs work
+the same in both. `maxResults` (1 to 1000) defaults to 200 in `json` and 1000 in
+`compact`. To read all the text of a window, use `observe_scene(format="compact")`.
+
+In `compact`, `data` keeps `id`, `processId`, `processStart`, `title`, `expires`
+and `capture`. `capture` holds `windows`, `columns`, `note`, `omittedElements`,
+`truncated`, `truncationReason`, `source` and, when they apply, `narrowWith`,
+`documentIdentity`, `surfaceHint`, `matchingProfiles`, `integrityWarning`. Each
+window has `windowHandle`, `title`, `kind`, `isModal`, `isForeground`, `x`, `y`,
+`width`, `height` and `rows`.
+
+A row is an array of strings in the order of `columns`: `ref`, `role`, `name`,
+`value`, `id` (the AutomationId), `actions`, `state`. Trailing empty cells are
+dropped. Rows read top to bottom, then left to right; elements without bounds
+come last.
+
+- `actions` is comma-separated. `drag_to`, `right_click` and `double_click` are
+  left out of UI Automation rows; OCR and vision rows list all their actions.
+- `state` lists only what differs from normal: `disabled`, `offscreen`,
+  `selected`, `focused`, `toggle:On`, `toggle:Indeterminate`, `expanded`,
+  `partially_expanded`, `name:N` and `value:N` (full length of a cut text),
+  `confidence:N` (vision target).
+- An element with no name, no value and no specific action is not listed. It is
+  counted in `omittedElements` and its ref stays usable.
+
+A reply over 40000 characters is cut: `truncationReason="output_budget"` and
+`narrowWith` says how to narrow the read. The vision target of
+`locate_scene_target` is never cut. The recovery and `nextObservation` of
+`act_verified`, and `locate_scene_target`, follow the format of the observation
+they come from. `winsight://scene/latest` stays `json`.
 
 ### `observe`
 
@@ -334,6 +404,11 @@ click, type, select, or hover.
 
 #### `act_and_observe`
 
+When the process is refused after the step (it closed under an allow list, or a
+denied application now shows in the window), `change`, `elements` and
+`screenshot` are omitted and `data.notObserved` says why; `success` still
+reflects the step.
+
 | Name | Type | Default | Description |
 | ---- | ---- | ------- | ----------- |
 | `step` | `BatchStep` | required | One step to execute or dry-run |
@@ -371,6 +446,77 @@ input. Under a call cap, the failure says the click was already sent and names
 | `assertAutomationId` / `assertName` | locator fields | type locator | Optional distinct assertion target |
 | `windowTitle` | string? | null | Scope to a window title substring |
 | `processId` | int? | session target | Target process |
+
+## `observe_desktop`
+
+See the whole desktop: every monitor and the windows on them. Read-only. Use it
+to find a window when the target is unknown. It is not part of the `compact`
+profile.
+
+| Name | Type | Default | Description |
+| ---- | ---- | ------- | ----------- |
+| `monitor` | int? | 1 | Monitor to picture, from `data.monitors` |
+| `includeImage` | bool | false | Add a PNG of that monitor, returned inline and never written to disk |
+| `includeOtherWindows` | bool | false | Return every window's title and draw every permitted window. It exposes unrelated documents and messages |
+| `scale` | number? | see below | Image scale, 0.1 to 1. By default the largest scale up to 1 that keeps the long edge at most 1568 px; the long edge never exceeds 2576 px |
+
+The answer is one text block, then the PNG when an image was taken. `data` has:
+
+- `coordinateSpace`: `screen`, physical pixels of the virtual desktop; values may
+  be negative.
+- `monitors[]`: `index` (1 is the primary, then left to right, top to bottom),
+  `primary`, `bounds`, `workArea`, `scale` (DPI / 96).
+- `windows[]`, topmost first: `windowHandle`, `processId`, `processName`,
+  `className`, `title` or `titleWithheld: true`, `state` (`normal`,
+  `minimized`, `maximized`), `monitor` (omitted when minimized or on no
+  monitor), `bounds`, `foreground`, `occluded`. The visible windows are listed,
+  untitled ones included; cloaked, tool and zero-size windows are not.
+  `occluded` means that on every monitor the window reaches, one window above
+  covers its whole visible part there; a cover made of several windows on one
+  monitor is not detected.
+- `session.locked`: the Windows session is locked. Windows are then listed with a
+  `warning` and no image.
+- `image`: `monitor`, `width`, `height`, `source` (`composed` or `screen`),
+  `maskedWindows`, `captureId`, `hint`.
+
+**Titles** follow [`list_windows`](#list_windows): only the session target's
+unless `includeOtherWindows=true`, and never the title of a process that the
+process lists refuse.
+
+**Picture.** By default it is composed from the windows themselves: only the
+session target's windows are drawn, every other one is a flat gray rectangle, and
+with no target they all are. With `includeOtherWindows=true` and no process list
+it is a plain copy of the monitor, taskbar and notifications included. With a
+process list it stays composed and draws the permitted processes: a refused
+window is never read, rather than copied and masked afterwards. A composition
+leaves out minimized, cloaked, fully transparent and click-through windows.
+
+In a composed picture a window is also flat, and counted in `maskedWindows`, when
+it does not respond, cannot be printed, or is stretched by Windows: an
+application that does not follow the scale of its monitor (DPI-unaware or
+system-aware) on a monitor of another DPI. `data.warning` then says how many
+were not drawn for that reason. Use `observe_scene` or `capture_screenshot` with
+`captureSource="screen"` for them; a screen copy draws them.
+
+**Clicking the picture.** Pass `captureId` with the image `x`, `y` to
+[`click_point`](#click_point), `hover_point`, `scroll_point` or a `run_steps`
+step. The pixel belongs to the topmost window drawn there, and `processId` (or
+the session target) must own that window. A window that only moved still works.
+
+**Host lock.** `WINSIGHT_DESKTOP_CAPTURE`: unset, a call may ask for the other
+windows; `masked` answers `policy_denied` to `includeOtherWindows=true`; `off`
+also answers `policy_denied` to `includeImage=true` and withholds every title,
+the target's included. Any other value behaves as `masked`, with one line on
+stderr.
+
+| Code | Meaning |
+| ---- | ------- |
+| `policy_denied` | The host lock forbids the request. Not retryable. |
+| `invalid_arguments` | Unknown monitor index (the valid ones are listed) or `scale` out of range. |
+| `desktop_changed` | Windows kept moving during a screen copy, after one retry. Retryable. |
+
+Known limits: a window that Windows stretches is flat in a composed picture, and
+a window that does not respond is found by a 250 ms probe before it is drawn.
 
 ## `get_user_activity`
 
@@ -454,12 +600,69 @@ without a follow-up `list_windows`/poll.
 
 | Name                 | Type    | Required | Description                                                            |
 | -------------------- | ------- | -------- | --------------------------------------------------------------------- |
-| `path`               | string  | yes      | Absolute path to the executable to launch                             |
+| `path`               | string? | one of `path`, `app` | Absolute path to the executable to launch                  |
+| `app`                | string? | one of `path`, `app` | Installed application, by name (see below)                |
 | `arguments`          | string? | no       | Command-line arguments. A list of strings is also accepted: it is quoted into one command line, reported in a second text block |
 | `workingDirectory`   | string? | no       | Working directory; defaults to the executable's own directory         |
 | `waitForWindowTitle` | string? | no       | Case-insensitive substring of the window title to wait for. When omitted, waits for the process's main window |
 | `timeoutMs`          | int     | no       | Max wait for the window. Default 15000; max 120000                    |
 | `setAsTarget`        | bool    | no       | Bind the launched process as the session target. Default true         |
+| `environment`        | object? | no       | Variables added over the inherited ones; a `null` value removes one. Results report the names only |
+| `alias`              | string? | no       | Name for the new target, for `switch_target`: 1 to 32 ASCII letters, digits, `_` or `-`. Needs `setAsTarget` |
+
+Giving both `path` and `app`, neither, a blank `app`, a malformed `alias` or an
+`alias` with `setAsTarget=false` is `invalid_arguments`, before anything starts.
+So are an `environment` with an empty name, a name holding `=` or NUL, a value
+holding NUL, names differing only by case, more than 64 entries or more than
+32,768 characters. `environment` is refused (`policy_denied`) when
+`WINSIGHT_ALLOWED_EXECUTABLES` is set, and `environment_unsupported` for a
+packaged application.
+
+**By name.** `app` is compared without case with, in this order: the appId
+(AUMID), the display name, then the executable file name with or without `.exe`.
+The last one only matches entries that start the program itself: a shortcut that
+passes no argument, or a packaged entry whose manifest names that file. A
+partial name never starts anything. An entry that runs a program with arguments
+is started by its appId or display name; its arguments come first, then
+`arguments`. A packaged application is activated; `workingDirectory` does not
+apply to it, and it is refused while `WINSIGHT_ALLOWED_EXECUTABLES` is set.
+
+| `code` | Meaning |
+| ------ | ------- |
+| `app_not_found` | No match. `data.candidates` `[{name, appId, arguments?}]`, at most 10, and `data.installedCount`. |
+| `app_ambiguous` | Several applications match; same fields. |
+| `app_not_launchable` | The entry opens a document, a console or an address (`name`, `appId`). |
+| `app_catalog_unavailable` | The list of installed applications cannot be read: use `path`. |
+| `activation_unconfirmed` | The activation did not answer within 30 s; the application may still start. Do not call `launch_app` again at once, check with `list_windows`. |
+
+Candidates list only entries that `launch_app` would accept. Call again with the
+exact `appId` of one of them.
+
+A success by name adds `application` `{name, appId, arguments?}`. `processId` is
+the owner of the window; `appProcessId` is given when the activated process is
+another one.
+
+**Shared frame host.** Some packaged applications show in a window of
+`ApplicationFrameHost`, one process for several of them. The session target is
+then the launched window only, `data.hint` asks for `windowTitle` or
+`windowHandle` on the next calls, and [`close_app`](#close_app) closes that
+window, never the host.
+
+**Activation of a packaged application.** A non-zero exit of the activated
+process answers `exited_during_startup` with `exitCode`. After exit code `0` (or
+an unreadable one) a new window is still awaited: a window of the application
+that was already open is returned after 2 s, else the wait lasts until
+`timeoutMs`, then `exited_during_startup` with `retryable: false`: the
+application may have handed over, so check `list_windows` and do not relaunch at
+once. While the activated process is alive, a window of another process that was
+open before the call is never returned: the answer is `window_timeout` with
+`data.candidates` `[{processId, windowHandle}]`.
+
+**Reused process.** `reusedRunningProcess: true` says that the returned window
+belongs to a process that was running before the call (for a frame, the
+application it shows counts). When `environment` was given, `warning` says that
+the variables may not have reached it. `reusedRunningProcess` is never `false`:
+it is omitted for a new process and when this cannot be told.
 
 **Returns**: `OperationResult` wrapping a `LaunchResult`:
 
@@ -489,8 +692,8 @@ cleared (named aliases are kept), so nothing acts on the wrong application.
 The executable allow-list and the deny list are checked before the dry-run
 preview, so a preview never succeeds for a launch that would be denied; that
 refusal starts with `policy_denied:`. When the launched or handed-off process is
-refused by the process lists, `window.title` is `""` and `matchingProfiles` is
-omitted. The tool is announced as destructive, so a client may ask before it.
+refused by the process lists, `matchingProfiles` is omitted and `window.title`
+is `""`; after a launch by name (`app`), the whole `window` is omitted. The tool is announced as destructive, so a client may ask before it.
 
 The call fails explicitly when the executable is missing, the process exits
 during startup with a non-zero code (the exit code is reported), or no matching
@@ -502,10 +705,11 @@ Each of these failures carries a `data.code`:
 | ------ | ------------------- |
 | `executable_not_found` | none |
 | `start_failed` | none |
-| `exited_during_startup` | `processId`, `exitCode` |
-| `window_timeout` | `processId`, `stillRunning: true`, `retryable: false`: the process was left running, so use `processId` rather than launching it again |
+| `exited_during_startup` | `processId`, `exitCode` (absent when unreadable), `retryable: false` on some activations |
+| `window_timeout` | `processId`, `stillRunning: true`, `retryable: false`, sometimes `candidates`: the process was left running, so use `processId` rather than launching it again |
 
-A process that exits with code `0` before showing a window is treated as a stub
+For a launch by executable (`path`, or a classic entry by name), a process that
+exits with code `0` before showing a window is treated as a stub
 launcher or app execution alias that hands off to another process. A new window
 is bound, and `handedOffToProcessId` reported, only when it can be tied to the
 application: its title contains `waitForWindowTitle` when given; otherwise its
@@ -536,7 +740,7 @@ terminal application with its own window to see them.
 
 ## `close_app`
 
-Close a process by id. By default this requests a graceful shutdown
+Close a process, or one window. By default this requests a graceful shutdown
 (`CloseMainWindow`) and waits up to `timeoutMs` (five seconds by default). If
 the application remains open, the call fails with `still_running` and lists the
 windows that may be holding it. Complete any save confirmation before retrying.
@@ -544,16 +748,39 @@ Only `force=true` kills the process tree; a graceful request never escalates to
 a kill.
 
 Closing a process is an action: the process that hosts the server is refused
-(`own_host_protected`). A successful close forgets only the session default and
-the named aliases bound to that process id; the other targets are kept.
+(`own_host_protected`). A successful close of a process forgets the session
+default and the named aliases bound to that process id, with its step history and
+typed texts; the other targets are kept.
 
 **Parameters**
 
 | Name        | Type | Required | Description                                            |
 | ----------- | ---- | -------- | ------------------------------------------------------ |
-| `processId` | int  | yes      | Process id to close (from `launch_app` or `list_windows`) |
+| `processId` | int? | no       | Process id to close; defaults to the session target    |
 | `force`     | bool | no       | Kill the process tree immediately                      |
 | `timeoutMs` | int  | no       | Grace period of a graceful close. Default 5000; 1 to 30000 |
+| `windowHandle` | long? | no  | Close this top-level window only. Not with `force` (`invalid_arguments`) |
+
+**One window.** With `windowHandle`, the window is asked to close and the call
+waits for it to leave the screen. A success is `{processId, windowHandle,
+closed: true, processExited}`, with `hidden: true` when the application hid the
+window and still runs without it. A window that stays answers `still_open` with
+`blockingWindows`. The handle is checked like that of
+[`manage_window`](#manage_window). The targets are dropped when the process
+ended. Closing the window that `launch_app` kept as the target (see below) also
+clears the default target; the named aliases are then kept.
+
+**Shared hosts.** `ApplicationFrameHost` and `explorer` show windows of more than
+one application, so they are never closed as a whole. Without `windowHandle`,
+`close_app` closes the window that `launch_app` kept as the target; otherwise,
+and whatever `force` says, it fails with `shared_host_process`
+(`data.suggestedArgs` gives `{processId, windowHandle}` when a window is kept).
+When the kept window is already gone, or now shows another application, the
+answer is a success with `alreadyClosed: true`, nothing is sent and the default
+target is cleared. While a deny list is set, a frame is closed only when what it
+shows can be read and is permitted: a denied application answers
+`policy_denied`, an unreadable one `frame_content_unknown` (restore a minimized
+window first).
 
 **Returns**: `OperationResult` whose `data` reports `processId` and whether the
 process was force-killed; a process that is already gone is reported as success
@@ -618,7 +845,8 @@ dropdown menus, flyouts, tooltips) are discoverable, not just reachable.
 **Title withholding** (breaking change in the default behaviour): in desktop-wide
 mode (no `processId`), every process other than the session target gets
 `title: ""` and `titleWithheld: true`, also when no target is set, because
-desktop titles can expose unrelated documents, chats, and browser tabs. Every
+desktop titles can expose unrelated documents, chats, and browser tabs. On a
+shared frame host kept by `launch_app`, the other frames are withheld too. Every
 entry carries `titleWithheld`. Discover targets by `processName`, `className`,
 and bounds, or pass `includeTitles=true` when a title is needed. Per-process
 mode (`processId` set) is unchanged and always returns full titles. The
@@ -850,6 +1078,29 @@ and click it.
 | `index`        | int?    | no       | Pick among multiple matches                        |
 | `windowTitle`  | string? | no       | Scope to windows whose title contains this text    |
 | `clickStyle`   | string? | no       | `single` (default), `double`, or `right`           |
+| `backgroundOnly` | bool  | no       | Act through UI Automation only (see below). Default false |
+
+**Acting in the background** - `click_element`, `type_text` and `select_item`
+take `backgroundOnly=true`: the action goes through UI Automation patterns, with
+no focus, mouse or keyboard, and no window is raised. It runs while a person is
+active (`WINSIGHT_YIELD_TO_USER_MS` is not applied); the process lists, own-host
+protection, dry run, the stop switch and `session_locked` still apply. When no
+pattern can do it, the answer is `background_unsupported` (`retryable: false`),
+no pointer or keyboard input is sent, and there is no fallback. A success carries
+`data.background: true`.
+
+- `click_element` tries Invoke, Toggle, SelectionItem, then ExpandCollapse. A
+  double or right click is refused.
+- `type_text` needs a writable Value pattern. A password field and an element in
+  WebView2 are refused; `focusWindow` or `allowWebView2Input` with it is
+  `invalid_arguments`.
+- `select_item` matches items as usual. A drop-down list that only closes with a
+  real click (editable WinForms) is refused, as is a container or item that lacks
+  the needed pattern; a combo box may have been opened and closed again.
+
+`act_verified` and `run_verified_steps` take it too (see
+[verified control](verified-control.md)); `run_steps` and the other input tools
+do not.
 
 **Resolution order** (`single`): Invoke pattern → Toggle pattern → mouse
 click on center. `double` and `right` are always physical mouse actions.
@@ -865,7 +1116,9 @@ read once more just before the press. Refusals: `point_occluded` (`data`:
 `occluderHandle`, `occluderProcessId`, `occluderProcessName`; the advice names
 a modal dialog when the element's window is disabled),
 `element_has_no_bounds` and `point_off_desktop`. Invoke and Toggle are not
-checked, so they still work on a covered or minimized window. The
+checked this way, so they still work on a covered or minimized window (except a
+minimized packaged application while a deny list is set, see
+[Owner guardrails](#owner-guardrails-deny-list-own-host-stop-switch)). The
 `right_click`, `double_click` and `drag_to` actions of `act_verified` follow
 the same rule.
 
@@ -906,7 +1159,7 @@ on it.
 | `allowOutOfWindow` | bool   | no       | With `coordinateSpace=screen`, allow points outside the target window bounds. Default false. |
 | `focusWindow`     | bool    | no       | Raise the target window and verify it owns the foreground before the point is validated. Default false. |
 | `settleMs`        | int?    | no       | Milliseconds the pointer rests on the point before the press, 0 to 2000. Default 150. |
-| `captureId`       | string? | no       | `captureId` of a scaled or cropped `capture_screenshot`: `x,y` are then pixels of that image |
+| `captureId`       | string? | no       | `captureId` of a scaled or cropped `capture_screenshot`, or of `observe_desktop`: `x,y` are then pixels of that image |
 
 **Pixels of a smaller capture** - with `captureId`, the server converts `x,y`
 (the center of that image pixel) into window coordinates and sends the input to
@@ -917,7 +1170,25 @@ the captured window, even if it has moved. Refused, with nothing sent:
 kept, per server); `capture_stale` when the capture no longer describes the
 target, with `data.reason` `window_closed`, `process_changed`,
 `window_resized` or `window_title` (`windowTitle` given and not matching the
-captured window). Both carry `data.code` and `data.captureId`.
+captured window). Both carry `data.code` and `data.captureId`. When the only
+difference is the `processId` of the call, `data.processId` gives the owner: pass
+it with the same `captureId`.
+
+A `captureId` of [`observe_desktop`](#observe_desktop) works the same way, with
+one more refusal, `capture_point_unowned`, nothing sent:
+
+- a pixel of a window of another process: `data.processId` names it, pass it with
+  the same `captureId`;
+- a window that could be shown but gave no pixels (it does not respond or cannot
+  be printed): `data.processId` and `data.retryable: true`. Wait and call
+  `observe_desktop` again, or `set_target` that process and use
+  `capture_screenshot` with `captureSource="screen"`;
+- a window Windows stretches, which is never composed: `data.processId` and
+  `data.retryable: false`. `set_target` that process, use `capture_screenshot`
+  with `captureSource="screen"` on the window, then pass `x,y` of that image
+  (with its `captureId` when it returns one);
+- a masked window or no window at all: `set_target` the process to act on and
+  call `observe_desktop` again.
 
 `coordinateSpace=window` interprets `x,y` in the target window's coordinate
 space, the **same origin as a full-window screenshot**, so the `x,y` returned
@@ -1014,6 +1285,7 @@ Locate an element and write text into it. Same locator parameters as
 | `text` | string | yes      | Text to send |
 | `focusWindow` | bool | no | Bring the matched top-level window to the foreground before writing; fails if `GetForegroundWindow` does not match |
 | `allowWebView2Input` | bool | no | Write even when the element sits inside a WebView2 surface (default false) |
+| `backgroundOnly` | bool | no | Set the value without focus or keyboard (see [`click_element`](#click_element)) |
 
 **Resolution order**: Value pattern (when writable) → focus + keyboard.Type.
 
@@ -1194,6 +1466,9 @@ shared locator parameters. Name the item with exactly one of:
 | `itemNameContains` | string? | Case-insensitive substring of the name               |
 | `itemNamePattern`  | string? | .NET regular expression the name must match (250 ms evaluation cap) |
 
+`backgroundOnly=true` selects without focus or input (see
+[`click_element`](#click_element)).
+
 Substring and pattern selection survive names that carry live data, such as a
 tree row named `lab-c, protocol SFTP, state Reachable (1 ms) · 13:03:33` whose
 clock changes every second: `itemNameContains: "lab-c,"` keeps matching. They
@@ -1283,6 +1558,12 @@ receive input (deny list, allow lists, own host), and when the owner of that
 window cannot be read while a process list is set. The refusal carries the
 matching `data.code`.
 
+The stop switch is read before each move and before the release: a stopped drag
+answers `stopped_by_user` (not retryable). Just before the release, the owner of
+the window under the pointer is checked again (`point_occluded`, or the refusal
+of the recipient with `allowOutOfWindow`). In both cases the button is released
+back at the start point, so nothing is dropped.
+
 The button is pressed only after the pointer reached the source and the source
 was checked again; otherwise nothing is pressed (`cursor_moved`,
 `move_not_applied` or `point_occluded`).
@@ -1337,16 +1618,32 @@ readable).
 
 ## `manage_window`
 
-Move, resize, maximize, minimize or restore a top-level window of the target
-process: the main window by default, or the first window whose title contains
-`windowTitle`.
+Move, resize, maximize, minimize, restore or activate a top-level window of the
+target process: the main window by default, the first window whose title contains
+`windowTitle`, or `windowHandle`.
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| `action` | string | `move`, `resize`, `set_bounds`, `maximize`, `minimize`, or `restore` |
+| `action` | string | `move`, `resize`, `set_bounds`, `maximize`, `minimize`, `restore`, or `activate` |
 | `x`, `y` | int? | Outer frame position in screen pixels, for `move` and `set_bounds` |
 | `width`, `height` | int? | Outer frame size in pixels, for `resize` and `set_bounds` |
 | `windowTitle` | string? | Act on this window instead of the main window |
+| `windowHandle` | long? | Act on this window of the process. Not with `windowTitle` (`invalid_arguments`) |
+
+`activate` brings the window to the foreground, restoring it when minimized, and
+answers the window state with `foreground: true`; like any input it yields to the
+person and obeys the lock and the stop switch.
+
+A handle that is dead, hidden or not top-level is `window_not_found`; a window of
+another process is `window_not_in_process` with `data.ownerProcessId`. With no
+`processId` and no session target, the handle gives the process.
+
+While a deny list is set, every action but `minimize` checks a packaged
+application once it is on screen: a denied one is minimized again and answers
+`policy_denied`. When its content cannot be read, the answer is
+`frame_content_unknown` and says that the action was applied. An action that
+fails after it restored the window is checked too: a denied application is
+minimized again, and otherwise the original failure is returned.
 
 Moving or resizing a maximized or minimized window restores it first.
 `restore` always returns to normal bounds, even from a minimize that followed
@@ -1653,6 +1950,11 @@ is refused before it runs. A waiting step is shortened to what remains of
 with `user_active` carries `data: { code, humanIdleMs, retryAfterMs,
 suggestedTool, suggestedArgs }`; `session_locked` carries `data: { code, source }`.
 
+With a deny list or an allow list, the policy is asked before every step, reads
+and waits included; a refusal ends the batch, whatever `stopOnError` says.
+`type` with `focusWindow`, `key_chord`, `type_keys`, `click_point` and
+`scroll_point` steps also ask it once the window is raised.
+
 ## `replay_steps`
 
 Replay a `run_steps` artifact. It is a dry run by default so an agent can
@@ -1724,7 +2026,7 @@ result is often a black rectangle.
 | `includeImage` | bool  | no       | Attach the captured PNG as an inline image (default true). Set false to return only the JSON path. |
 | `mainWindow`  | bool   | no       | Capture the process main window even when a dialog or overlay is on top of it; ignored with `windowTitle` |
 | `captureSource` | string | no     | `window` (default, `PrintWindow` on one HWND) or `screen` (DWM-composited desktop rectangle of the target window bounds, so floating popups, menus, dropdowns, and tooltips appear while keeping window-relative coordinates for `click_point`) |
-| `allowOccluded` | bool | no       | When `captureSource="screen"`, allow capturing even when another process window occludes the target window (default `false`). Minimized, cloaked, or hidden targets are still refused. Refused with `policy_denied` while `WINSIGHT_DENIED_PROCESS_NAMES` is set. |
+| `allowOccluded` | bool | no       | When `captureSource="screen"`, allow capturing even when another process window occludes the target window (default `false`). Minimized, cloaked, or hidden targets are still refused. Refused with `policy_denied` while any process list is set. |
 | `scale`       | number | no       | Image scale, 0.1 to 1 (default 1), high-quality downscale of the image written and returned |
 | `region`      | object | no       | `{ x, y, width, height }` in window pixels, inside the window. Default: the whole window |
 
@@ -2442,7 +2744,13 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `foreground_rejects_synthetic_input` | Pointer input failures | Move was not applied and either a `SetCursorPos` probe returned `FALSE` with `GetLastError() == 0` or the foreground process is listed in `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS` (for example VMware Workstation while a powered-on VM is shown in the active tab; VMware host UI with no running VM in the active tab accepts synthetic input). |
 | `warning` (`foreground_may_reject_synthetic_input`) | `send_key_chord`, `type_keys`, `type_text` keyboard fallback | Non-blocking warning attached to successful keyboard results when the foreground process is listed in `WINSIGHT_SYNTHETIC_INPUT_REJECTING_HOSTS`. |
 | `output_path_not_png` / `output_path_not_overwritten` | `capture_screenshot`, `run_steps` `screenshot` step | `outputPath` does not end in `.png`, or names an existing non-empty file that is not a PNG. Nothing is captured or written. |
-| `capture_unknown` / `capture_stale` | `click_point`, `hover_point`, `scroll_point` with `captureId` | The capture id is unknown or expired, or the window, its size or its process changed. Capture again. Nothing is sent. |
+| `capture_unknown` / `capture_stale` | `click_point`, `hover_point`, `scroll_point` with `captureId` | The capture id is unknown or expired, or the window, its size or its process changed. Capture again; when `data.processId` is given, pass it with the same `captureId`. Nothing is sent. |
+| `capture_point_unowned` | `click_point`, `hover_point`, `scroll_point` with a desktop `captureId` | The pixel is flat, empty or on a window of another process. See [`click_point`](#click_point). Nothing is sent. |
+| `background_unsupported` | `click_element`, `type_text`, `select_item`, `act_verified`, `run_verified_steps` with `backgroundOnly` | No UI Automation pattern can do it. Not retryable. Call again without `backgroundOnly`. |
+| `shared_host_process` | `close_app` | The process shows windows of other applications: close one with `windowHandle`. |
+| `frame_content_unknown` | Input tools, `manage_window`, `close_app`, `act_verified` | With a deny list set, the application shown by a frame host window could not be read. Restore the window if it is minimized, observe, then retry. |
+| `target_process_replaced` | Tools using the session target | Its process ended and the id belongs to another one. Call `set_target`. |
+| `window_not_found` / `window_not_in_process` | `manage_window`, `close_app` with `windowHandle` | The handle is not a visible top-level window, or belongs to `data.ownerProcessId`. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` captures the DWM-composited desktop rectangle of the target window bounds (showing floating popups, menus, and tooltips while preserving window-relative coordinates); refused when not visible or occluded by another process unless `allowOccluded=true`. `ScreenshotResult.captureSource` reports the mode used. Only the DWM extended frame is copied (resize-border strips stay transparent; the image keeps the window-rectangle size), falling back to the full rectangle when the frame is unavailable. |
 | `warning` (`region_uniform`) | `capture_screenshot`, `capture_scene`, `read_text_visually` | Present when the captured or read area is a single color (sampled): check the application (stale or disconnected session) before concluding nothing is displayed. A legitimately blank window also triggers it. Joined with `" | "` when another warning applies. |
 | `warning` (`ocr_language_fallback`), `requestedLanguage` | `read_text_visually` | The requested OCR language was not installed and a recognizer of the same script was used; `language` is the one used. |
@@ -2452,18 +2760,18 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `sessionLockSource` | `get_user_activity` | Reports which method produced `sessionLocked`: `wts`, `input_desktop`, or `unknown`. |
 | `inputHookWarning` | `get_user_activity` (`diagnostics`) | Present when `WINSIGHT_INPUT_HOOK=1` failed to install, stalled, or was silently removed by Windows (`LowLevelHooksTimeout`), paired with `inputHookActive=false`. |
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Opt-in jiggler filter (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, default `15` px, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, default `25`%): regular small mouse-only moves do not reset `humanIdleMs`, and the learned period persists across Winsight and human interruptions. A lightweight background sampler (`WINSIGHT_ACTIVITY_SAMPLE_MS`, default `250` ms, `0` disables) feeds the detector and `recentInputs` between tool calls. |
-| `policy_denied` | Every process-scoped tool, `launch_app` | The deny list or an allow list refuses the process or executable, or `allowOccluded=true` with `captureSource="screen"` while a deny list is set. Do not work around it. |
+| `policy_denied` | Every process-scoped tool, `launch_app` | The deny list or an allow list refuses the process or executable, or `allowOccluded=true` with `captureSource="screen"` while a process list is set. Do not work around it. |
 | `own_host_protected` | Every tool that acts on a process | The target hosts this server. `WINSIGHT_ALLOW_OWN_HOST` lifts it. |
 | `stopped_by_user` | Every action | The person stopped Winsight. When the action is refused before it starts, `data` is `{ code, source, retryable, stoppedSinceUtc? }`. Do not retry. |
 | `target_disabled` | `act_verified`, verified batches | The target is disabled and otherwise unchanged; status `stale`, nothing sent. |
 | `process_exited` | `act_verified`, verified batches | The process ended after the action: `dispatched_unconfirmed` with `evidence: { processExited, exitCode?, exception? }`, except `window_closed` with exit code `0`, which is `verified`. |
 | `window_renamed` | `act_verified` `absent`, verified batches | The window named by the expectation still exists under another title: the absence is not proved. |
-| `expect_window_not_observed` | `act_verified`, verified batches | `window_closed` or `absent` names a window the observation did not contain: `blocked`, nothing sent, `data.windows` lists the titles. |
+| `expect_window_not_observed` | `act_verified`, verified batches | `window_closed`, `absent` or `any_change` names a window the observation did not contain: `blocked`, nothing sent, `data.windows` lists the titles. |
 | `target_gone` | `act_verified` (evidence) | The acted element could not be read after the action when the expectation omits `locator`. |
 | `step_target_ambiguous` / `step_target_not_found` / `scene_incomplete` | `run_verified_steps`, `run_app_profile` | The step target matched several elements, none, or the search was truncated (`truncationReason`). Nothing sent for that step. |
 | `expected_contains_typed_text` | `save_verified_history_as_profile` (`data.skippedSteps`) | A step was left out because saving it would write typed text into the profile. |
 | `session_locked` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | Refuses UI input while `sessionLocked` is `true`; read-only tools keep working. When a tool is refused before acting, `data` is `{ code, source }`. |
-| `user_active` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS`. `backgroundOnly=true` actions are exempt. When a tool is refused before acting, `data` is `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` being `wait_for_user_idle`. |
+| `user_active` | All input tools, `act_verified`, `run_steps`, `run_verified_steps` | A person used the desktop more recently than `WINSIGHT_YIELD_TO_USER_MS`. `backgroundOnly=true` actions are exempt (`act_verified`, `run_verified_steps`, `click_element`, `type_text`, `select_item`). When a tool is refused before acting, `data` is `{ code, humanIdleMs, retryAfterMs, suggestedTool, suggestedArgs }`, `suggestedTool` being `wait_for_user_idle`. |
 | `handedOffToProcessId` | `launch_app` | Present when a stub launcher or app execution alias exited with code `0` and handed off to a new top-level window in another process. |
 | `handoff_unconfirmed` | `launch_app` | The started process exited with code `0` and no new window could be tied to the application. Do not relaunch: pick a process from `candidates` with `set_target`. |
 

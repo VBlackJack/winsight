@@ -31,7 +31,8 @@ public static partial class AgentExperienceTool
     private static readonly char[] TermSeparators = { ' ', '-', '_', '.', ':' };
     private static readonly string[] DefaultLoop =
     {
-        "set_target after launch_app or list_windows (pick by processName/className; includeTitles=true only to find an app by title)",
+        "observe_desktop (full tool profile) if you do not know what is open; " +
+        "launch_app (it sets the target), or list_windows then set_target (pick by processName/className; includeTitles=true only to find an app by title)",
         "observe_scene to get expiring references, windows, states and supported actions",
         "act_verified with an explicit postcondition and dryRun=true to preview",
         "act_verified with dryRun=false, then inspect verified and dispatched separately",
@@ -310,17 +311,39 @@ public static partial class AgentExperienceTool
             }
 
             bool effectiveDryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled;
+            BatchStep[] steps = [step with { ProcessId = pid }];
+            if (!effectiveDryRun)
+            {
+                TypedSteps.Remember(memory, steps, pid);
+            }
             UiSnapshot before = snapshotter.Capture(pid, windowTitle);
             BatchResult result = runner.Run(
-                new[] { step with { ProcessId = pid } },
+                steps,
                 pid,
                 stopOnError: true,
                 maxDurationMs: null,
-                dryRun: effectiveDryRun)
+                dryRun: effectiveDryRun,
+                stopOnForegroundChange: true,
+                observer: null,
+                ToolAccessPolicy.BatchGuard,
+                CancellationToken.None)
                 with
             {
                 DryRun = effectiveDryRun,
             };
+            // The step may have brought a denied application into the frame: nothing of it is read.
+            if (!ToolAccessPolicy.TryAuthorizeProcess(pid, out string unread))
+            {
+                var unobserved = new
+                {
+                    processId = pid,
+                    dryRun = effectiveDryRun,
+                    action = result,
+                    notObserved = unread,
+                };
+                return JsonSerializer.Serialize(
+                    AgentMacroResult.FromBatch("act_and_observe", result, unobserved), JsonOptions.Default);
+            }
             UiSnapshot after = snapshotter.Capture(pid, windowTitle);
             UiChange change = UiDiffer.Diff(before, after);
             IReadOnlyList<UiInteractable> elements = scanner.Describe(pid, windowTitle, 100);

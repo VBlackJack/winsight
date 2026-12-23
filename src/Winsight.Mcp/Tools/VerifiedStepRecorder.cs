@@ -30,6 +30,9 @@ internal static class VerifiedStepRecorder
     // A shorter typed text inside a label is a coincidence; equal to it, it is not.
     private const int MinimumTracedLength = 4;
 
+    // A reformatted fragment gives a typed text away only when it is at least 1/this of it.
+    private const int MinimumFragmentShare = 2;
+
     public static void Record(SessionMemory memory, SceneStore.Entry entry, SceneElement node, SceneAction request)
     {
         if (node.Source != "uia") return;
@@ -50,7 +53,12 @@ internal static class VerifiedStepRecorder
             expectedParameter = textParameter;
         }
 
-        if (QuotesTypedText(typed, expect) ||
+        // The field may show the text in another form, which no comparison can be sure to see.
+        bool readsTypedField = textParameter is not null && expectedParameter is null &&
+            expect.Kind is ExpectationKinds.Value or ExpectationKinds.ValueContains &&
+            (request.Expect.Locator is null || VerifiedSceneTool.Matches(node, request.Expect.Locator));
+
+        if (readsTypedField || QuotesTypedText(typed, expect) ||
             Carries(typed, expect.Locator?.Name, expect.WindowTitle, node.Locator.Name, request.ItemName))
         {
             memory.SkipVerifiedStep(entry.ProcessId, new SkippedStep(ordinal - 1, ContainsTypedTextReason));
@@ -85,9 +93,49 @@ internal static class VerifiedStepRecorder
         if (expect.Expected is not { } expected) return false;
         if (expect.Kind is ExpectationKinds.Selected or ExpectationKinds.Toggle or
             ExpectationKinds.Focused or ExpectationKinds.Visible) return false;
-        return typed.Any(text => expected.Contains(text, StringComparison.Ordinal) ||
-            (expected.Length >= MinimumTracedLength && text.Contains(expected, StringComparison.Ordinal)));
+        return typed.Any(text => Quotes(expected, text) ||
+            (expected.Length >= MinimumTracedLength && text.Contains(expected, StringComparison.Ordinal)) ||
+            QuotesReformattedText(text, expected));
     }
+
+    // A very short typed text inside a longer word or number is a coincidence: it counts when it
+    // is the whole expected text, or stands alone in it.
+    private static bool Quotes(string expected, string text) =>
+        text.Length >= MinimumTracedLength
+            ? expected.Contains(text, StringComparison.Ordinal)
+            : string.Equals(expected, text, StringComparison.Ordinal) ||
+              (text.Any(char.IsLetterOrDigit) && StandsAlone(expected, text));
+
+    private static bool StandsAlone(string expected, string text)
+    {
+        for (int at = expected.IndexOf(text, StringComparison.Ordinal);
+             at >= 0;
+             at = expected.IndexOf(text, at + 1, StringComparison.Ordinal))
+        {
+            int end = at + text.Length;
+            if ((at == 0 || !char.IsLetterOrDigit(expected[at - 1])) &&
+                (end == expected.Length || !char.IsLetterOrDigit(expected[end])))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Masks, casing and line endings: only letters and digits are compared, and only
+    // when the typed text has enough of them to be told apart.
+    private static bool QuotesReformattedText(string typed, string expected)
+    {
+        string typedCore = LettersAndDigits(typed);
+        if (typedCore.Length < MinimumTracedLength) return false;
+        string expectedCore = LettersAndDigits(expected);
+        return expectedCore.Contains(typedCore, StringComparison.OrdinalIgnoreCase) ||
+            (expectedCore.Length >= MinimumTracedLength &&
+             expectedCore.Length * MinimumFragmentShare >= typedCore.Length &&
+             typedCore.Contains(expectedCore, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string LettersAndDigits(string text) => string.Concat(text.Where(char.IsLetterOrDigit));
 
     private static bool Carries(IReadOnlyList<string> typed, params string?[] fields) =>
         fields.Any(field => field is not null && typed.Any(text =>

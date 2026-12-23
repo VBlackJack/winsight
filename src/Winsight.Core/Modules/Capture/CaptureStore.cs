@@ -40,6 +40,19 @@ public interface ICaptureWindowProbe
 public sealed record CapturedPoint(int X, int Y, WindowIdentity Window);
 
 /// <summary>
+/// One window of a monitor picture: its identity at capture, the screen area it
+/// took there, and whether only a flat rectangle stands for it. Masked tells a
+/// window that may not be shown from one that gave no pixels, and Stretched one
+/// that no picture of the monitor will ever compose.
+/// </summary>
+public sealed record CapturedWindow(
+    WindowIdentity Window, WindowBounds Area, bool Flat, bool Masked = false, bool Stretched = false);
+
+/// <summary>A monitor picture: the monitor, the image size and its windows, topmost first.</summary>
+public sealed record MonitorCapture(
+    WindowBounds Monitor, int ImageWidth, int ImageHeight, IReadOnlyList<CapturedWindow> Windows);
+
+/// <summary>
 /// Remembers how the latest scaled or cropped captures map to their windows, so
 /// a pixel read on such an image is never taken for a window coordinate. Holds
 /// metadata only, never pixels.
@@ -50,10 +63,15 @@ public sealed class CaptureStore
     public const int Capacity = 64;
     public const string StaleCode = "capture_stale";
     public const string UnknownCode = "capture_unknown";
+    public const string UnownedCode = "capture_point_unowned";
 
     private const string Hint =
         "Pixels of this image are not window coordinates: pass captureId with x and y to click_point, " +
         "hover_point or scroll_point.";
+
+    /// <summary>The hint of a monitor picture, whose pixels belong to several windows.</summary>
+    public const string MonitorHint =
+        Hint + " processId (or the session target) must be the process owning the window under the pixel.";
     private const string ClosedReason = "window_closed";
     private const string ProcessReason = "process_changed";
     private const string SizeReason = "window_resized";
@@ -127,7 +145,28 @@ public sealed class CaptureStore
             ?? throw new ArgumentException("The capture names no region.", nameof(capture));
 
         CaptureWindowState? state = _probe.Read(window.Handle);
-        Entry entry = new(window, state?.ProcessStartTimeUtc, region, capture.Width, capture.Height);
+        return Store(new WindowEntry(
+            window, state?.ProcessStartTimeUtc, region, capture.Width, capture.Height));
+    }
+
+    /// <summary>Remember a monitor picture and return its id.</summary>
+    public string AddMonitor(MonitorCapture capture)
+    {
+        ArgumentNullException.ThrowIfNull(capture);
+        List<MonitorWindow> windows = capture.Windows
+            .Select(drawn => new MonitorWindow(
+                drawn.Window,
+                drawn.Flat ? null : _probe.Read(drawn.Window.Handle)?.ProcessStartTimeUtc,
+                drawn.Area,
+                drawn.Flat,
+                drawn.Masked,
+                drawn.Stretched))
+            .ToList();
+        return Store(new MonitorEntry(capture.Monitor, windows, capture.ImageWidth, capture.ImageHeight));
+    }
+
+    private string Store(Entry entry)
+    {
         string id = Guid.NewGuid().ToString("N");
         lock (_gate)
         {
@@ -177,41 +216,168 @@ public sealed class CaptureStore
             return false;
         }
 
-        CaptureWindowState? state = _probe.Read(entry.Window.Handle);
-        string? reason = StaleReason(entry, state, processId, windowTitle);
-        if (reason is not null)
+        return entry is MonitorEntry monitor
+            ? TryResolveOnMonitor(monitor, captureId, processId, x, y, windowTitle, out point, out refusal)
+            : TryResolveOnWindow((WindowEntry)entry, captureId, processId, x, y, windowTitle, out point, out refusal);
+    }
+
+    private bool TryResolveOnWindow(
+        WindowEntry entry, string captureId, int processId, int x, int y, string? windowTitle,
+        out CapturedPoint point, out OperationResult? refusal)
+    {
+        point = null!;
+        if (!TryCheckStale(
+                captureId, entry.Window, entry.ProcessStartTimeUtc, processId, windowTitle,
+                out WindowBounds current, out refusal))
         {
-            refusal = OperationResult.FailureWith(
-                $"{StaleCode}: the capture no longer describes the target ({reason}). Capture again. " +
-                "Nothing was sent.",
-                new { code = StaleCode, captureId, reason });
             return false;
         }
-
         (int windowX, int windowY) = CaptureImage.ToWindowPoint(
             entry.Region, entry.ImageWidth, entry.ImageHeight, x, y);
-        point = new CapturedPoint(windowX, windowY, entry.Window with { Bounds = state!.Bounds });
+        point = new CapturedPoint(windowX, windowY, entry.Window with { Bounds = current });
+        return true;
+    }
+
+    // The pixel belongs to the topmost window drawn over it; the point is relative
+    // to that window as it was, so it follows a window that only moved.
+    private bool TryResolveOnMonitor(
+        MonitorEntry entry, string captureId, int processId, int x, int y, string? windowTitle,
+        out CapturedPoint point, out OperationResult? refusal)
+    {
+        point = null!;
+        WindowRegion monitor = new(
+            entry.Monitor.Left, entry.Monitor.Top, entry.Monitor.Width, entry.Monitor.Height);
+        (int screenX, int screenY) = CaptureImage.ToWindowPoint(
+            monitor, entry.ImageWidth, entry.ImageHeight, x, y);
+        MonitorWindow? owner = entry.Windows.FirstOrDefault(window => Contains(window.Area, screenX, screenY));
+        if (owner is null || owner.Flat)
+        {
+            refusal = Unowned(captureId, owner, processId);
+            return false;
+        }
+        // Said before the staleness checks: the capture is good, the call names the wrong process.
+        if (owner.Window.ProcessId != processId)
+        {
+            refusal = OtherProcess(captureId, owner.Window.ProcessId, processId);
+            return false;
+        }
+        if (!TryCheckStale(
+                captureId, owner.Window, owner.ProcessStartTimeUtc, processId, windowTitle,
+                out WindowBounds current, out refusal))
+        {
+            return false;
+        }
+        point = new CapturedPoint(
+            screenX - owner.Window.Bounds.Left,
+            screenY - owner.Window.Bounds.Top,
+            owner.Window with { Bounds = current });
+        return true;
+    }
+
+    private bool TryCheckStale(
+        string captureId, WindowIdentity window, DateTime? startedAt, int processId, string? windowTitle,
+        out WindowBounds current, out OperationResult? refusal)
+    {
+        CaptureWindowState? state = _probe.Read(window.Handle);
+        string? reason = StaleReason(window, startedAt, state, processId, windowTitle);
+        if (reason is not null)
+        {
+            current = null!;
+            // Nothing is stale when the window passes every check for its own process.
+            refusal = processId != window.ProcessId &&
+                      StaleReason(window, startedAt, state, window.ProcessId, windowTitle) is null
+                ? WrongProcess(captureId, window.ProcessId, processId)
+                : OperationResult.FailureWith(
+                    $"{StaleCode}: the capture no longer describes the target ({reason}). Capture again. " +
+                    "Nothing was sent.",
+                    new { code = StaleCode, captureId, reason });
+            return false;
+        }
+        current = state!.Bounds;
         refusal = null;
         return true;
     }
+
+    private static bool Contains(WindowBounds area, int screenX, int screenY) =>
+        WindowPointMapper.Contains(area.Width, area.Height, screenX - area.Left, screenY - area.Top);
+
+    private static OperationResult Unowned(string captureId, MonitorWindow? owner, int processId)
+    {
+        int? ownerProcessId = owner?.Window.ProcessId;
+        if (owner is { Masked: false })
+        {
+            return NoPixels(captureId, owner.Window.ProcessId, processId, owner.Stretched);
+        }
+        string what = ownerProcessId is int masked
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"the pixel is on a masked window of process {masked}. set_target that window's process")
+            : "no window of the image is under the pixel. set_target the process of the window to act on";
+        return OperationResult.FailureWith(
+            $"{UnownedCode}: {what} and call observe_desktop again. Nothing was sent.",
+            new { code = UnownedCode, captureId, processId = ownerProcessId });
+    }
+
+    // The window may be shown: targeting it again would not make it drawable.
+    private static OperationResult NoPixels(string captureId, int owner, int processId, bool stretched)
+    {
+        string screen = owner == processId
+            ? "use"
+            : string.Create(CultureInfo.InvariantCulture, $"set_target process {owner} and use");
+        if (stretched)
+        {
+            return OperationResult.FailureWith(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{UnownedCode}: Windows stretches this window of process {owner} to the scale of its " +
+                    $"monitor, so it is never composed: waiting changes nothing. Instead, {screen} " +
+                    $"capture_screenshot with captureSource=\"screen\" on it, then pass x and y of that image " +
+                    $"(with its captureId when it returns one). Nothing was sent."),
+                new { code = UnownedCode, captureId, processId = owner, retryable = false });
+        }
+        return OperationResult.FailureWith(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"{UnownedCode}: this window of process {owner} gave no pixels (it does not respond, " +
+                $"cannot be printed or is stretched by Windows). Wait and call observe_desktop again, or " +
+                $"{screen} capture_screenshot with captureSource=\"screen\". Nothing was sent."),
+            new { code = UnownedCode, captureId, processId = owner, retryable = true });
+    }
+
+    private static OperationResult OtherProcess(string captureId, int owner, int processId) =>
+        OperationResult.FailureWith(
+            $"{UnownedCode}: {PassOwner(owner, processId)}",
+            new { code = UnownedCode, captureId, processId = owner });
+
+    private static OperationResult WrongProcess(string captureId, int owner, int processId) =>
+        OperationResult.FailureWith(
+            $"{StaleCode}: {PassOwner(owner, processId)}",
+            new { code = StaleCode, captureId, reason = ProcessReason, processId = owner });
+
+    private static string PassOwner(int owner, int processId) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"the pixel is on a window of process {owner}, not of process {processId}: pass processId={owner} " +
+            $"with the same captureId. Nothing was sent.");
 
     private static OperationResult Unknown(string captureId) =>
         OperationResult.FailureWith(
             $"{UnknownCode}: captureId is unknown or expired. Capture again. Nothing was sent.",
             new { code = UnknownCode, captureId });
 
-    private static string? StaleReason(Entry entry, CaptureWindowState? state, int processId, string? windowTitle)
+    private static string? StaleReason(
+        WindowIdentity window, DateTime? startedAt, CaptureWindowState? state, int processId, string? windowTitle)
     {
         if (state is null)
         {
             return ClosedReason;
         }
-        if (processId != entry.Window.ProcessId || state.ProcessId != entry.Window.ProcessId ||
-            state.ProcessStartTimeUtc != entry.ProcessStartTimeUtc)
+        if (processId != window.ProcessId || state.ProcessId != window.ProcessId ||
+            state.ProcessStartTimeUtc != startedAt)
         {
             return ProcessReason;
         }
-        if (state.Bounds.Width != entry.Window.Bounds.Width || state.Bounds.Height != entry.Window.Bounds.Height)
+        if (state.Bounds.Width != window.Bounds.Width || state.Bounds.Height != window.Bounds.Height)
         {
             return SizeReason;
         }
@@ -221,12 +387,24 @@ public sealed class CaptureStore
             : TitleReason;
     }
 
-    private sealed record Entry(
+    private abstract record Entry(int ImageWidth, int ImageHeight);
+
+    private sealed record WindowEntry(
         WindowIdentity Window,
         DateTime? ProcessStartTimeUtc,
         WindowRegion Region,
         int ImageWidth,
-        int ImageHeight);
+        int ImageHeight) : Entry(ImageWidth, ImageHeight);
+
+    private sealed record MonitorEntry(
+        WindowBounds Monitor,
+        IReadOnlyList<MonitorWindow> Windows,
+        int ImageWidth,
+        int ImageHeight) : Entry(ImageWidth, ImageHeight);
+
+    private sealed record MonitorWindow(
+        WindowIdentity Window, DateTime? ProcessStartTimeUtc, WindowBounds Area, bool Flat, bool Masked,
+        bool Stretched);
 
     private sealed class Win32CaptureWindowProbe : ICaptureWindowProbe
     {

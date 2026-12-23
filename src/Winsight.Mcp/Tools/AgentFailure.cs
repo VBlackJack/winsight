@@ -30,6 +30,7 @@ internal sealed record RepairableFailureData(
 internal static class AgentFailure
 {
     private const string AccessPolicyCause = "access_policy";
+    private const string SessionTargetCause = "session_target";
 
     /// <summary>The code of a refusal the owner decided, else null.</summary>
     public static string? OwnerRefusalCode(string message) =>
@@ -48,6 +49,8 @@ internal static class AgentFailure
     public static OperationResult TargetRefused(string error, Func<OperationResult>? otherwise = null) =>
         OwnerRefusalCode(error) is { } code
             ? Repairable(code, error, AccessPolicyCause, retryable: false)
+            : error.StartsWith(SessionTarget.ReplacedCode + ":", StringComparison.Ordinal)
+            ? Repairable(SessionTarget.ReplacedCode, error, SessionTargetCause, "set_target", retryable: false)
             : otherwise?.Invoke() ?? OperationResult.Failure(error);
 
     public static OperationResult Repairable(

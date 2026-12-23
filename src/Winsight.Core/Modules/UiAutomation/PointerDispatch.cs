@@ -318,7 +318,10 @@ public static class PointerDispatch
     /// Move to <paramref name="from"/>, settle, check the pointer arrived and
     /// run <paramref name="revalidate"/>, then hold the left button, visit
     /// <paramref name="moves"/> and release. The button is released even when a
-    /// move fails. Returns null on success, or what stopped the press.
+    /// move fails. The stop switch is read before each move and before the release,
+    /// and <paramref name="releaseCheck"/> judges where the pointer then is: a
+    /// refusal of either goes back to <paramref name="from"/> and releases there.
+    /// Returns null on success, or what stopped the press or the drop.
     /// </summary>
     internal static OperationResult? Drag(
         Point from,
@@ -326,7 +329,8 @@ public static class PointerDispatch
         DragTiming timing,
         Func<string?>? revalidate = null,
         IPointerDriver? driver = null,
-        IntegrityComparison? integrity = null)
+        IntegrityComparison? integrity = null,
+        Func<Point, OperationResult?>? releaseCheck = null)
     {
         IPointerDriver pointer = driver ?? NativePointerDriver.Instance;
         if (Settle(pointer, from, timing.SettleMs, revalidate, integrity) is { } refusal)
@@ -334,21 +338,54 @@ public static class PointerDispatch
             return refusal;
         }
         pointer.Down(MouseButton.Left);
+        bool drop = false;
         try
         {
             pointer.Wait(timing.HoldMs);
             foreach (Point move in moves)
             {
+                if (DragStopped() is { } stopped)
+                {
+                    return stopped;
+                }
                 pointer.MoveTo(move);
                 pointer.Wait(timing.StepDelayMs);
             }
             pointer.Wait(timing.DropDelayMs);
+            if ((DragStopped() ?? releaseCheck?.Invoke(pointer.Position)) is { } cancelled)
+            {
+                return cancelled;
+            }
+            drop = true;
+        }
+        finally
+        {
+            Release(pointer, drop ? null : from, timing.StepDelayMs);
+        }
+        return null;
+    }
+
+    private static OperationResult? DragStopped() =>
+        StopSignal.Current.Read() is { Stopped: true } stop
+            ? UserActivityRefusals.ToResult(
+                UserActivityPolicy.StopRefusal(stop.SinceUtc, "The drag was cancelled before the drop."))
+            : null;
+
+    // A drag that is not dropped goes back first: releasing where it started moves nothing.
+    private static void Release(IPointerDriver pointer, Point? back, int waitMs)
+    {
+        try
+        {
+            if (back is { } origin)
+            {
+                pointer.MoveTo(origin);
+                pointer.Wait(waitMs);
+            }
         }
         finally
         {
             pointer.Up(MouseButton.Left);
         }
-        return null;
     }
 
     private readonly record struct MoveAttemptTrace(

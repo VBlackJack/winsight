@@ -2,17 +2,26 @@
 
 *[Version française](README.fr.md)*
 
-> A Windows-native testing framework for AI agents.
+> Let an AI agent see and control a Windows computer, and test the applications on it.
 
 Winsight is a [Model Context Protocol](https://modelcontextprotocol.io) server
 and SDK that lets AI agents (Claude Code, Cursor, Windsurf, custom agents)
-inspect, drive, and assert against Windows desktop applications under
-development, going beyond what UI Automation alone can do.
+see and control a Windows computer, going beyond what UI Automation alone can
+do. It serves two uses:
+
+- **work in any desktop application**: see the monitors and their windows,
+  start an installed program by name, read and act;
+- **test an application under development**: managed state, runtime counters
+  and events, visual regression.
+
+Limits: from a normal session, programs running as administrator are out of
+reach, as are the lock screen and UAC prompts, and a program that exposes no
+accessibility tree is driven by its picture and by OCR.
 
 ## Get started in 60 seconds
 
-**Recommended:** download `Winsight-Setup-0.8.3-win-x64.exe` from
-[v0.8.3](https://github.com/VBlackJack/winsight/releases/tag/v0.8.3) and follow the
+**Recommended:** download `Winsight-Setup-0.9.0-win-x64.exe` from
+[v0.9.0](https://github.com/VBlackJack/winsight/releases/tag/v0.9.0) and follow the
 wizard. Select **Codex, Claude Desktop, Claude Code, and/or Gemini CLI**, then
 restart them. No terminal command or .NET installation is needed. The clients
 themselves must already be installed. When updating, setup closes any running
@@ -21,13 +30,13 @@ afterwards. If setup still reports a file in use, close those applications and
 choose **Try again**.
 See the [installation guide](docs/installation.html).
 
-For the portable Windows x64 build, download `winsight-0.8.3-win-x64.zip` and
-`SHA256SUMS.txt` from [v0.8.3](https://github.com/VBlackJack/winsight/releases/tag/v0.8.3).
+For the portable Windows x64 build, download `winsight-0.9.0-win-x64.zip` and
+`SHA256SUMS.txt` from [v0.9.0](https://github.com/VBlackJack/winsight/releases/tag/v0.9.0).
 Verify the archive with `Get-FileHash -Algorithm SHA256`, extract it, and register
 the absolute path to `winsight-mcp.exe` as your MCP client's stdio command.
 The archive includes the .NET runtime; no SDK installation is required.
 Vision model weights and API credentials are configured separately. See the
-[release notes](docs/release-notes-v0.8.3.md) for configuration and validation limits.
+[release notes](docs/release-notes-v0.9.0.md) for configuration and validation limits.
 
 To build from source:
 
@@ -35,7 +44,7 @@ To build from source:
 git clone https://github.com/VBlackJack/winsight.git
 cd winsight
 dotnet build -c Release
-.\tools\smoke-mcp.ps1                  # confirms the server speaks MCP and lists 71 tools (count derived from the sources)
+.\tools\smoke-mcp.ps1                  # confirms the server speaks MCP and lists 72 tools (count derived from the sources)
 ```
 
 Then in Claude Code, the `.mcp.json` at the repository root registers the
@@ -238,7 +247,7 @@ hold a file lock and can block `dotnet build`.
 | Windsurf    | `~/.codeium/windsurf/mcp_config.json`                    |
 
 After registration, in Claude Code run `/mcp` to confirm the `winsight`
-server is connected and lists all 71 tools (set `WINSIGHT_TOOL_PROFILE=compact` for a focused 33-tool autonomous subset).
+server is connected and lists all 72 tools (set `WINSIGHT_TOOL_PROFILE=compact` for a focused 33-tool autonomous subset).
 After rebuilding Winsight, restart the client session: a session keeps the
 server process, and the tool list, it started with. `get_winsight_guide`
 reports the build a session runs, its exact tool list and, when launched
@@ -305,16 +314,20 @@ precedence.
 For AI agents, prefer the verified tools first and fall back to primitives only
 when needed:
 
-1. `launch_app`, or `list_windows` then `set_target`.
-2. `observe_scene` to get expiring target references, windows, states and
-   supported actions; `capture_scene` when the layout matters.
-3. `act_verified` with an explicit postcondition, with `dryRun=true` to preview,
+1. When the target is unknown, `observe_desktop` to see the monitors and their
+   windows.
+2. `launch_app`, by `path` or by installed name with `app` (it sets the session
+   target), or `list_windows` then `set_target`.
+3. `observe_scene` to get expiring target references, windows, states and
+   supported actions; `format="compact"` to read a whole window;
+   `capture_scene` when the layout matters.
+4. `act_verified` with an explicit postcondition, with `dryRun=true` to preview,
    then with `dryRun=false`.
-4. Observe again after every dispatch, and never repeat a
+5. Observe again after every dispatch, and never repeat a
    `dispatched_unconfirmed` action blindly.
-5. `run_verified_steps` for a form or a wizard. After a cancelled or lost batch,
+6. `run_verified_steps` for a form or a wizard. After a cancelled or lost batch,
    read `memory.lastBatch` in `get_agent_state` before running it again.
-6. `save_app_profile` and `run_app_profile` for a workflow to reuse.
+7. `save_app_profile` and `run_app_profile` for a workflow to reuse.
 
 To script a scenario instead, use `observe`, `plan_steps`, then `run_steps` with
 `dryRun=true` before `dryRun=false`, and `repair_locator` when a locator fails or
@@ -368,6 +381,7 @@ For measured model trials and application-specific suites, see
 | Tool                          | Purpose                                                |
 | ----------------------------- | ------------------------------------------------------ |
 | `set_target` / `switch_target` / `get_target` / `clear_target` | Set (with an optional alias), switch, read or clear the session default process so process-scoped tools can omit `processId` |
+| `observe_desktop`             | See every monitor and the windows on them, with an optional picture of one monitor whose pixels can be clicked; other windows are flat and their titles withheld unless asked |
 | `observe`                     | One-call orientation: windows, actionable elements, recommended locators, likely actions, memory, optional screenshot |
 | `plan_steps`                  | Draft a conservative `run_steps` plan from a natural-language goal |
 | `repair_locator`              | Rank replacement locators from the current UI and session memory |
@@ -379,7 +393,7 @@ For measured model trials and application-specific suites, see
 | `get_agent_state`             | Compact target, guardrail, memory, last-failure, and embedded recipe context |
 | `get_session_memory` / `clear_session_memory` | Inspect or reset observed locators, recent repairable failures, and the journal of the last batch |
 | `get_winsight_guide`          | Embedded agent playbook for the preferred loop and repair policy, plus the running build and its registered tools |
-| `observe_scene`               | Expiring observation with `eN` target references, windows, focus, states and supported actions |
+| `observe_scene`               | Expiring observation with `eN` target references, windows, focus, states and supported actions; `format="compact"` reads a whole window in short rows |
 | `act_verified`                | Act once on an `observe_scene` reference and verify an explicit postcondition |
 | `run_verified_steps`          | Run 1 to 20 verified steps in one call, each on a fresh observation; stops at the first step that is not verified |
 | `capture_scene`               | Capture a window of an observation, annotated with its `eN` references |
@@ -387,16 +401,16 @@ For measured model trials and application-specific suites, see
 | `locate_scene_target`         | Vision fallback that adds a located target to a new observation |
 | `save_app_profile` / `run_app_profile` / `list_app_profiles` / `delete_app_profile` | Save, run, list or delete a recipe pinned to the executable version and SHA256 |
 | `save_verified_history_as_profile` | Turn the verified actions of the session into such a recipe |
-| `launch_app`                  | Start an app and wait until its window is ready (returns a classified descriptor) |
-| `close_app`                   | Request graceful closure, or explicitly force termination |
+| `launch_app`                  | Start an app, by path or by installed name, and wait until its window is ready (returns a classified descriptor) |
+| `close_app`                   | Request graceful closure of a process or of one window, or explicitly force termination |
 | `list_windows`                | Enumerate top-level windows (classified; per-process surfaces dialogs/popups/menus) |
 | `inspect_ui_tree`             | Return the UIA tree for a process (filterable, value-aware) |
 | `describe_ui`                 | List a window's actionable elements with ready-to-use locators ("what can I do here?") |
 | `snapshot_ui` / `diff_ui`     | Capture a UI baseline and report what an action changed (windows, elements, field values) |
-| `click_element`               | Click a located element (single/double/right, strict locators) |
+| `click_element`               | Click a located element (single/double/right, strict locators); `backgroundOnly=true` acts through UI Automation only |
 | `click_point`                 | Click a window-relative or bounded screen coordinate (acts on a visually grounded point); the pointer settles before the press, and `focusWindow` raises the target first |
 | `diagnose_pointer`            | Try four ways of moving the pointer to a point, without clicking, to find out why a click is refused |
-| `type_text`                   | Type into a located element (refuses WebView2 targets) |
+| `type_text`                   | Type into a located element (refuses WebView2 targets); `backgroundOnly=true` sets the value without the keyboard |
 | `send_key_chord`              | Focus a window and send a keyboard chord with scan codes and extended-key flags |
 | `get_focused_element`         | Report the element that owns keyboard focus, and whether it is inside WebView2 |
 | `get_user_activity`           | Report whether a person is using the desktop: time since the last human input (Winsight's own input excluded), foreground window, locked session |
@@ -407,10 +421,10 @@ For measured model trials and application-specific suites, see
 | `wait_for_visual_change` / `wait_for_visual_stable` | Wait until a window or region looks different, or stops changing, instead of sleeping |
 | `read_text_visually`          | Read the text a window draws with the offline Windows OCR engine, with rectangles in window coordinates |
 | `hover_element`               | Hover an element and capture/assert its tooltip popup (or HelpText fallback) |
-| `select_item`                 | Select an item by exact name, substring or pattern in a ComboBox/ListBox/Tab/Tree |
+| `select_item`                 | Select an item by exact name, substring or pattern in a ComboBox/ListBox/Tab/Tree; `backgroundOnly=true` keeps the focus where it is |
 | `select_file_dialog`          | Enter a path in an open Windows Open, Save or folder dialog and confirm it |
 | `drag`                        | Drag between elements or points, paced for OLE drag and drop |
-| `manage_window`               | Move, resize, maximize, minimize or restore a window    |
+| `manage_window`               | Move, resize, maximize, minimize, restore or activate a window |
 | `get_element_state`           | Read an element's state (value, toggle, selection, focus) |
 | `wait_for_element`            | Wait until an element exists/disappears/enables/shows, value or name matches, child count reached, or state is stable |
 | `wait_any`                    | Wait until the first of 1 to 10 conditions holds (element, value, window, OCR text or visual change) |
@@ -437,7 +451,8 @@ See [docs/architecture.md](docs/architecture.md).
 Winsight is a **developer tool for the machine it runs on**. By design it grants
 the connected agent broad capability over that desktop session:
 
-- `launch_app` starts an arbitrary executable; `close_app` terminates a process tree.
+- `launch_app` starts an arbitrary executable or installed application; `close_app` terminates a process tree.
+- `observe_desktop` lists every window of the desktop; with `includeOtherWindows=true` it returns their titles and pictures them.
 - `evaluate_javascript` runs arbitrary JavaScript inside an embedded WebView2 page.
   CDP tools only connect to ports reported by `detect_webview2_endpoints` for
   the authorized session target or explicit host process.
@@ -459,6 +474,7 @@ What the person at the machine controls:
 
 - a deny list of applications (`WINSIGHT_DENIED_PROCESS_NAMES`);
 - the protection of the application that hosts the server, on by default;
+- a lock on what `observe_desktop` may show (`WINSIGHT_DESKTOP_CAPTURE`);
 - a stop switch: "Stop Winsight" and "Resume Winsight" in the Start menu (with
   the installer), or `winsight-mcp --stop` and `winsight-mcp --resume` with the
   full path of `winsight-mcp.exe`.
@@ -482,10 +498,11 @@ Optional guardrails:
 | `WINSIGHT_ALLOWED_PROCESS_NAMES` | Comma/semicolon allowlist of process names every process-scoped tool must pass |
 | `WINSIGHT_ALLOWED_EXECUTABLES` | Comma/semicolon allowlist for `launch_app` executable paths |
 | `WINSIGHT_DENIED_PROCESS_NAMES` | Comma/semicolon names of processes that may not be read, driven or launched; wins over the allow lists. Empty by default |
+| `WINSIGHT_DESKTOP_CAPTURE` | Lock of `observe_desktop`: `masked` forbids other windows' titles and pictures, `off` also forbids any image and every title. Unset, a call may ask for the other windows |
 | `WINSIGHT_ALLOW_OWN_HOST` | `1`/`true`/`yes`/`on` allows actions on the application that hosts the server (the IDE, terminal or chat client that started it); refused by default |
 | `WINSIGHT_DRY_RUN` | `1`/`true`/`yes` blocks mutating tools and `run_steps` screenshot writes, returning what would have run |
 | `WINSIGHT_ALLOW_CLIPBOARD` | `1`/`true`/`yes` enables the clipboard tools and `type_keys mode=paste`; off by default because the clipboard may hold secrets |
-| `WINSIGHT_YIELD_TO_USER_MS` | Milliseconds: every screen-changing action fails with `user_active` while a human input is more recent than this, except `backgroundOnly` actions, which send no input. Unset or `0` disables it |
+| `WINSIGHT_YIELD_TO_USER_MS` | Milliseconds: every screen-changing action fails with `user_active` while a human input is more recent than this, except `backgroundOnly` actions (`act_verified`, `run_verified_steps`, `click_element`, `type_text`, `select_item`), which send no input. Unset or `0` disables it |
 | `WINSIGHT_MAX_CALL_MS` | Milliseconds, 1000 or more: waiting tools answer with `call_capped` at this limit, and `run_steps` uses it as its default budget, so that a client with a request timeout still gets an answer. Unset or `0` disables it |
 | `WINSIGHT_TRACE` / `WINSIGHT_TRACE_DIR` | Write tool JSONL traces and `run_steps` replay artifacts |
 

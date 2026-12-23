@@ -61,10 +61,14 @@ public sealed class UiaSceneDriver : ISceneDriver
 
     private readonly WindowDiscovery _discovery;
 
-    public UiaSceneDriver(WindowDiscovery? discovery = null)
+    public UiaSceneDriver(WindowDiscovery? discovery = null, RaisedWindowCheck? raisedCheck = null)
     {
         _discovery = discovery ?? new WindowDiscovery();
+        RaisedCheck = raisedCheck;
     }
+
+    /// <summary>Asked by <see cref="Act"/> before the input or the pattern; none when null.</summary>
+    internal RaisedWindowCheck? RaisedCheck { get; }
 
     public SceneCapture Capture(
         int processId,
@@ -93,7 +97,10 @@ public sealed class UiaSceneDriver : ISceneDriver
             () => nodes.Count >= maximum,
             budget,
             health);
-        return new SceneCapture(windows, nodes, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason);
+        return new SceneCapture(windows, nodes, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason)
+        {
+            Gaps = budget.Gaps,
+        };
     }
 
     /// <summary>
@@ -120,7 +127,10 @@ public sealed class UiaSceneDriver : ISceneDriver
             },
             budget,
             health);
-        return new SceneCapture(windows, matches, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason);
+        return new SceneCapture(windows, matches, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason)
+        {
+            Gaps = budget.Gaps,
+        };
     }
 
     public ElementState? ReadPinned(int processId, SceneElement element)
@@ -139,11 +149,31 @@ public sealed class UiaSceneDriver : ISceneDriver
                 0, SafeUiaProperties.GetAutomationId(found), SafeUiaProperties.GetName(found),
                 SafeUiaProperties.GetControlType(found).ToString(), SafeUiaProperties.GetClassName(found),
                 title, 0, string.Empty);
-            return ElementStateReader.BuildState(new ElementMatch(found, candidate, handle));
+            return ReadLive(
+                () => ElementStateReader.BuildState(new ElementMatch(found, candidate, handle)),
+                () => found.Properties.IsOffscreen.ValueOrDefault,
+                () => found.Properties.HasKeyboardFocus.ValueOrDefault);
         }
         catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
         {
             // The window or the element closed while it was read.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The state with visibility and focus read raw: a state built from fallbacks
+    /// would call an element that no longer answers visible and unfocused.
+    /// Null when one of the two reads fails.
+    /// </summary>
+    internal static ElementState? ReadLive(Func<ElementState> build, Func<bool> isOffscreen, Func<bool> hasFocus)
+    {
+        try
+        {
+            return build() with { IsVisible = !isOffscreen(), HasKeyboardFocus = hasFocus() };
+        }
+        catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
+        {
             return null;
         }
     }
@@ -218,7 +248,7 @@ public sealed class UiaSceneDriver : ISceneDriver
             if (budget.IsTruncated && isFull()) break;
         }
         if (health.Failure is not null) budget.MarkTruncated(TraversalTruncationReasons.ComError);
-        else if (!health.Complete) budget.MarkTruncated(TraversalTruncationReasons.NodeLimit);
+        if (health.Truncated) budget.MarkTruncated(TraversalTruncationReasons.NodeLimit);
     }
 
     private static TNode[] ReadChildren<TNode>(TNode element, Func<TNode, TNode[]> read, WalkHealth health) =>
@@ -311,7 +341,8 @@ public sealed class UiaSceneDriver : ISceneDriver
     }
 
     /// <summary>
-    /// Validation and dispatch share the desktop lease. The callback precedes any mutation.
+    /// Validation and dispatch share the desktop lease. The callback precedes any mutation
+    /// but the focus that raises a minimized window for <see cref="RaisedCheck"/>.
     /// A background-only action runs while a person uses the desktop, so every path
     /// that needs the pointer, the keyboard or the focus is refused before the callback.
     /// </summary>
@@ -319,7 +350,7 @@ public sealed class UiaSceneDriver : ISceneDriver
     {
         if (action.BackgroundOnly && !BackgroundActions.Contains(action.Action))
         {
-            return OperationResult.Failure($"backgroundOnly: '{action.Action}' requires foreground focus or pointer input.");
+            return BackgroundRefusal($"backgroundOnly: '{action.Action}' requires foreground focus or pointer input.");
         }
         using DesktopInputLease lease = action.BackgroundOnly
             ? DesktopInputLease.AcquireWithoutInput()
@@ -343,11 +374,11 @@ public sealed class UiaSceneDriver : ISceneDriver
         ITogglePattern? toggle = action.Action == "activate" && invoke is null ? element.Patterns.Toggle.PatternOrDefault : null;
         if (action.BackgroundOnly && action.Action == "activate" && invoke is null && toggle is null)
         {
-            return OperationResult.Failure("backgroundOnly: target does not support UIA Invoke or Toggle pattern (would require pointer click).");
+            return BackgroundRefusal("backgroundOnly: target does not support UIA Invoke or Toggle pattern (would require pointer click).");
         }
         if (action.BackgroundOnly && action.Action == "select_item" && ActionInvoker.ClosesByClick(element))
         {
-            return OperationResult.Failure("backgroundOnly: this drop-down list closes with a pointer click.");
+            return BackgroundRefusal("backgroundOnly: this drop-down list closes with a pointer click.");
         }
         if (action.Action is "drag_to" or "right_click" or "double_click")
         {
@@ -360,10 +391,22 @@ public sealed class UiaSceneDriver : ISceneDriver
             if (!KeyboardChordParser.TryParse(action.Text, out parsedChord, out string? parseError)) return OperationResult.Failure(parseError!);
             if (FocusedElementReader.WebView2EvidenceFor(automation, element) is { Count: > 0 } evidence) return OperationResult.Failure(ActionInvoker.WebView2InputRefusal("The target", evidence, canOverride: false));
         }
-        beforeDispatch();
-
         // An ordinary action takes the focus, as UI Automation does by default; a background-only one never does.
         Action<AutomationElement> focus = action.BackgroundOnly ? static _ => { } : UiaClient.FocusBeforePattern;
+        bool usesPointer = action.Action is "drag_to" or "right_click" or "double_click" ||
+            (action.Action == "activate" && invoke is null && toggle is null);
+        if (RaisedGate.Open(
+                RaisedCheck,
+                RaisedGate.ApproachOf(action.Action, action.BackgroundOnly, usesPointer),
+                [node.Window, .. additional.Select(other => other.Window)],
+                static window => NativeWindowFocusBackend.Instance.IsIconic(new IntPtr(window)),
+                // Best effort for every action: a focus that must succeed is the action's own, after the callback.
+                () => UiaClient.FocusBeforePattern(element),
+                beforeDispatch) is { } raisedRefusal)
+        {
+            return raisedRefusal;
+        }
+
         switch (action.Action)
         {
             case "activate":
@@ -406,7 +449,11 @@ public sealed class UiaSceneDriver : ISceneDriver
                 Func<OperationResult?> dropCheck = PointCheck(automation, additional[0], extras[0]);
                 if (PointerDispatch.Guarded(
                     () => pressCheck() ?? dropCheck(),
-                    revalidate => PointerDispatch.Drag(from, moves, timing, revalidate)) is { } dragRefused)
+                    revalidate => PointerDispatch.Drag(
+                        from, moves, timing, revalidate,
+                        releaseCheck: actual => ActionInvoker.ReleaseRefusal(
+                            actual, node.Window.ProcessId, allowOutOfWindow: false,
+                            ActionInvoker.RootWindowOwner, recipientRefusal: null))) is { } dragRefused)
                 {
                     return dragRefused;
                 }
@@ -465,6 +512,10 @@ public sealed class UiaSceneDriver : ISceneDriver
         if (!same) return TargetState.Changed;
         return actual.Enabled ? TargetState.Found : TargetState.Disabled;
     }
+
+    /// <summary>The refusal of a background-only action no UI Automation pattern can do.</summary>
+    internal static OperationResult BackgroundRefusal(string message) => OperationResult.FailureWith(
+        message, new { code = ActionInvoker.BackgroundUnsupportedCode, retryable = false });
 
     internal static OperationResult Refusal(
         TargetState state, string staleMessage, string disabledMessage = TargetDisabledMessage) =>

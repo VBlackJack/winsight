@@ -28,6 +28,8 @@ internal sealed class WalkHealth
 
     public bool Complete => Failure is null && !_truncated;
 
+    public bool Truncated => _truncated;
+
     /// <summary>A size limit cut the walk short.</summary>
     public void Truncate() => _truncated = true;
 

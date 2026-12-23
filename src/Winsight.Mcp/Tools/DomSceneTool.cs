@@ -27,6 +27,8 @@ namespace Winsight.Mcp.Tools;
 [McpServerToolType]
 public static class DomSceneTool
 {
+    // The longest name or value a DOM scene carries, as in a UIA scene.
+    private const int MaximumText = 512;
     private const string SnapshotKey = "__winsight_scene_v1";
     private const string StateFunction = "e => { const r=e.getBoundingClientRect(),t=e.textContent??'',v=e.type==='password'?null:e.value; if(t.length>32768||v?.length>32768)return null; return JSON.stringify([e.tagName,e.getAttribute('role'),e.getAttribute('aria-label'),t,v,e.disabled,e.checked,r.x,r.y,r.width,r.height]); }";
 
@@ -53,8 +55,12 @@ public static class DomSceneTool
                     const fingerprint=state(e); nodes.set(id,{element:e,state:fingerprint});
                     const actions=password||fingerprint===null?[]:['activate','focus','scroll_into_view'];
                     if(!password && fingerprint!==null && (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)) actions.push('set_value');
-                    return {ref:id,role:e.getAttribute('role')||e.tagName.toLowerCase(),name:(e.getAttribute('aria-label')||e.innerText||e.getAttribute('placeholder')||'').slice(0,512),
-                      value:password?null:(e.value==null?null:String(e.value).slice(0,512)),enabled:!e.disabled,visible:r.width>0&&r.height>0,focused:document.activeElement===e,
+                    const name=e.getAttribute('aria-label')||e.innerText||e.getAttribute('placeholder')||'';
+                    const value=password||e.value==null?null:String(e.value);
+                    return {ref:id,role:e.getAttribute('role')||e.tagName.toLowerCase(),name:name.slice(0,{{MaximumText}}),
+                      nameLength:name.length>{{MaximumText}}?name.length:null,
+                      value:value===null?null:value.slice(0,{{MaximumText}}),
+                      valueLength:value!==null&&value.length>{{MaximumText}}?value.length:null,enabled:!e.disabled,visible:r.width>0&&r.height>0,focused:document.activeElement===e,
                       x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height),actions};
                   });
                   globalThis[{{JsonSerializer.Serialize(SnapshotKey)}}]={nonce,document,nodes,state};
@@ -68,17 +74,30 @@ public static class DomSceneTool
             List<SceneElement> nodes = new();
             foreach (JsonElement item in json.RootElement.GetProperty("elements").EnumerateArray())
             {
-                string reference = item.GetProperty("ref").GetString()!;
-                nodes.Add(new SceneElement(reference, "dom", item.GetProperty("role").GetString()!, item.GetProperty("name").GetString()!,
-                    item.GetProperty("value").ValueKind == JsonValueKind.Null ? null : item.GetProperty("value").ToString(),
-                    item.GetProperty("enabled").GetBoolean(), item.GetProperty("visible").GetBoolean(), item.GetProperty("focused").GetBoolean(), null,
-                    new WindowBounds(item.GetProperty("x").GetInt32(), item.GetProperty("y").GetInt32(), item.GetProperty("width").GetInt32(), item.GetProperty("height").GetInt32()),
-                    item.GetProperty("actions").EnumerateArray().Select(a => a.GetString()!).ToArray(),
-                    new WindowIdentity(pid, 0, new WindowBounds(0, 0, 0, 0)), new ElementLocator(), nonce, BackendId: reference));
+                nodes.Add(ToElement(item, pid, nonce));
             }
             SceneCapture capture = new(store.Services.Windows.List(pid), nodes, json.RootElement.GetProperty("truncated").GetBoolean(), "dom", nonce);
             return VerifiedSceneTool.Serialize(OperationResult.OkWith(store.Add(pid, start, null, capture, port, targetId)));
         }, cancellationToken: cancellationToken);
+
+    /// <summary>One entry of the page script's answer.</summary>
+    internal static SceneElement ToElement(JsonElement item, int processId, string nonce)
+    {
+        string reference = item.GetProperty("ref").GetString()!;
+        return new SceneElement(reference, "dom", item.GetProperty("role").GetString()!, item.GetProperty("name").GetString()!,
+            item.GetProperty("value").ValueKind == JsonValueKind.Null ? null : item.GetProperty("value").ToString(),
+            item.GetProperty("enabled").GetBoolean(), item.GetProperty("visible").GetBoolean(), item.GetProperty("focused").GetBoolean(), null,
+            new WindowBounds(item.GetProperty("x").GetInt32(), item.GetProperty("y").GetInt32(), item.GetProperty("width").GetInt32(), item.GetProperty("height").GetInt32()),
+            item.GetProperty("actions").EnumerateArray().Select(a => a.GetString()!).ToArray(),
+            new WindowIdentity(processId, 0, new WindowBounds(0, 0, 0, 0)), new ElementLocator(), nonce, BackendId: reference,
+            NameLength: FullLength(item, "nameLength"), ValueLength: FullLength(item, "valueLength"));
+    }
+
+    // Null unless the text was cut.
+    private static int? FullLength(JsonElement item, string property) =>
+        item.TryGetProperty(property, out JsonElement length) && length.ValueKind == JsonValueKind.Number
+            ? length.GetInt32()
+            : null;
 
     internal static async Task<OperationResult> DispatchAsync(
         WebView2Detector detector,

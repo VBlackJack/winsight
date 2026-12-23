@@ -665,7 +665,8 @@ public sealed class UserActivityMonitor : IDisposable
         return new string(title, 0, Math.Max(0, length));
     }
 
-    internal static bool? ReadSessionLocked() => ReadSessionLock().Locked;
+    /// <summary>Whether the Windows session is locked; null when it cannot be read.</summary>
+    public static bool? ReadSessionLocked() => ReadSessionLock().Locked;
 
     internal static SessionLockReading ReadSessionLock()
     {

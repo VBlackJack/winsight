@@ -30,7 +30,7 @@ public static class ApplicationProfileTool
         int? processId = null, bool dryRun = false) => SaveSteps(profiles, target, name, steps, processId, dryRun, skipped: null);
 
     private static string SaveSteps(ApplicationProfiles profiles, SessionTarget target, string name, ProfileStep[] steps,
-        int? processId, bool dryRun, IReadOnlyList<SkippedStep>? skipped) => ToolSafety.SafeInvoke(() =>
+        int? processId, bool dryRun, IReadOnlyList<SkippedStep>? skipped) => ToolSafety.SafeInvoke(toolName: nameof(Save), body: () =>
         {
             if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             if (steps is null || steps.Length is < 1 or > 20) return VerifiedSceneTool.Serialize(OperationResult.Failure("Expected 1..20 steps."));
@@ -86,12 +86,16 @@ public static class ApplicationProfileTool
                     Total = profile.Steps.Count,
                     Message = $"Profile '{name}' step {stepIndex + 1}/{profile.Steps.Count}: {step.Action}",
                 });
-                if (process.HasExited)
+                if (process.HasExited) return Exited(journal, stepIndex, step.Action, results);
+                StepResolution resolution;
+                try
                 {
-                    journal.Block(stepIndex, step.Action, "blocked");
-                    return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Profile process exited.", results });
+                    resolution = StepResolution.Resolve(store, pid, step.Target, step.WindowTitle, step.Expect.Kind);
                 }
-                StepResolution resolution = StepResolution.Resolve(store, pid, step.Target, step.WindowTitle, step.Expect.Kind);
+                catch (Exception) when (store.Services.ProbeExit(process, processStart) is not null)
+                {
+                    return Exited(journal, stepIndex, step.Action, results);
+                }
                 SceneStore.Entry scene = resolution.Scene;
                 if (scene.ProcessStart != processStart)
                 {
@@ -109,14 +113,22 @@ public static class ApplicationProfileTool
                         completed = results.Count,
                         results,
                         data = refusal,
-                        recovery = VerifiedSceneTool.Capture(store, pid, step.WindowTitle),
+                        recovery = VerifiedSceneTool.TryCapture(store, pid, step.WindowTitle),
                     });
                 }
                 string? text = step.TextParameter is null ? null : parameters![step.TextParameter];
                 SceneExpectation expect = step.ExpectedParameter is null
                     ? step.Expect
                     : step.Expect with { Expected = parameters![step.ExpectedParameter] };
-                SceneAction request = new(scene.Id, resolution.Matches[0].Ref, step.Action, expect, Text: text, ItemName: step.ItemName);
+                // A supplied text may not reach a later profile; a supplied state is no text.
+                if (step.ExpectedParameter is not null && step.Expect.Kind is not (ExpectationKinds.Selected or
+                    ExpectationKinds.Toggle or ExpectationKinds.Focused or ExpectationKinds.Visible))
+                {
+                    store.Services.Memory.RememberTypedText(pid, expect.Expected!);
+                }
+                SceneAction request = new(scene.Id, resolution.Matches[0].Ref, step.Action, expect, Text: text, ItemName: step.ItemName,
+                    // The profile run takes its own recovery observation.
+                    Recover: false);
                 string output = await VerifiedSceneTool.Execute(store, request, cancellationToken).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(output);
                 results.Add(document.RootElement.Clone());
@@ -132,7 +144,10 @@ public static class ApplicationProfileTool
                 if (!verified)
                 {
                     journal.Fail(stepIndex);
-                    return VerifiedSceneTool.Serialize(new { status = "stopped", verified = false, completed = results.Count - 1, results });
+                    object? recovery = VerifiedSceneTool.WithholdsRecovery(BatchJournal.CodeOfUnverified(document.RootElement))
+                        ? null
+                        : VerifiedSceneTool.TryCapture(store, pid, step.WindowTitle);
+                    return VerifiedSceneTool.Serialize(new { status = "stopped", verified = false, completed = results.Count - 1, results, recovery });
                 }
             }
             journal.Complete();
@@ -190,6 +205,19 @@ public static class ApplicationProfileTool
         bool deleted = profiles.Delete(name);
         return VerifiedSceneTool.Serialize(OperationResult.OkWith(new { name, deleted }));
     });
+
+    private static string Exited(BatchJournal journal, int index, string action, List<JsonElement> results)
+    {
+        journal.Block(index, action, "blocked");
+        return VerifiedSceneTool.Serialize(new
+        {
+            status = "blocked",
+            verified = false,
+            message = "Profile process exited.",
+            completed = results.Count,
+            results,
+        });
+    }
 
     private static string? ValidateStep(ProfileStep step)
     {

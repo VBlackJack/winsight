@@ -25,6 +25,8 @@ namespace Winsight.Mcp.Tools;
 [McpServerToolType]
 public static class SceneVisionTool
 {
+    internal const string ElementSource = "vision";
+
     [McpServerTool(Name = "locate_scene_target", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Vision fallback for a window in an existing scene. Uses the configured grounder (cloud or local ONNX), returning a NEW observation with v1 target and provenance/confidence. Query can describe visible text. This is not a dedicated OCR engine. Requires confidence >=0.8. act_verified rechecks the full screenshot bytes and window identity before clicking; visual change requires locating again. Use a native UIA or managed postcondition for verification.")]
     public static Task<string> Locate(SceneStore store, IElementGrounder grounder, string observation,
@@ -44,13 +46,28 @@ public static class SceneVisionTool
             if (!double.IsFinite(grounded.Confidence) || grounded.Confidence < 0.8 || grounded.Confidence > 1 ||
                 grounded.X < 0 || grounded.Y < 0 || grounded.X >= screenshot.Width || grounded.Y >= screenshot.Height)
                 return VerifiedSceneTool.Serialize(OperationResult.Failure("Vision confidence or coordinates did not meet the action threshold."));
-            SceneElement node = new("v1", "vision", "visual_target", query, null, true, true, false, null,
+            SceneElement node = new("v1", ElementSource, "visual_target", query, null, true, true, false, null,
                 new WindowBounds(descriptor.X + grounded.X, descriptor.Y + grounded.Y, 1, 1),
                 ["activate", "right_click", "double_click"], expected, new ElementLocator(), hash,
                 Confidence: grounded.Confidence, StateHash: hash);
             SceneCapture capture = entry.Capture with { Elements = entry.Capture.Elements.Where(e => e.Source == "uia").Concat(new[] { node }).ToArray(), Source = "uia+vision" };
-            return VerifiedSceneTool.Serialize(OperationResult.OkWith(store.Add(entry.ProcessId, entry.ProcessStart, descriptor.Title, capture)));
+            return Located(store, entry, descriptor, capture);
         }, cancellationToken: cancellationToken);
+
+    /// <summary>Stores the observation holding the vision target and writes the reply.</summary>
+    internal static string Located(SceneStore store, SceneStore.Entry source, WindowDescriptor descriptor, SceneCapture capture)
+    {
+        // The element filters of the source follow, so that what it could see is compared,
+        // up to its own page size. A compact observation also stays compact.
+        SceneCaptureFilter observed = source.EffectiveFilter;
+        SceneCaptureFilter filter = new(
+            WindowTitle: descriptor.Title, ActionableOnly: observed.ActionableOnly, FilterText: observed.FilterText,
+            Compact: observed.Compact);
+        if (observed.Compact) filter = filter with { MaxResults = observed.MaxResults };
+        SceneStore.Entry located = store.Add(source.ProcessId, source.ProcessStart, descriptor.Title, capture, filter: filter,
+            comparisonMaximum: observed.MaxResults);
+        return VerifiedSceneTool.Serialize(OperationResult.OkWith(SceneCompactWriter.Shape(located)));
+    }
 
     internal static OperationResult Dispatch(SceneServices services, SceneStore.Entry entry, SceneElement node, SceneAction request, Action beforeDispatch)
     {
