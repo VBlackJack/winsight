@@ -71,8 +71,13 @@ public sealed class AppLauncherActivationTests
     {
         ApplicationDesktop desktop = new();
         desktop.Add(ApplicationDesktop.Window(7, 1));
-        desktop.Add(ApplicationDesktop.Window(ChildPid, 2));
         desktop.Families[ChildPid] = Family;
+        // Shown after the call: a live process never gets a window that was already open.
+        desktop.Sleeping = () =>
+        {
+            desktop.Sleeping = null;
+            desktop.Add(ApplicationDesktop.Window(ChildPid, 2));
+        };
 
         Activate(desktop).ProcessId.Should().Be(ChildPid);
     }
