@@ -256,6 +256,13 @@ public static class RunStepsTool
         // The batch process id falls back to the session default; per-step
         // processId still overrides it inside the runner.
         int? effectiveProcessId = processId ?? target.ProcessId;
+        // A step left without a process because the target's id was reused says so.
+        if (effectiveProcessId is null && steps.Any(step => step.ProcessId is null) &&
+            !target.TryResolve(null, out _, out string missing) &&
+            missing.StartsWith(SessionTarget.ReplacedCode + ":", StringComparison.Ordinal))
+        {
+            return JsonSerializer.Serialize(AgentFailure.TargetRefused(missing), JsonOptions.Default);
+        }
         if (!ValidateBatchPolicy(steps, effectiveProcessId, out string policyError))
         {
             return JsonSerializer.Serialize(AgentFailure.TargetRefused(policyError), JsonOptions.Default);

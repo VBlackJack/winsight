@@ -176,7 +176,7 @@ public static partial class AgentExperienceTool
         }
         if (processId is null)
         {
-            return "call list_windows or launch_app, then set_target";
+            return "call launch_app, or list_windows then set_target";
         }
         if (snapshot.Failures.Count > 0 && snapshot.Failures[0] is { SuggestedTool: not null } failure)
         {

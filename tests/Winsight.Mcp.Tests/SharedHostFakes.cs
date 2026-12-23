@@ -67,17 +67,27 @@ internal sealed class FrameDesktop : ILaunchEnvironment, ICloseableProcess, ILau
     /// <summary>The frames stay open when asked to close.</summary>
     public bool Stays { get; set; }
 
+    /// <summary>The application the launched frame shows now.</summary>
+    public int Shown { get; set; } = AppPid;
+
+    /// <summary>The launched frame was closed by someone else.</summary>
+    public bool Gone { get; set; }
+
+    /// <summary>The frame host process itself has ended.</summary>
+    public bool HostEnded { get; set; }
+
     public List<long> ClosePosted { get; } = [];
 
     public int MainWindowCloses { get; private set; }
 
     public IReadOnlyList<int> Hosted(long handle) =>
-        Detached ? [] : handle == Frame ? [AppPid] : handle == OtherFrame ? [OtherAppPid] : [];
+        Detached ? [] : handle == Frame ? [Shown] : handle == OtherFrame ? [OtherAppPid] : [];
 
-    public JsonElement Launch(SessionTarget target) =>
+    public JsonElement Launch(SessionTarget target, string? alias = null, bool setAsTarget = true) =>
         GuardrailScope.Parse(LifecycleTool.LaunchApp(
             new AppLauncher(this, new Catalog()), target,
-            new ApplicationProfiles(Path.Combine(Scope.Directory, "profiles")), app: "Calculator"));
+            new ApplicationProfiles(Path.Combine(Scope.Directory, "profiles")), app: "Calculator",
+            setAsTarget: setAsTarget, alias: alias));
 
     public JsonElement Close(SessionTarget target, bool force = false, int? processId = null, long? windowHandle = null) =>
         GuardrailScope.Parse(LifecycleTool.CloseApp(
@@ -108,7 +118,9 @@ internal sealed class FrameDesktop : ILaunchEnvironment, ICloseableProcess, ILau
     public IReadOnlyList<int> HostedByWindow(long windowHandle) => Hosted(windowHandle);
 
     public int? WindowOwner(long windowHandle) =>
-        ClosePosted.Contains(windowHandle) && !Stays ? null : FramePid;
+        HostEnded || (Gone && windowHandle == Frame) || (ClosePosted.Contains(windowHandle) && !Stays)
+            ? null
+            : FramePid;
 
     public bool WindowExists(long windowHandle) => !ClosePosted.Contains(windowHandle);
 
@@ -118,7 +130,7 @@ internal sealed class FrameDesktop : ILaunchEnvironment, ICloseableProcess, ILau
         return 0;
     }
 
-    public ICloseableProcess? FindProcess(int processId) => this;
+    public ICloseableProcess? FindProcess(int processId) => HostEnded ? null : this;
 
     public bool CloseMainWindow()
     {

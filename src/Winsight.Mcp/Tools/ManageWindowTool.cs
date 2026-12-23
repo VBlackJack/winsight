@@ -103,10 +103,11 @@ public static class ManageWindowTool
         {
             return applied;
         }
-        if (AgentFailure.OwnerRefusalCode(refused.Error!) is not null)
+        if (AgentFailure.OwnerRefusalCode(refused.Error!) is null)
         {
-            MinimizeWindow(manager, processId, shown.WindowHandle);
+            return ToolAccessPolicy.FrameUnreadAfterAction(action.ToString(), shown.WindowHandle);
         }
+        MinimizeWindow(manager, processId, shown.WindowHandle);
         return refused;
     }
 

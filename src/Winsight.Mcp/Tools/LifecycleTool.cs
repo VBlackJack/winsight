@@ -50,6 +50,7 @@ public static class LifecycleTool
                  "process (for example Windows 11 Notepad), binds to a new window matching the title, executable " +
                  "name or package and reports handedOffToProcessId. A handoff_unconfirmed failure means the app " +
                  "was started but not identified: use set_target on one of data.candidates, do not relaunch. " +
+                 "alias names the new target for switch_target. " +
                  PackagedCloseSentence)]
     public static string LaunchApp(
         AppLauncher launcher,
@@ -73,7 +74,10 @@ public static class LifecycleTool
         string? app = null,
         [Description("Environment variables added over the inherited ones; a null value removes one. " +
                      "Results report names only.")]
-        Dictionary<string, string?>? environment = null)
+        Dictionary<string, string?>? environment = null,
+        [Description("Optional short alias (1..32 ASCII letters/digits/_/-) to come back to this target " +
+                     "with switch_target. Needs setAsTarget.")]
+        string? alias = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -84,6 +88,11 @@ public static class LifecycleTool
             if ((path is null) == (app is null) || (app is not null && string.IsNullOrWhiteSpace(app)))
             {
                 return Serialize(InvalidArguments("Give exactly one of path or app."));
+            }
+            if (alias is not null && (!setAsTarget || !SessionTarget.IsValidAlias(alias)))
+            {
+                return Serialize(InvalidArguments(
+                    setAsTarget ? SessionTarget.AliasRule : "alias needs setAsTarget=true."));
             }
 
             InstalledApplication? installed = null;
@@ -140,7 +149,8 @@ public static class LifecycleTool
                     target,
                     profiles,
                     setAsTarget,
-                    byName: installed is not null);
+                    byName: installed is not null,
+                    alias);
             }
             return Serialize(result);
         });
@@ -179,9 +189,10 @@ public static class LifecycleTool
                 return Serialize(refused!);
             }
             // On a shared host only a window is closed: the one kept with the target when none is named.
-            long? kept = windowHandle is null && target.Current is { } current && current.ProcessId == pid
-                ? current.WindowHandle
+            TargetEntry? bound = windowHandle is null && target.Current is { } current && current.ProcessId == pid
+                ? current
                 : null;
+            long? kept = bound?.WindowHandle;
             if (windowHandle is null && (force || kept is null) &&
                 ToolAccessPolicy.SharedHostRefusal(pid) is { } shared)
             {
@@ -208,6 +219,19 @@ public static class LifecycleTool
                     CloseAction, new { processId = pid, force, timeoutMs, windowHandle }) is { } gated)
             {
                 return Serialize(gated);
+            }
+            // The kept window may have been closed, or its handle given to another application.
+            if (!force && kept is { } launched &&
+                (launcher.WindowProcessId(launched) != pid || !bound!.Shows(pid, launched)))
+            {
+                if (ToolAccessPolicy.ReadProcessName(pid).Running)
+                {
+                    target.ClearDefaultWindow(launched);
+                    return Serialize(OperationResult.OkWith(
+                        new { processId = pid, windowHandle = launched, alreadyClosed = true }));
+                }
+                // The host itself ended: the process close answers that.
+                windowHandle = null;
             }
             OperationResult result = windowHandle is { } handle
                 ? launcher.CloseWindow(pid, handle, timeoutMs)
@@ -275,7 +299,8 @@ public static class LifecycleTool
         SessionTarget target,
         ApplicationProfiles profiles,
         bool setAsTarget,
-        bool byName)
+        bool byName,
+        string? alias)
     {
         bool targetSet = false;
         string? targetError = null;
@@ -293,12 +318,16 @@ public static class LifecycleTool
             string refusal;
             targetSet = framed
                 ? target.TrySetWindow(
-                    launched.ProcessId, handle, ToolAccessPolicy.HostedInWindow(handle), out refusal)
-                : target.TrySet(launched.ProcessId, out refusal);
+                    launched.ProcessId, handle, ToolAccessPolicy.HostedInWindow(handle), alias, out refusal)
+                : target.TrySet(launched.ProcessId, out refusal, alias);
             if (!targetSet)
             {
                 // Keeping the old target would let the next call act on the wrong application.
                 target.ClearDefault();
+                if (alias is not null)
+                {
+                    target.Clear(alias);
+                }
                 targetError = $"{refusal} The previous session target was cleared.";
             }
         }

@@ -29,13 +29,27 @@ internal sealed record TargetEntry(
     long? WindowHandle = null,
     IReadOnlyList<int>? Applications = null)
 {
-    /// <summary>Whether a window belongs to the target.</summary>
-    public bool Shows(int processId, long windowHandle) =>
-        processId == ProcessId &&
-        (WindowHandle is null ||
-         windowHandle == WindowHandle ||
-         (Applications is { Count: > 0 } &&
-          ToolAccessPolicy.HostedInWindow(windowHandle).Any(Applications.Contains)));
+    /// <summary>
+    /// Whether a window belongs to the target. What a frame shows now wins over its handle, which
+    /// can be given to another window; the handle alone decides for a frame that shows nothing.
+    /// </summary>
+    public bool Shows(int processId, long windowHandle)
+    {
+        if (processId != ProcessId)
+        {
+            return false;
+        }
+        if (WindowHandle is null)
+        {
+            return true;
+        }
+        if (Applications is { Count: > 0 } &&
+            ToolAccessPolicy.HostedInWindow(windowHandle) is { Count: > 0 } shown)
+        {
+            return shown.Any(Applications.Contains);
+        }
+        return windowHandle == WindowHandle;
+    }
 }
 
 /// <summary>
@@ -47,6 +61,8 @@ internal sealed record TargetEntry(
 public sealed partial class SessionTarget
 {
     internal const string ReplacedCode = "target_process_replaced";
+
+    internal const string AliasRule = "alias must be 1..32 ASCII letters, digits, underscores or hyphens.";
 
     private readonly object _gate = new();
     private readonly Dictionary<string, TargetEntry> _aliases = new(StringComparer.OrdinalIgnoreCase);
@@ -106,18 +122,20 @@ public sealed partial class SessionTarget
     /// <summary>Set the session default target process after policy validation, optionally binding an alias.</summary>
     public bool TrySet(int processId, out string error, string? alias = null)
     {
-        if (alias is not null && !AliasPattern().IsMatch(alias))
+        if (alias is not null && !IsValidAlias(alias))
         {
-            error = "alias must be 1..32 ASCII letters, digits, underscores or hyphens.";
+            error = AliasRule;
             return false;
         }
         return TryStore(processId, null, null, alias, out error);
     }
 
+    internal static bool IsValidAlias(string alias) => AliasPattern().IsMatch(alias);
+
     /// <summary>Bind one window of a shared host and the processes it shows as the default target.</summary>
     internal bool TrySetWindow(
-        int processId, long windowHandle, IReadOnlyList<int> applications, out string error) =>
-        TryStore(processId, windowHandle, applications, null, out error);
+        int processId, long windowHandle, IReadOnlyList<int> applications, string? alias, out string error) =>
+        TryStore(processId, windowHandle, applications, alias, out error);
 
     /// <summary>Switch the active default target to a previously bound named alias.</summary>
     public bool TrySwitch(string alias, out int processId, out string error)

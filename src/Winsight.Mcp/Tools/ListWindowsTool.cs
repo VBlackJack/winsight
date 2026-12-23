@@ -81,9 +81,11 @@ public static class ListWindowsTool
 
     /// <summary>The windows of the target process, titled when the target shows them.</summary>
     internal static string ListTarget(WindowDiscovery discovery, TargetEntry? target) =>
-        Listed(discovery, target?.ProcessId, windows => Serialize(
-            windows, target?.ProcessId, keepAllTitles: false,
-            window => target?.Shows(window.ProcessId, window.WindowHandle) == true));
+        Listed(discovery, target?.ProcessId, windows => RenderTarget(windows, target));
+
+    /// <summary>The target was not asked for by id: its own windows are titled, and only those.</summary>
+    internal static string RenderTarget(IReadOnlyList<WindowDescriptor> windows, TargetEntry? target) =>
+        RenderFor(windows, target, processId: null, includeTitles: false);
 
     private static string Listed(
         WindowDiscovery discovery, int? processId, Func<IReadOnlyList<WindowDescriptor>, string> render)
@@ -106,7 +108,11 @@ public static class ListWindowsTool
         int? targetProcessId,
         int? processId,
         bool includeTitles) =>
-        Serialize(windows, targetProcessId, includeTitles || processId is not null, isTarget: null);
+        RenderFor(
+            windows,
+            targetProcessId is int id ? new TargetEntry(id, null) : null,
+            processId,
+            includeTitles);
 
     /// <summary>
     /// The same under a session target. A process the caller asks for keeps all its titles; the
@@ -114,20 +120,13 @@ public static class ListWindowsTool
     /// </summary>
     internal static string RenderFor(
         IReadOnlyList<WindowDescriptor> windows, TargetEntry? target, int? processId, bool includeTitles) =>
-        Serialize(
-            windows,
-            target?.ProcessId,
-            includeTitles || processId is not null,
-            window => target?.Shows(window.ProcessId, window.WindowHandle) == true);
-
-    private static string Serialize(
-        IReadOnlyList<WindowDescriptor> windows,
-        int? targetProcessId,
-        bool keepAllTitles,
-        Func<WindowDescriptor, bool>? isTarget) =>
         JsonSerializer.Serialize(
             WindowListProjection.Project(
-                windows, targetProcessId, keepAllTitles, AllowedByPolicy(), isTarget,
+                windows,
+                target?.ProcessId,
+                includeTitles || processId is not null,
+                AllowedByPolicy(),
+                window => target?.Shows(window.ProcessId, window.WindowHandle) == true,
                 window => ToolAccessPolicy.IsFrameTitleHidden(window.ProcessName, window.WindowHandle)),
             JsonOptions.Default);
 

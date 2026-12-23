@@ -227,6 +227,15 @@ internal static partial class ToolAccessPolicy
         return DeniedContentRefusal(processId, shown);
     }
 
+    /// <summary>The answer when the action ran and what the frame then shows cannot be read.</summary>
+    public static OperationResult FrameUnreadAfterAction(string action, long windowHandle) =>
+        AgentFailure.Repairable(
+            FrameContentUnknownCode,
+            $"{FrameContentUnknownCode}: {action} was applied to window {windowHandle}, but the application " +
+            "it shows could not be read. Observe, then check again.",
+            cause: FrameContentCause,
+            suggestedTool: "observe_scene");
+
     /// <summary>
     /// Why a window of the frame host may not be closed while a deny list is set, or null.
     /// Asked before the close is posted: a minimized application cannot be read at all.
