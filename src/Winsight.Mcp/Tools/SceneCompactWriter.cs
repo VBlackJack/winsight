@@ -40,7 +40,7 @@ internal static class SceneCompactWriter
 
     private static readonly string Note =
         "Trailing empty cells are dropped. Elements with bounds, password fields excepted, also accept " + string.Join(", ", CommonActions) +
-        " (OCR targets list their own). State lists only what differs from normal.";
+        " (OCR and vision targets list their own). State lists only what differs from normal.";
 
     /// <summary>The observation in the format its capture filter asks for.</summary>
     public static object Shape(SceneStore.Entry entry) =>
@@ -51,12 +51,14 @@ internal static class SceneCompactWriter
         SceneCapture capture = entry.Capture;
         List<SceneElement> shown = capture.Elements.Where(HasSomethingToSay).ToList();
         List<Window> windows = WindowsOf(capture, shown);
-        List<(Window Window, string[] Row)> rows = windows
+        List<(Window Window, SceneElement Element, string[] Row)> rows = windows
             .SelectMany(window => shown
                 .Where(element => element.Window.Handle == window.WindowHandle)
-                .OrderBy(element => element.Bounds.Top)
+                // Without bounds there is no position to read in: those come last.
+                .OrderBy(element => element.Bounds.Width <= 0 || element.Bounds.Height <= 0)
+                .ThenBy(element => element.Bounds.Top)
                 .ThenBy(element => element.Bounds.Left)
-                .Select(element => (window, RowOf(element))))
+                .Select(element => (window, element, RowOf(element))))
             .ToList();
 
         Observation whole = new(entry.Id, entry.ProcessId, entry.ProcessStart, entry.Title, entry.Expires,
@@ -66,7 +68,7 @@ internal static class SceneCompactWriter
         List<int> costs = rows.Select(row => LengthOf(row.Row) + 1).ToList();
         if (LengthOf(OperationResult.OkWith(whole)) + costs.Sum() <= OutputBudget)
         {
-            foreach ((Window window, string[] row) in rows) window.Rows.Add(row);
+            foreach ((Window window, _, string[] row) in rows) window.Rows.Add(row);
             return whole;
         }
 
@@ -74,14 +76,25 @@ internal static class SceneCompactWriter
         {
             Capture = whole.Capture with { Truncated = true, TruncationReason = OutputBudgetReason, NarrowWith = NarrowHint },
         };
-        int length = LengthOf(OperationResult.OkWith(cut));
-        for (int i = 0; i < rows.Count && length + costs[i] <= OutputBudget; i++)
+        // The located target is what its reply is for: its room is taken before any other row's.
+        int length = LengthOf(OperationResult.OkWith(cut)) +
+            costs.Where((_, i) => IsLocated(rows[i].Element)).Sum();
+        bool full = false;
+        for (int i = 0; i < rows.Count; i++)
         {
-            length += costs[i];
+            if (!IsLocated(rows[i].Element))
+            {
+                full = full || length + costs[i] > OutputBudget;
+                if (full) continue;
+                length += costs[i];
+            }
             rows[i].Window.Rows.Add(rows[i].Row);
         }
         return cut;
     }
+
+    // Only a vision target carries a confidence.
+    private static bool IsLocated(SceneElement element) => element.Confidence is not null;
 
     private static int LengthOf(object value) => JsonSerializer.Serialize(value, JsonOptions.Default).Length;
 
@@ -136,6 +149,7 @@ internal static class SceneCompactWriter
         if (element.ExpandCollapseState == "PartiallyExpanded") state.Add("partially_expanded");
         if (element.NameLength is int name) state.Add("name:" + name.ToString(CultureInfo.InvariantCulture));
         if (element.ValueLength is int value) state.Add("value:" + value.ToString(CultureInfo.InvariantCulture));
+        if (element.Confidence is double confidence) state.Add("confidence:" + confidence.ToString(CultureInfo.InvariantCulture));
         return string.Join(",", state);
     }
 

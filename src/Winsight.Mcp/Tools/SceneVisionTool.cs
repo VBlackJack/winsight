@@ -49,8 +49,19 @@ public static class SceneVisionTool
                 ["activate", "right_click", "double_click"], expected, new ElementLocator(), hash,
                 Confidence: grounded.Confidence, StateHash: hash);
             SceneCapture capture = entry.Capture with { Elements = entry.Capture.Elements.Where(e => e.Source == "uia").Concat(new[] { node }).ToArray(), Source = "uia+vision" };
-            return VerifiedSceneTool.Serialize(OperationResult.OkWith(store.Add(entry.ProcessId, entry.ProcessStart, descriptor.Title, capture)));
+            return Located(store, entry, descriptor, capture);
         }, cancellationToken: cancellationToken);
+
+    /// <summary>Stores the observation holding the vision target and writes the reply.</summary>
+    internal static string Located(SceneStore store, SceneStore.Entry source, WindowDescriptor descriptor, SceneCapture capture)
+    {
+        // A compact observation stays compact, with its element limit for the captures that follow.
+        SceneCaptureFilter? filter = source.EffectiveFilter.Compact
+            ? new SceneCaptureFilter(WindowTitle: descriptor.Title, MaxResults: source.EffectiveFilter.MaxResults, Compact: true)
+            : null;
+        SceneStore.Entry located = store.Add(source.ProcessId, source.ProcessStart, descriptor.Title, capture, filter: filter);
+        return VerifiedSceneTool.Serialize(OperationResult.OkWith(SceneCompactWriter.Shape(located)));
+    }
 
     internal static OperationResult Dispatch(SceneServices services, SceneStore.Entry entry, SceneElement node, SceneAction request, Action beforeDispatch)
     {
