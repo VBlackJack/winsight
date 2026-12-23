@@ -46,11 +46,11 @@ public static class FileDialogTool
         int? processId = null)
         => ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return Serialize(AgentFailure.Repairable(
+                return Serialize(AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                     "missing_target", targetError, "target_resolution", "set_target",
-                    new { processId = "<target process id>" }));
+                    new { processId = "<target process id>" })));
             }
             if (string.IsNullOrWhiteSpace(filePath) || filePath.Length > MaxFilePathLength || filePath.Any(char.IsControl))
             {

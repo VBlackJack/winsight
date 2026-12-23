@@ -98,7 +98,8 @@ public sealed class VisualTextReader
             Warning: CaptureWarnings.Join(
                 fallbackWarning,
                 CaptureWarnings.EvaluateUniform(
-                    frame.Bitmap, new Rectangle(0, 0, frame.Bitmap.Width, frame.Bitmap.Height)))));
+                    frame.Bitmap, new Rectangle(0, 0, frame.Bitmap.Width, frame.Bitmap.Height))),
+            Window: frame.Window));
     }
 
     private static OcrEngine? CreateEngine(string? language, out string? error, out string? fallbackWarning)

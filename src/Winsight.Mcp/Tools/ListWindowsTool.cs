@@ -78,7 +78,7 @@ public static class ListWindowsTool
             if (processId is int pid &&
                 !ToolAccessPolicy.TryAuthorizeProcess(pid, out string error))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(error), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(error), JsonOptions.Default);
             }
 
             return Render(discovery.List(processId), targetProcessId, processId, includeTitles);

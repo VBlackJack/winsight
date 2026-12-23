@@ -132,6 +132,11 @@ Wraps FlaUI (UIA3):
   windows of the process: fails with candidate listings on ambiguity (no
   silent first-match), suggests near misses when nothing matches, and
   tolerates `COMException` from elements tearing down mid-walk.
+- `NestedWindowRule` / `LocatorSearch`: scene captures and locator lookups walk
+  the nested windows of a root window (MDI children, the content of packaged
+  applications) and leave out owned windows, which are roots of their own.
+  `LocatorSearch` also searches a whole capture past the usual element limit for
+  the `absent` predicate and for verified batch steps.
 - `ActionInvoker`: clicks (Invoke / Toggle / mouse fallback; double and
   right click variants), coordinate clicks (`ClickPoint`, window- or
   screen-space, the action partner of visual grounding), types (writable Value
@@ -396,6 +401,19 @@ low-level hook (which endpoint products flag). `WINSIGHT_INPUT_HOOK=1` adds one.
 Known limits: a person's input made during a Winsight injection is masked by
 it, and input injected by another tool counts as human.
 
+`StopSignal` holds the stop switch: a flag file
+(`%LOCALAPPDATA%\Winsight\stop`) shared by all the servers of the user, written
+by `winsight-mcp --stop` and removed by `--resume`. An unreadable file counts as
+stopped. It is read before each action, between steps and between typed
+characters.
+
+### Winsight.Core/Modules/Processes
+
+- `OwnHostProcesses`: the parents of the server, up to the Windows shell or a
+  service process, read once. Actions on them are refused.
+- `FrameHostProcesses`: the applications shown inside the shared frame host of
+  packaged applications, so the deny list covers them.
+
 ### Winsight.Core/Modules/Clipboard
 
 - `ClipboardThread`: a dedicated STA thread that owns a message-only window
@@ -499,13 +517,20 @@ The universal guard pins the failure to the calling tool only.
 
 ## Policy and replay
 
-`SessionTarget` is also the process-policy choke point. `TryResolve` and
-`TrySet` enforce optional allowlists before any process-scoped tool runs:
-`WINSIGHT_ALLOWED_PROCESS_IDS`, `WINSIGHT_ALLOWED_PROCESS_NAMES`, and
-`WINSIGHT_ALLOWED_EXECUTABLES` for `launch_app`. `ToolAccessPolicy.GuardMutation`
-gates every screen-changing tool: dry-run preview first, then the refusal of a
-locked session (`session_locked`), then the yield-to-user refusal
-(`user_active`). The CDP tools also require
+`SessionTarget` is also the process-policy choke point. `ToolAccessPolicy`
+checks, in order, when a tool resolves its target: the deny list
+(`WINSIGHT_DENIED_PROCESS_NAMES`), `WINSIGHT_ALLOWED_PROCESS_IDS`,
+`WINSIGHT_ALLOWED_PROCESS_NAMES`, then, for actions only, the processes hosting
+the server (`WINSIGHT_ALLOW_OWN_HOST` lifts it). `launch_app` checks the deny
+list and `WINSIGHT_ALLOWED_EXECUTABLES`. `ToolAccessPolicy.GuardMutation` then
+gates every screen-changing tool: dry-run preview first, then the stop switch
+(`stopped_by_user`), then a locked session (`session_locked`), then the
+yield-to-user refusal (`user_active`). These rules guard a cooperative client;
+they do not confine a process that has a shell.
+
+In verified actions, `ProcessExitProbe` (in `Winsight.Mcp`) holds the process
+before dispatch, so that its exit code can be read after it ends.
+The CDP tools also require
 the requested port to be a listening socket owned by a WebView2 process
 discovered under the authorized host process, so a raw loopback port is not
 enough to bypass the process policy. `WINSIGHT_DRY_RUN` blocks mutating MCP

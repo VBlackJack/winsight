@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Diagnostics;
+using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.ManagedState;
 using Winsight.Core.Modules.Ocr;
@@ -19,6 +21,7 @@ using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.VisualRegression;
 using Winsight.Core.Modules.WebView2;
+using Winsight.Mcp.Tools;
 
 namespace Winsight.Mcp;
 
@@ -72,6 +75,18 @@ public sealed class SceneServices
     internal Func<SessionLockRefusal?> EvaluateSessionLock { get; init; } = UserActivityPolicy.EvaluateSessionLock;
 
     internal Func<YieldRefusal?> EvaluateYield { get; init; } = UserActivityPolicy.EvaluateYield;
+
+    private readonly Func<int, IReadOnlyList<WindowDescriptor>>? _listWindows;
+
+    /// <summary>The windows of a process, replaceable for the same reason.</summary>
+    internal Func<int, IReadOnlyList<WindowDescriptor>> ListWindows
+    {
+        get => _listWindows ?? (processId => Windows.List(processId));
+        init => _listWindows = value;
+    }
+
+    /// <summary>Whether the observed process ended, replaceable for the same reason.</summary>
+    internal Func<Process, long, ProcessExit?> ProbeExit { get; init; } = ProcessExitProbe.Read;
 
     private static SceneServices CreateDefault()
     {

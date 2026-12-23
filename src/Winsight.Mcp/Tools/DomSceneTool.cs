@@ -36,9 +36,9 @@ public static class DomSceneTool
         int? processId = null, int maxResults = 200, CancellationToken cancellationToken = default)
         => ToolSafety.SafeInvokeAsync(async () =>
         {
-            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             if (maxResults is < 1 or > 1000) return VerifiedSceneTool.Serialize(OperationResult.Failure("maxResults must be 1..1000."));
-            OperationResult? denied = CdpEndpointPolicy.DenyUnauthorizedPort(store.Services.WebView2, pid, port);
+            OperationResult? denied = CdpEndpointPolicy.DenyUnauthorizedPort(store.Services.WebView2, pid, port, acts: false);
             if (denied is not null) return VerifiedSceneTool.Serialize(denied);
             using Process process = Process.GetProcessById(pid);
             long start = process.StartTime.ToUniversalTime().Ticks;
@@ -88,7 +88,8 @@ public static class DomSceneTool
         Action beforeDispatch,
         CancellationToken token)
     {
-        OperationResult? denied = CdpEndpointPolicy.DenyUnauthorizedPort(detector, entry.ProcessId, entry.CdpPort!.Value);
+        OperationResult? denied = CdpEndpointPolicy.DenyUnauthorizedPort(
+            detector, entry.ProcessId, entry.CdpPort!.Value, acts: true);
         if (denied is not null) return denied;
         CdpEvaluationResult preflight = await Evaluate(entry,
             "(()=>{document.querySelectorAll(" + JsonSerializer.Serialize(action.Expect.CssSelector) + ");return true;})()", token).ConfigureAwait(false);

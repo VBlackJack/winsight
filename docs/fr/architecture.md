@@ -148,6 +148,12 @@ Encapsule FlaUI (UIA3):
   d'ambiguïté (pas de première correspondance silencieuse), suggère des quasi
   correspondances quand rien ne correspond, et tolère les `COMException` des
   éléments détruits en cours de parcours.
+- `NestedWindowRule` / `LocatorSearch`: les captures de scène et les recherches
+  par localisateur parcourent les fenêtres imbriquées d'une fenêtre racine
+  (enfants MDI, contenu des applications empaquetées) et laissent de côté les
+  fenêtres possédées, qui sont des racines à part. `LocatorSearch` parcourt aussi
+  une capture entière au-delà de la limite habituelle d'éléments, pour le prédicat
+  `absent` et les étapes des lots vérifiés.
 - `ActionInvoker`: clics (Invoke / Toggle / repli souris; variantes double clic
   et clic droit), clics par coordonnées (`ClickPoint`, en espace fenêtre ou
   écran, le partenaire d'action de l'ancrage visuel), saisie (motif Value
@@ -455,6 +461,19 @@ Limites connues: une saisie faite par une personne pendant une injection de
 Winsight est masquée par celle-ci, et une saisie injectée par un autre outil
 compte comme humaine.
 
+`StopSignal` porte l'interrupteur d'arrêt : un fichier témoin
+(`%LOCALAPPDATA%\Winsight\stop`) partagé par tous les serveurs de
+l'utilisateur, écrit par `winsight-mcp --stop` et retiré par `--resume`. Un
+fichier illisible vaut arrêt. Il est lu avant chaque action, entre les étapes et
+entre les caractères saisis.
+
+### Winsight.Core/Modules/Processes
+
+- `OwnHostProcesses`: les parents du serveur, jusqu'au shell Windows ou à un
+  processus de services, lus une fois. Les actions sur eux sont refusées.
+- `FrameHostProcesses`: les applications affichées dans l'hôte de fenêtres
+  partagé des applications empaquetées, pour que la liste de refus les couvre.
+
 ### Winsight.Core/Modules/Clipboard
 
 - `ClipboardThread`: un thread STA dédié qui possède une fenêtre réservée aux
@@ -569,14 +588,21 @@ universelle cantonne l'échec au seul outil appelant.
 ## Politique et rejeu
 
 `SessionTarget` est aussi le point de passage obligé de la politique de
-processus. `TryResolve` et `TrySet` appliquent des listes d'autorisation
-optionnelles avant l'exécution de tout outil à portée de processus:
-`WINSIGHT_ALLOWED_PROCESS_IDS`, `WINSIGHT_ALLOWED_PROCESS_NAMES`, et
-`WINSIGHT_ALLOWED_EXECUTABLES` pour `launch_app`.
-`ToolAccessPolicy.GuardMutation` contrôle chaque outil qui modifie l'écran:
-d'abord l'aperçu en simulation, puis le refus d'une session verrouillée
-(`session_locked`), puis le refus au titre de la priorité à l'utilisateur
-(`user_active`). Les outils CDP exigent aussi que le port demandé soit une socket
+processus. `ToolAccessPolicy` contrôle, dans l'ordre, quand un outil résout sa
+cible : la liste de refus (`WINSIGHT_DENIED_PROCESS_NAMES`),
+`WINSIGHT_ALLOWED_PROCESS_IDS`, `WINSIGHT_ALLOWED_PROCESS_NAMES`, puis, pour les
+actions seulement, les processus qui hébergent le serveur
+(`WINSIGHT_ALLOW_OWN_HOST` lève ce refus). `launch_app` contrôle la liste de
+refus et `WINSIGHT_ALLOWED_EXECUTABLES`. `ToolAccessPolicy.GuardMutation`
+contrôle ensuite chaque outil qui modifie l'écran : d'abord l'aperçu en
+simulation, puis l'interrupteur d'arrêt (`stopped_by_user`), puis la session
+verrouillée (`session_locked`), puis la priorité à l'utilisateur (`user_active`).
+Ces règles encadrent un client coopératif ; elles ne confinent pas un processus
+qui dispose d'un shell.
+
+Dans les actions vérifiées, `ProcessExitProbe` (dans `Winsight.Mcp`) garde une
+prise sur le processus avant l'envoi, pour lire son code de sortie après sa fin.
+Les outils CDP exigent aussi que le port demandé soit une socket
 en écoute appartenant à un processus WebView2 découvert sous le processus hôte
 autorisé, si bien qu'un port de boucle locale brut ne suffit pas à contourner
 la politique de processus. `WINSIGHT_DRY_RUN` bloque les outils MCP qui

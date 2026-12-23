@@ -63,7 +63,7 @@ public static class AssertElementTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             if (!AssertionEvaluator.TryParseOperator(@operator, out AssertionOperator op))
             {

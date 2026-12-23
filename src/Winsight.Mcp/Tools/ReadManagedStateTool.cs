@@ -43,7 +43,7 @@ public static class ReadManagedStateTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             OperationResult result = reader.Read(pid, typeName, fieldName);
             return JsonSerializer.Serialize(result, JsonOptions.Default);

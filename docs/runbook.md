@@ -39,9 +39,10 @@ The screen may be in use by a person or by another agent session.
    `sessionLockSource` (`wts`, `input_desktop`, `unknown`) confirms how
    `sessionLocked` was determined, and `diagnostics` reports `inputKind`,
    `cursorMoved`, `inputHookActive`, `inputHookWarning`, and `recentInputs`.
-2. `wait_for_user_idle` with a real timeout (for example `idleMs=3000`,
-   `timeoutMs=30000`) before a batch or after `user_active`, then
-   `observe_scene` before acting.
+2. After `user_active` or `foreground_changed`, call `wait_for_user_idle` with a
+   real timeout (for example `idleMs=3000`, `timeoutMs=30000`), then
+   `observe_scene` before acting. With `WINSIGHT_YIELD_TO_USER_MS` set, do not
+   call it before each action; without it, call it once before the first action.
 3. Keep `run_steps stopOnForegroundChange=true` (the default): a batch stops with
    `foreground_changed` before touching the screen again when someone takes the
    foreground.
@@ -88,6 +89,31 @@ the server process it started with, and its tool list, until it reconnects.
 call, and `server.newerBuildAvailable` is true when `tools\run-mcp.ps1` started
 it from an output that has been rebuilt since. A tool named in the docs but
 absent from `registeredTools` means the same thing.
+
+## Stop and resume
+
+1. To stop every action of every Winsight server of the user account, pick "Stop
+   Winsight" in the Start menu (added by the installer), or run
+   `winsight-mcp.exe --stop` with its full path. It is not on the PATH. After the
+   installer:
+   `& "$env:LOCALAPPDATA\Programs\Winsight\winsight-mcp.exe" --stop`. With the
+   portable archive, it is the same file in the folder where you extracted it.
+2. Reads and waits keep working. Text being typed stops between two characters;
+   a drag already in progress finishes.
+3. To let actions run again, pick "Resume Winsight", or run the same
+   `winsight-mcp.exe` with `--resume`. No tool or restart does it.
+
+## Refusals and unexpected results
+
+| Code | What to do |
+| ---- | ---------- |
+| `stopped_by_user` | Do not retry. Tell the person and wait for them to resume. |
+| `policy_denied` | The deny list or an allow list excludes this target. Tell the person; do not use another tool to get around it. |
+| `own_host_protected` | The target is the application that hosts the server. Work on another application, or ask the person to set `WINSIGHT_ALLOW_OWN_HOST=1` and restart the client. |
+| `target_disabled` | Nothing was sent. `wait_for_element` until it is enabled, then `observe_scene`. |
+| `process_exited` | The application ended after the action. Check `evidence.exitCode`, then `list_windows` or `launch_app`. Do not repeat the action. |
+| `window_renamed` | The window still exists under another title. `observe_scene`, then check with the new title. |
+| `expect_window_not_observed` | The expectation names a window that was not observed. Use a title from `data.windows`, or observe again. Nothing was sent. |
 
 ## Drive UIA Through MCP
 

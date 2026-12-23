@@ -55,7 +55,7 @@ public static class DetectWebView2EndpointsTool
         {
             if (!target.TryResolve(hostProcessId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             IReadOnlyList<WebView2Endpoint> endpoints = detector.Detect(pid);
             var hint = ResolveHint(endpoints);

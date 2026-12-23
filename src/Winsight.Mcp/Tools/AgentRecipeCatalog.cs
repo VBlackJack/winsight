@@ -107,12 +107,12 @@ internal static class AgentRecipeCatalog
         new(
             "shared_desktop",
             "Act on a screen a person is also using without taking it from them.",
-            "Use before any mouse or keyboard action when someone else may be at the machine.",
+            "Use when someone else may be at the machine.",
             [
                 "get_user_activity: read humanIdleMs, foreground, sessionLocked, and diagnostics (cursorMoved, recentInputs, inputKind)",
-                "wait_for_user_idle with a real timeout (for example idleMs=3000, timeoutMs=30000)",
-                "observe_scene to refresh expiring eN targets after waiting, then act_verified (or backgroundOnly=true when UIA patterns suffice)",
-                "on user_active or foreground_changed: wait_for_user_idle with a real timeout, observe_scene, rerun the remaining steps",
+                "when WINSIGHT_YIELD_TO_USER_MS is not set (no yieldToUserMs in get_user_activity), nothing refuses for you: wait_for_user_idle with a real timeout (for example idleMs=3000, timeoutMs=30000) before the first action",
+                "observe_scene for fresh eN targets, then act_verified (or backgroundOnly=true when UIA patterns suffice): when WINSIGHT_YIELD_TO_USER_MS is set, actions check for a person themselves and send nothing, so do not wait before each action",
+                "after user_active or foreground_changed: wait_for_user_idle with a real timeout, observe_scene, rerun the remaining steps",
             ],
             "The batch completes with foregroundChanged=false and no user_active refusal.",
             "Ask the person for a quiet moment. If phantom input keeps resetting humanIdleMs, inspect get_user_activity diagnostics; only the human can set WINSIGHT_INPUT_HOOK=1 or WINSIGHT_YIELD_OVERRIDE=1 in host config."),

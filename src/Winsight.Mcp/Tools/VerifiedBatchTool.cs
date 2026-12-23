@@ -44,7 +44,7 @@ public static class VerifiedBatchTool
     public static Task<string> RunVerifiedSteps(
         SceneStore store,
         SessionTarget target,
-        [Description("Ordered semantic steps (1..20), each with exact Target locator, Action, Expect postcondition, and optional Text/ItemName/WindowTitle/TimeoutMs.")]
+        [Description("Ordered semantic steps (1..20), each with exact Target locator, Action, Expect postcondition (without a locator it checks the target), and optional Text/ItemName/WindowTitle/TimeoutMs.")]
         VerifiedBatchStep[] steps,
         [Description("Target process id. Optional; falls back to set_target.")]
         int? processId = null,
@@ -56,11 +56,11 @@ public static class VerifiedBatchTool
         CancellationToken cancellationToken = default)
         => ToolSafety.SafeInvokeAsync(async () =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return VerifiedSceneTool.Serialize(AgentFailure.Repairable(
+                return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                     "missing_target", targetError, "target_resolution", "set_target",
-                    new { processId = "<target process id>" }));
+                    new { processId = "<target process id>" })));
             }
             if (steps is null || steps.Length is < 1 or > MaxBatchSteps)
             {
@@ -143,7 +143,8 @@ public static class VerifiedBatchTool
                     });
                 }
 
-                SceneStore.Entry scene = VerifiedSceneTool.Capture(store, pid, step.WindowTitle);
+                StepResolution resolution = StepResolution.Resolve(store, pid, step.Target, step.WindowTitle, step.Expect.Kind);
+                SceneStore.Entry scene = resolution.Scene;
                 if (scene.ProcessStart != processStart)
                 {
                     journal.Block(i, step.Action, "stale");
@@ -158,14 +159,14 @@ public static class VerifiedBatchTool
                     });
                 }
 
-                SceneElement[] matches = scene.Capture.Elements.Where(e => VerifiedSceneTool.Matches(e, step.Target)).ToArray();
-                if (scene.Capture.Truncated || matches.Length != 1)
+                if (resolution.Refusal is { } refusal)
                 {
-                    string reason = scene.Capture.Truncated
-                        ? "Scene truncated before resolving step target."
-                        : matches.Length == 0
-                            ? "Step target was not found in live scene."
-                            : $"Step target matched {matches.Length} elements (ambiguous).";
+                    string reason = refusal.Code switch
+                    {
+                        StepResolution.IncompleteCode => "Scene truncated before resolving step target.",
+                        StepResolution.NotFoundCode => "Step target was not found in live scene.",
+                        _ => $"Step target matched {resolution.Matches.Count} elements (ambiguous).",
+                    };
                     journal.Block(i, step.Action, "blocked");
                     return VerifiedSceneTool.Serialize(new
                     {
@@ -175,14 +176,15 @@ public static class VerifiedBatchTool
                         failedAtIndex = i,
                         message = reason,
                         results,
-                        recovery = scene,
+                        recovery = VerifiedSceneTool.Capture(store, pid, step.WindowTitle),
                         hint = AgentFailure.BuildHint("run_verified_steps", "blocked", reason, store.Services.Memory),
+                        data = refusal,
                     });
                 }
 
                 SceneAction action = new(
                     scene.Id,
-                    matches[0].Ref,
+                    resolution.Matches[0].Ref,
                     step.Action,
                     step.Expect,
                     Text: step.Text,

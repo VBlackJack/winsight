@@ -172,6 +172,14 @@ public sealed partial class ActionInvoker
                 // so a person's key pressed during a long text stays theirs.
                 int sent = KeyboardFallback.Send(
                     text, StillTargeted, character => SyntheticInput.Send(() => Keyboard.Type(character)));
+                if (sent < text.Length && StopSignal.Current.Read() is { Stopped: true } stop)
+                {
+                    SessionLockRefusal stopped = UserActivityPolicy.StopRefusal(stop.SinceUtc, string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Typing stopped after {sent} of {text.Length} characters."));
+                    return OperationResult.FailureWith(
+                        stopped.Message, new { code = stopped.Code, retryable = false, sent, total = text.Length });
+                }
                 if (sent < text.Length)
                 {
                     return ForegroundLost(
@@ -333,7 +341,7 @@ public sealed partial class ActionInvoker
                 try
                 {
                     string? stopped = TextTyper.Send(TextTyper.Plan(text), StillTargeted, TextTyper.SendStroke);
-                    return stopped is null ? OperationResult.OkWith(sent) : OperationResult.FailureWith(stopped, sent);
+                    return stopped is null ? OperationResult.OkWith(sent) : TypingFailed(stopped, sent);
                 }
                 catch (Win32Exception ex)
                 {
@@ -343,6 +351,14 @@ public sealed partial class ActionInvoker
             return PasteText(new ClipboardService(), text, restoreDelayMs ?? DefaultRestoreDelayMs, StillTargeted, sent, integrity);
         }
     }
+
+    // A stop carries its code; a lost foreground keeps the plain typing data.
+    internal static OperationResult TypingFailed(string error, TypeKeysResult sent) =>
+        OperationResult.FailureWith(
+            error,
+            error.StartsWith(UserActivityPolicy.StoppedByUserCode + ":", StringComparison.Ordinal)
+                ? sent with { Code = UserActivityPolicy.StoppedByUserCode, Retryable = false }
+                : sent);
 
     internal static OperationResult PasteText(
         IPasteClipboard clipboard,

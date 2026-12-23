@@ -44,7 +44,7 @@ public static class WatchUiEventsTool
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
                 return JsonSerializer.Serialize(
-                    AgentFailure.Repairable("missing_target", targetError, "target_resolution", "set_target"),
+                    AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable("missing_target", targetError, "target_resolution", "set_target")),
                     JsonOptions.Default);
             }
 

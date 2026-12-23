@@ -27,9 +27,12 @@ public static class ApplicationProfileTool
     [McpServerTool(Name = "save_app_profile", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Explicitly save a reusable recipe for the target executable version and SHA256. 1..20 semantic steps; textParameter names runtime inputs, never store passwords or private text in recipes. Saving does not certify the recipe. dryRun previews without writing. Replaces a profile of the same name.")]
     public static string Save(ApplicationProfiles profiles, SessionTarget target, string name, ProfileStep[] steps,
-        int? processId = null, bool dryRun = false) => ToolSafety.SafeInvoke(() =>
+        int? processId = null, bool dryRun = false) => SaveSteps(profiles, target, name, steps, processId, dryRun, skipped: null);
+
+    private static string SaveSteps(ApplicationProfiles profiles, SessionTarget target, string name, ProfileStep[] steps,
+        int? processId, bool dryRun, IReadOnlyList<SkippedStep>? skipped) => ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             if (steps is null || steps.Length is < 1 or > 20) return VerifiedSceneTool.Serialize(OperationResult.Failure("Expected 1..20 steps."));
             foreach (ProfileStep step in steps)
             {
@@ -37,9 +40,12 @@ public static class ApplicationProfileTool
                 if (invalid is not null) return VerifiedSceneTool.Serialize(OperationResult.Failure(invalid));
             }
             (string path, string version, string hash) = ApplicationProfiles.Fingerprint(pid);
-            ApplicationProfile profile = new(name, path, version, hash, steps);
+            ProfileStep[] stored = steps
+                .Select(step => step with { Expect = VerifiedStepRecorder.WithExplicitLocator(step.Expect, step.Target, step.WindowTitle) })
+                .ToArray();
+            ApplicationProfile profile = new(name, path, version, hash, stored);
             if (!dryRun && !ToolAccessPolicy.IsDryRunEnabled) profiles.Save(profile);
-            return VerifiedSceneTool.Serialize(OperationResult.OkWith(new { dryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled, profile, validated = false }));
+            return VerifiedSceneTool.Serialize(OperationResult.OkWith(new { dryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled, profile, validated = false, skippedSteps = skipped }));
         });
 
     [McpServerTool(Name = "run_app_profile", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
@@ -48,7 +54,7 @@ public static class ApplicationProfileTool
         string name, Dictionary<string, string>? parameters = null, int? processId = null, bool dryRun = true,
         IProgress<ProgressNotificationValue>? progress = null, CancellationToken cancellationToken = default) => ToolSafety.SafeInvokeAsync(async () =>
         {
-            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!target.TryResolveForInput(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             ApplicationProfile profile = profiles.Load(name);
             using Process process = Process.GetProcessById(pid);
             long processStart = process.StartTime.ToUniversalTime().Ticks;
@@ -59,8 +65,11 @@ public static class ApplicationProfileTool
             {
                 string? invalid = ValidateStep(step);
                 if (invalid is not null) return VerifiedSceneTool.Serialize(OperationResult.Failure(invalid));
-                if (step.TextParameter is not null && (parameters is null || !parameters.TryGetValue(step.TextParameter, out string? text) || text.Length > 16384))
-                    return VerifiedSceneTool.Serialize(OperationResult.Failure("Missing or oversized runtime parameter: " + step.TextParameter));
+                foreach (string? parameter in new[] { step.TextParameter, step.ExpectedParameter })
+                {
+                    if (parameter is not null && (parameters is null || !parameters.TryGetValue(parameter, out string? supplied) || supplied.Length > 16384))
+                        return VerifiedSceneTool.Serialize(OperationResult.Failure("Missing or oversized runtime parameter: " + parameter));
+                }
             }
             if (dryRun || ToolAccessPolicy.IsDryRunEnabled) return VerifiedSceneTool.Serialize(OperationResult.OkWith(new { dryRun = true, profile, verified = false }));
             List<JsonElement> results = new();
@@ -82,20 +91,32 @@ public static class ApplicationProfileTool
                     journal.Block(stepIndex, step.Action, "blocked");
                     return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Profile process exited.", results });
                 }
-                SceneStore.Entry scene = VerifiedSceneTool.Capture(store, pid, step.WindowTitle);
+                StepResolution resolution = StepResolution.Resolve(store, pid, step.Target, step.WindowTitle, step.Expect.Kind);
+                SceneStore.Entry scene = resolution.Scene;
                 if (scene.ProcessStart != processStart)
                 {
                     journal.Block(stepIndex, step.Action, "blocked");
                     return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Profile process was replaced.", results });
                 }
-                SceneElement[] matches = scene.Capture.Elements.Where(e => VerifiedSceneTool.Matches(e, step.Target)).ToArray();
-                if (scene.Capture.Truncated || matches.Length != 1)
+                if (resolution.Refusal is { } refusal)
                 {
                     journal.Block(stepIndex, step.Action, "blocked");
-                    return VerifiedSceneTool.Serialize(new { status = "blocked", verified = false, message = "Target is ambiguous, missing or scene truncated.", completed = results.Count, results });
+                    return VerifiedSceneTool.Serialize(new
+                    {
+                        status = "blocked",
+                        verified = false,
+                        message = "Target is ambiguous, missing or scene truncated.",
+                        completed = results.Count,
+                        results,
+                        data = refusal,
+                        recovery = VerifiedSceneTool.Capture(store, pid, step.WindowTitle),
+                    });
                 }
                 string? text = step.TextParameter is null ? null : parameters![step.TextParameter];
-                SceneAction request = new(scene.Id, matches[0].Ref, step.Action, step.Expect, Text: text, ItemName: step.ItemName);
+                SceneExpectation expect = step.ExpectedParameter is null
+                    ? step.Expect
+                    : step.Expect with { Expected = parameters![step.ExpectedParameter] };
+                SceneAction request = new(scene.Id, resolution.Matches[0].Ref, step.Action, expect, Text: text, ItemName: step.ItemName);
                 string output = await VerifiedSceneTool.Execute(store, request, cancellationToken).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(output);
                 results.Add(document.RootElement.Clone());
@@ -131,7 +152,7 @@ public static class ApplicationProfileTool
 
     [McpServerTool(Name = "save_verified_history_as_profile", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Promote the verified strict act_verified steps recorded during this session for the target process into a version-pinned application profile in one call. " +
-                 "Text inputs are automatically parameterized as text_N (never stored in plain text). Set dryRun=true to preview the generated steps before saving.")]
+                 "Text inputs are automatically parameterized as text_N (never stored in plain text), and a step whose expectation quotes a typed text is left out and listed in skippedSteps. Set dryRun=true to preview the generated steps before saving.")]
     public static string SaveVerifiedHistory(
         ApplicationProfiles profiles,
         SessionTarget target,
@@ -143,14 +164,18 @@ public static class ApplicationProfileTool
         [Description("Preview the generated profile without writing to disk.")]
         bool dryRun = false) => ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             IReadOnlyList<ProfileStep> recorded = memory.GetVerifiedSteps(pid);
+            IReadOnlyList<SkippedStep> skipped = memory.GetSkippedSteps(pid);
+            IReadOnlyList<SkippedStep>? reported = skipped.Count > 0 ? skipped : null;
             if (recorded.Count == 0)
             {
-                return VerifiedSceneTool.Serialize(OperationResult.Failure(
-                    $"No verified strict UIA steps have been recorded for process {pid} in this session."));
+                string message = $"No verified strict UIA steps have been recorded for process {pid} in this session.";
+                return VerifiedSceneTool.Serialize(reported is null
+                    ? OperationResult.Failure(message)
+                    : OperationResult.FailureWith(message, new { skippedSteps = reported }));
             }
-            return Save(profiles, target, name, recorded.ToArray(), pid, dryRun);
+            return SaveSteps(profiles, target, name, recorded.ToArray(), pid, dryRun, reported);
         });
 
     [McpServerTool(Name = "delete_app_profile", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
@@ -174,6 +199,9 @@ public static class ApplicationProfileTool
             (string.IsNullOrEmpty(step.Target.AutomationId) && string.IsNullOrEmpty(step.Target.Name))) return "Profile target requires an exact AutomationId or Name; only ControlType may supplement it.";
         if (step.Action is not ("activate" or "set_value" or "select" or "select_item" or "expand" or "collapse" or "scroll_into_view" or "focus" or "right_click" or "double_click")) return "Unsupported profile action.";
         if (step.Action == "set_value" && string.IsNullOrWhiteSpace(step.TextParameter)) return "set_value requires a runtime textParameter.";
-        return VerifiedSceneTool.Validate(new SceneAction("preview", "preview", step.Action, step.Expect, Text: "preview", ItemName: step.ItemName));
+        SceneExpectation expect = step.ExpectedParameter is not null && step.Expect.Expected is null
+            ? step.Expect with { Expected = ExpectationKinds.Placeholder(step.Expect.Kind) }
+            : step.Expect;
+        return VerifiedSceneTool.Validate(new SceneAction("preview", "preview", step.Action, expect, Text: "preview", ItemName: step.ItemName));
     }
 }

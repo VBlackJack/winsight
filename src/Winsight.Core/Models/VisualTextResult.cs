@@ -27,6 +27,7 @@ public sealed record VisualTextLine(string Text, WindowRegion Bounds, IReadOnlyL
 /// fallback, <see cref="RequestedLanguage"/> holds the requested tag and
 /// <see cref="Warning"/> starts with <c>ocr_language_fallback</c>. <see cref="Warning"/>
 /// also carries <c>region_uniform</c> when the read area is a single color.
+/// <see cref="Window"/> is the window that was really captured.
 /// </summary>
 public sealed record VisualTextResult(
     string Language,
@@ -35,4 +36,5 @@ public sealed record VisualTextResult(
     WindowRegion Region,
     int Scale,
     string? RequestedLanguage = null,
-    string? Warning = null);
+    string? Warning = null,
+    WindowIdentity? Window = null);

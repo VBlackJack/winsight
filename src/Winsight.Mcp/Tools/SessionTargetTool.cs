@@ -43,7 +43,7 @@ public static class SessionTargetTool
         {
             if (!target.TrySet(processId, out string error, alias))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(error), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(error), JsonOptions.Default);
             }
 
             int windowCount = discovery.List(processId).Count;
@@ -74,7 +74,7 @@ public static class SessionTargetTool
         {
             if (!target.TrySwitch(alias, out int processId, out string error))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(error), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(error), JsonOptions.Default);
             }
 
             int windowCount = discovery.List(processId).Count;

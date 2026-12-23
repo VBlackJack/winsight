@@ -33,7 +33,7 @@ public static class SceneVisionTool
         {
             if (string.IsNullOrWhiteSpace(query) || query.Length > 2048) return VerifiedSceneTool.Serialize(OperationResult.Failure("Query must be 1..2048 characters."));
             SceneStore.Entry entry = store.Get(observation) ?? throw new InvalidOperationException("Observation expired or consumed.");
-            if (!ToolAccessPolicy.TryAuthorizeProcess(entry.ProcessId, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!ToolAccessPolicy.TryAuthorizeProcess(entry.ProcessId, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             WindowDescriptor descriptor = entry.Capture.Windows.Single(w => w.WindowHandle == windowHandle);
             WindowIdentity expected = new(entry.ProcessId, windowHandle, new WindowBounds(descriptor.X, descriptor.Y, descriptor.Width, descriptor.Height));
             ScreenshotResult screenshot = store.Services.Capture.Capture(entry.ProcessId, ScreenshotOutput.BuildTimestampedPath("scene-vision-"), descriptor.Title);

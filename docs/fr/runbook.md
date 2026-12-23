@@ -42,9 +42,11 @@ L'écran peut être utilisé par une personne ou par une autre session d'agent.
    comment `sessionLocked` a été déterminé, et `diagnostics` fournit
    `inputKind`, `cursorMoved`, `inputHookActive`, `inputHookWarning` et
    `recentInputs`.
-2. `wait_for_user_idle` avec un vrai délai (par exemple `idleMs=3000`,
-   `timeoutMs=30000`) avant un lot ou après `user_active`, puis `observe_scene`
-   avant d'agir.
+2. Après `user_active` ou `foreground_changed`, appelez `wait_for_user_idle`
+   avec un vrai délai (par exemple `idleMs=3000`, `timeoutMs=30000`), puis
+   `observe_scene` avant d'agir. Avec `WINSIGHT_YIELD_TO_USER_MS` défini, ne
+   l'appelez pas avant chaque action ; sans elle, appelez-le une fois avant la
+   première action.
 3. Conservez `run_steps stopOnForegroundChange=true` (la valeur par défaut): un
    lot s'arrête avec `foreground_changed` avant de toucher à nouveau l'écran
    quand quelqu'un prend le premier plan.
@@ -99,6 +101,33 @@ d'outils, jusqu'à sa reconnexion. `get_winsight_guide` le montre:
 `server.newerBuildAvailable` vaut true quand `tools\run-mcp.ps1` l'a démarrée
 depuis une sortie recompilée depuis. Un outil cité dans la documentation mais
 absent de `registeredTools` signifie la même chose.
+
+## Arrêter et reprendre
+
+1. Pour arrêter toute action de tous les serveurs Winsight du compte utilisateur,
+   choisir "Arrêter Winsight" dans le menu Démarrer (ajouté par l'installeur), ou
+   lancer `winsight-mcp.exe --stop` avec son chemin complet. Il n'est pas dans le
+   PATH. Après l'installeur :
+   `& "$env:LOCALAPPDATA\Programs\Winsight\winsight-mcp.exe" --stop`. Avec
+   l'archive portable, c'est le même fichier dans le dossier où elle a été
+   extraite.
+2. Les lectures et les attentes fonctionnent toujours. Une saisie en cours
+   s'arrête entre deux caractères ; un glisser déjà engagé se termine.
+3. Pour autoriser de nouveau les actions, choisir "Reprendre Winsight", ou lancer
+   le même `winsight-mcp.exe` avec `--resume`. Aucun outil ni redémarrage ne le
+   fait.
+
+## Refus et résultats inattendus
+
+| Code | Que faire |
+| ---- | --------- |
+| `stopped_by_user` | Ne pas réessayer. Prévenir la personne et attendre qu'elle reprenne. |
+| `policy_denied` | La liste de refus ou une liste d'autorisation exclut cette cible. Prévenir la personne ; ne pas la contourner avec un autre outil. |
+| `own_host_protected` | La cible est l'application qui héberge le serveur. Travailler sur une autre application, ou demander à la personne de définir `WINSIGHT_ALLOW_OWN_HOST=1` et de redémarrer le client. |
+| `target_disabled` | Rien n'a été envoyé. `wait_for_element` jusqu'à l'activation, puis `observe_scene`. |
+| `process_exited` | L'application s'est terminée après l'action. Lire `evidence.exitCode`, puis `list_windows` ou `launch_app`. Ne pas répéter l'action. |
+| `window_renamed` | La fenêtre existe encore sous un autre titre. `observe_scene`, puis vérifier avec le nouveau titre. |
+| `expect_window_not_observed` | L'attente désigne une fenêtre qui n'a pas été observée. Reprendre un titre de `data.windows`, ou observer de nouveau. Rien n'a été envoyé. |
 
 ## Piloter UIA via MCP
 

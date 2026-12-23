@@ -70,6 +70,36 @@ public sealed class WebView2Detector
         return endpoints;
     }
 
+    /// <summary>
+    /// The application showing a WebView2 process: its nearest ancestor that is
+    /// not itself a WebView2 process. Null when none is running.
+    /// </summary>
+    public int? OwnerProcessId(int webViewProcessId)
+    {
+        if (!_snapshot(out IReadOnlyList<ProcessTableEntry> entries, out int error))
+        {
+            throw new Win32Exception(error);
+        }
+
+        Dictionary<int, ProcessTableEntry> byId = [];
+        foreach (ProcessTableEntry entry in entries)
+        {
+            byId[entry.ProcessId] = entry;
+        }
+
+        HashSet<int> visited = [webViewProcessId];
+        ProcessTableEntry? current = byId.GetValueOrDefault(webViewProcessId);
+        while (current is not null && visited.Add(current.ParentProcessId) &&
+               byId.TryGetValue(current.ParentProcessId, out current))
+        {
+            if (!string.Equals(current.Name, WebView2ProcessName, StringComparison.OrdinalIgnoreCase))
+            {
+                return current.ProcessId;
+            }
+        }
+        return null;
+    }
+
     private static bool IsPortOwnedByProcess(
         Dictionary<int, HashSet<int>> listeningPortOwners,
         int? port,

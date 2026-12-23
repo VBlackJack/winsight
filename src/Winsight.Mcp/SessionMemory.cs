@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Models;
+using Winsight.Mcp.Tools;
 
 namespace Winsight.Mcp;
 
@@ -101,12 +103,18 @@ public sealed class SessionMemory
     internal const int MaxBatchTextLength = 80;
     private const int MaxEntries = 200;
     private const int MaxFailures = 50;
+    private const int MaxVerifiedSteps = 20;
+    private const int MaxTypedTexts = 200;
     private static readonly char[] TermSeparators = { ' ', '-', '_', '.', ':' };
 
     private readonly object _gate = new();
     private readonly Dictionary<string, LocatorMemoryEntry> _locators = new(StringComparer.Ordinal);
     private readonly List<SessionFailure> _failures = new();
     private readonly Dictionary<int, List<ProfileStep>> _verifiedSteps = new();
+    // Held in memory only, never part of a snapshot or a file.
+    private readonly Dictionary<int, List<string>> _typedTexts = new();
+    private readonly Dictionary<int, List<SkippedStep>> _skippedSteps = new();
+    private readonly Dictionary<int, int> _stepOrdinals = new();
     private string? _lastWindowTitle;
     private DateTime? _lastObservationUtc;
     private LastBatch? _lastBatch;
@@ -261,6 +269,8 @@ public sealed class SessionMemory
 
     private static string SuggestPivot(string code) => code switch
     {
+        ToolAccessPolicy.PolicyDeniedCode or ToolAccessPolicy.OwnHostProtectedCode or UserActivityPolicy.StoppedByUserCode
+            => "The owner set this limit: stop and tell the user, do not try another tool.",
         "stale" => "Target changed repeatedly; call capture_scene to inspect visual layout or broaden the postcondition (any_change / visual_change).",
         "dispatched_unconfirmed" => "Action dispatched without confirming expected state twice; call observe_scene or capture_scene to inspect actual UI state before acting again.",
         "user_active" => "Human input interrupted repeatedly; call wait_for_user_idle before retrying.",
@@ -328,9 +338,9 @@ public sealed class SessionMemory
                 _verifiedSteps[processId] = steps;
             }
             steps.Add(step);
-            if (steps.Count > 20)
+            if (steps.Count > MaxVerifiedSteps)
             {
-                steps.RemoveRange(0, steps.Count - 20);
+                steps.RemoveRange(0, steps.Count - MaxVerifiedSteps);
             }
         }
     }
@@ -345,6 +355,65 @@ public sealed class SessionMemory
         }
     }
 
+    /// <summary>Remember a text sent to a process, to keep it out of the steps saved later.</summary>
+    internal void RememberTypedText(int processId, string text)
+    {
+        if (text.Length == 0) return;
+        lock (_gate)
+        {
+            Append(_typedTexts, processId, text, MaxTypedTexts);
+        }
+    }
+
+    internal IReadOnlyList<string> GetTypedTexts(int processId)
+    {
+        lock (_gate)
+        {
+            return _typedTexts.TryGetValue(processId, out List<string>? texts) ? texts.ToArray() : [];
+        }
+    }
+
+    /// <summary>The position, counted from 1, of the next verified step, kept or not.</summary>
+    internal int NextVerifiedStepOrdinal(int processId)
+    {
+        lock (_gate)
+        {
+            int next = _stepOrdinals.GetValueOrDefault(processId) + 1;
+            _stepOrdinals[processId] = next;
+            return next;
+        }
+    }
+
+    internal void SkipVerifiedStep(int processId, SkippedStep step)
+    {
+        lock (_gate)
+        {
+            Append(_skippedSteps, processId, step, MaxVerifiedSteps);
+        }
+    }
+
+    internal IReadOnlyList<SkippedStep> GetSkippedSteps(int processId)
+    {
+        lock (_gate)
+        {
+            return _skippedSteps.TryGetValue(processId, out List<SkippedStep>? steps) ? steps.ToArray() : [];
+        }
+    }
+
+    private static void Append<T>(Dictionary<int, List<T>> lists, int processId, T item, int capacity)
+    {
+        if (!lists.TryGetValue(processId, out List<T>? items))
+        {
+            items = new List<T>();
+            lists[processId] = items;
+        }
+        items.Add(item);
+        if (items.Count > capacity)
+        {
+            items.RemoveRange(0, items.Count - capacity);
+        }
+    }
+
     public void Clear()
     {
         lock (_gate)
@@ -352,6 +421,9 @@ public sealed class SessionMemory
             _locators.Clear();
             _failures.Clear();
             _verifiedSteps.Clear();
+            _typedTexts.Clear();
+            _skippedSteps.Clear();
+            _stepOrdinals.Clear();
             _lastWindowTitle = null;
             _lastObservationUtc = null;
             _lastBatch = null;

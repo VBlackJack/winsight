@@ -329,7 +329,8 @@ public sealed partial class ActionInvoker
         DragOptions? options = null,
         string? windowTitle = null,
         bool windowRelative = true,
-        bool allowOutOfWindow = false)
+        bool allowOutOfWindow = false,
+        Func<int, string?>? recipientRefusal = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
@@ -363,7 +364,9 @@ public sealed partial class ActionInvoker
             {
                 return failure!;
             }
-            OperationResult? DragRefusal() => sourceCheck!() ?? (allowOutOfWindow ? null : targetCheck!());
+            // A drop outside the target may land on any process: ask who owns the window there.
+            OperationResult? DragRefusal() => sourceCheck!() ??
+                (allowOutOfWindow ? DropRefusal(to, RootWindowOwner, recipientRefusal) : targetCheck!());
 
             int threshold = Math.Max(
                 GetSystemMetrics(SystemMetricDragWidth),
@@ -376,6 +379,27 @@ public sealed partial class ActionInvoker
                 revalidate => PointerDispatch.Drag(from, moves, timing, revalidate, integrity: integrity))
                 ?? OperationResult.OkWith(new DragResult(from.X, from.Y, to.X, to.Y, moves.Count));
         }
+    }
+
+    /// <summary>
+    /// Why the drop point may not receive the release, or null. The owner is 0
+    /// when no window or no process can be read there.
+    /// </summary>
+    internal static OperationResult? DropRefusal(
+        System.Drawing.Point point,
+        Func<System.Drawing.Point, int> ownerAt,
+        Func<int, string?>? recipientRefusal) =>
+        recipientRefusal?.Invoke(ownerAt(point)) is { } refusal ? OperationResult.Failure(refusal) : null;
+
+    private static int RootWindowOwner(System.Drawing.Point point)
+    {
+        IntPtr window = WindowFromPoint(point);
+        if (window == IntPtr.Zero)
+        {
+            return 0;
+        }
+        _ = GetWindowThreadProcessId(GetAncestor(window, AncestorRoot), out uint processId);
+        return (int)processId;
     }
 
     private static bool TryResolveDragPoint(
@@ -478,6 +502,17 @@ public sealed partial class ActionInvoker
         }
         return focus.Success ? null : focus.ToOperationResult();
     }
+
+    private const uint AncestorRoot = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 
     private static string DragContext(string role, System.Drawing.Point point) =>
         string.Create(CultureInfo.InvariantCulture, $"Drag {role} ({point.X}, {point.Y}): ");

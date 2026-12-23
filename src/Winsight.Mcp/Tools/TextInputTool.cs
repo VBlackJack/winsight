@@ -63,9 +63,9 @@ public static class TextInputTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return Serialize(OperationResult.Failure(targetError));
+                return Serialize(AgentFailure.TargetRefused(targetError));
             }
             if (!TypeKeysMode.TryParse(mode, out bool paste, out string? modeError))
             {

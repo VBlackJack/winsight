@@ -36,4 +36,6 @@ public sealed record TypeKeysResult(
     FocusedElementInfo? FocusedElement,
     string? Restored = null,
     int SkippedFormats = 0,
-    string? Warning = null);
+    string? Warning = null,
+    string? Code = null,
+    bool? Retryable = null);

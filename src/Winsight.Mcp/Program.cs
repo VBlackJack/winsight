@@ -37,8 +37,17 @@ namespace Winsight.Mcp;
 
 public static class Program
 {
+    private const string StopVerb = "--stop";
+    private const string ResumeVerb = "--resume";
+
     public static async Task Main(string[] args)
     {
+        // The person's own switch: it starts no server.
+        if (TryRunStopVerb(args, StopSignal.Current, Console.Out))
+        {
+            return;
+        }
+
         ProcessDpiAwareness.TryEnablePerMonitorV2();
 
         HostApplicationBuilder builder = Host.CreateApplicationBuilder(args);
@@ -55,6 +64,28 @@ public static class Program
         RegisterMcpServer(builder.Services).WithStdioServerTransport();
 
         await builder.Build().RunAsync();
+    }
+
+    /// <summary>Set or clear the stop switch when the arguments ask for it, and say so in one line.</summary>
+    internal static bool TryRunStopVerb(string[] args, StopSignal signal, TextWriter output)
+    {
+        if (args is not [string verb])
+        {
+            return false;
+        }
+        if (string.Equals(verb, StopVerb, StringComparison.OrdinalIgnoreCase))
+        {
+            signal.Set();
+            output.WriteLine("Winsight is stopped: no action runs until it is resumed.");
+            return true;
+        }
+        if (string.Equals(verb, ResumeVerb, StringComparison.OrdinalIgnoreCase))
+        {
+            signal.Clear();
+            output.WriteLine("Winsight is resumed: actions run again.");
+            return true;
+        }
+        return false;
     }
 
     /// <summary>

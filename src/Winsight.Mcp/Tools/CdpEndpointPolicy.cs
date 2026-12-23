@@ -22,7 +22,8 @@ internal static class CdpEndpointPolicy
     public static OperationResult? DenyUnauthorizedPort(
         WebView2Detector detector,
         int hostProcessId,
-        int port)
+        int port,
+        bool acts)
     {
         ArgumentNullException.ThrowIfNull(detector);
 
@@ -49,6 +50,20 @@ internal static class CdpEndpointPolicy
                 "but no listening socket owned by that WebView2 process could be verified.");
         }
 
-        return null;
+        return DenyRefusedOwner(detector, match.WebView2ProcessId, acts);
+    }
+
+    // The port may belong to an application far below the process that was named.
+    private static OperationResult? DenyRefusedOwner(WebView2Detector detector, int webViewProcessId, bool acts)
+    {
+        if (detector.OwnerProcessId(webViewProcessId) is not { } owner)
+        {
+            return null;
+        }
+        string error;
+        bool allowed = acts
+            ? ToolAccessPolicy.TryAuthorizeInput(owner, out error)
+            : ToolAccessPolicy.TryAuthorizeProcess(owner, out error);
+        return allowed ? null : AgentFailure.TargetRefused(error);
     }
 }

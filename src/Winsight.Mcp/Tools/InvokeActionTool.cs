@@ -68,9 +68,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             ClickStyle style = ClickStyle.Primary;
             if (!string.IsNullOrEmpty(clickStyle) && !ClickStyleParser.TryParse(clickStyle, out style))
@@ -138,9 +138,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             if (PointerDispatch.ValidateSettle(settleMs) is { } settleError)
             {
@@ -243,9 +243,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!TryPointTarget(target, processId, coordinateSpace, out int pid, out bool windowRelative, out string? error))
+            if (!TryPointTarget(target, processId, coordinateSpace, acts: true, out int pid, out bool windowRelative, out string? error))
             {
-                return Serialize(OperationResult.Failure(error!));
+                return Serialize(AgentFailure.TargetRefused(error!));
             }
             if (ApplyCapture(
                     captureId, captures, pid, windowRelative, windowTitle, ref x, ref y, out WindowIdentity? captured)
@@ -301,9 +301,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!TryPointTarget(target, processId, coordinateSpace, out int pid, out bool windowRelative, out string? error))
+            if (!TryPointTarget(target, processId, coordinateSpace, acts: true, out int pid, out bool windowRelative, out string? error))
             {
-                return Serialize(OperationResult.Failure(error!));
+                return Serialize(AgentFailure.TargetRefused(error!));
             }
             if (ApplyCapture(
                     captureId, captures, pid, windowRelative, windowTitle, ref x, ref y, out WindowIdentity? captured)
@@ -349,9 +349,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!TryPointTarget(target, processId, coordinateSpace, out int pid, out bool windowRelative, out string? error))
+            if (!TryPointTarget(target, processId, coordinateSpace, acts: false, out int pid, out bool windowRelative, out string? error))
             {
-                return Serialize(OperationResult.Failure(error!));
+                return Serialize(AgentFailure.TargetRefused(error!));
             }
             if (ToolAccessPolicy.GuardMutation(
                     "diagnose_pointer",
@@ -376,12 +376,17 @@ public static class InvokeActionTool
         SessionTarget target,
         int? processId,
         string? coordinateSpace,
+        bool acts,
         out int pid,
         out bool windowRelative,
         out string? error)
     {
         windowRelative = true;
-        if (!target.TryResolve(processId, out pid, out string targetError))
+        string targetError;
+        bool resolved = acts
+            ? target.TryResolveForInput(processId, out pid, out targetError)
+            : target.TryResolve(processId, out pid, out targetError);
+        if (!resolved)
         {
             error = targetError;
             return false;
@@ -444,9 +449,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             if (text is null)
             {
@@ -488,9 +493,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             if (!KeyboardChordParser.TryParse(chord, out _, out string? parseError))
             {
@@ -549,9 +554,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             if (!ItemNameMatcher.TryCreate(
                     itemName, itemNameContains, itemNamePattern, out ItemNameMatcher? matcher, out string? matcherError))
@@ -607,9 +612,9 @@ public static class InvokeActionTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             if (ToolAccessPolicy.GuardMutation(
                     "hover_element",

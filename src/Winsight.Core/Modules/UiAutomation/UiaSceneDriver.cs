@@ -28,7 +28,14 @@ namespace Winsight.Core.Modules.UiAutomation;
 /// <summary>Captures and revalidates live UIA identities, not index-based guesses.</summary>
 public sealed class UiaSceneDriver : ISceneDriver
 {
-    private const int MaximumText = 512;
+    /// <summary>Error code of an action refused because its target is disabled and otherwise unchanged.</summary>
+    public const string TargetDisabledCode = "target_disabled";
+
+    internal const int MaximumText = 512;
+    private const string TargetDisabledMessage = "stale: target is disabled.";
+    private const string StaleTargetMessage = "stale: target identity, state, or geometry changed.";
+    private const string StaleAdditionalTargetMessage = "stale: an additional target changed.";
+    private const string DisabledAdditionalTargetMessage = "stale: an additional target is disabled.";
     private const int DragSteps = 12;
     // Let the target process the pointer around the press and the release, and each step of the path.
     private const int DragSettleMs = 100;
@@ -39,6 +46,18 @@ public sealed class UiaSceneDriver : ISceneDriver
     {
         "activate", "set_value", "select", "select_many", "select_item", "expand", "collapse", "scroll", "scroll_into_view",
     };
+
+    // Raw reads: a failure must reach WalkHealth, or the node would pass for one that does not match.
+    private static readonly NodeReads<AutomationElement> LiveReads = new(
+        ControlType: static element => element.Properties.ControlType.ValueOrDefault,
+        WindowHandle: static element => element.Properties.NativeWindowHandle.ValueOrDefault.ToInt64(),
+        AutomationId: static element => element.Properties.AutomationId.ValueOrDefault ?? string.Empty,
+        Name: static element => element.Properties.Name.ValueOrDefault ?? string.Empty,
+        ClassName: static element => element.Properties.ClassName.ValueOrDefault ?? string.Empty,
+        Value: static element => SafeUiaProperties.GetIsPassword(element)
+            ? null
+            : element.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault,
+        Children: static element => element.FindAllChildren());
 
     private readonly WindowDiscovery _discovery;
 
@@ -57,45 +76,192 @@ public sealed class UiaSceneDriver : ISceneDriver
         using UIA3Automation automation = UiaClient.Create();
         IReadOnlyList<WindowDescriptor> windows = _discovery.List(processId);
         List<SceneElement> nodes = new();
-        TraversalBudget budget = timeBudget is TimeSpan explicitBudget
-            ? new TraversalBudget(explicitBudget, UiaDefaults.MaxTraversalNodes, timeProvider)
-            : TraversalBudget.FromEnvironment(UiaDefaults.MaxTraversalNodes, timeProvider);
-        foreach (WindowRoot root in ElementFinder.ResolveWindows(automation, processId, title))
+        TraversalBudget budget = CreateBudget(timeBudget, timeProvider);
+        WalkHealth health = new();
+        Walk<AutomationElement, string>(
+            ResolveRoots(automation, processId, title, windows, health),
+            static element => element.FindAllChildren(),
+            (element, window, parentIdentity) =>
+            {
+                if (IsSeparateWindow(element, SafeUiaProperties.GetControlType(element), window)) return (false, null);
+                SceneElement node = Read(element, window, Reference(nodes.Count), parentIdentity);
+                nodes.Add(node);
+                return (true, !string.IsNullOrEmpty(node.Identity)
+                    ? node.Identity
+                    : FallbackIdentity(node.Window.Handle, node.Role, node.Locator.AutomationId ?? node.Name));
+            },
+            () => nodes.Count >= maximum,
+            budget,
+            health);
+        return new SceneCapture(windows, nodes, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason);
+    }
+
+    /// <summary>
+    /// The same walk as <see cref="Capture"/>, reading per node only what the
+    /// locator needs; only the matches are read in full.
+    /// </summary>
+    public SceneCapture CaptureMatching(int processId, string? title, ElementLocator target, TimeSpan? timeBudget = null)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        using UIA3Automation automation = UiaClient.Create();
+        IReadOnlyList<WindowDescriptor> windows = _discovery.List(processId);
+        List<SceneElement> matches = new();
+        TraversalBudget budget = CreateBudget(timeBudget, timeProvider: null);
+        WalkHealth health = new();
+        Search(
+            ResolveRoots(automation, processId, title, windows, health),
+            LiveReads,
+            target,
+            WindowGeometry.RootOf,
+            (element, window, parent) =>
+            {
+                string? parentIdentity = parent is null ? null : IdentityOf(parent, window);
+                matches.Add(Read(element, window, Reference(matches.Count), parentIdentity));
+            },
+            budget,
+            health);
+        return new SceneCapture(windows, matches, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason);
+    }
+
+    public ElementState? ReadPinned(int processId, SceneElement element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (string.IsNullOrEmpty(element.Identity) || element.Window.ProcessId != processId) return null;
+        (IntPtr handle, string title) = NativeWindowEnumerator.VisibleTopLevelWindows(processId)
+            .FirstOrDefault(w => w.Handle.ToInt64() == element.Window.Handle);
+        if (handle == IntPtr.Zero) return null;
+        using UIA3Automation automation = UiaClient.Create();
+        try
+        {
+            AutomationElement? found = FindByIdentity(automation.FromHandle(handle), element.Identity);
+            if (found is null) return null;
+            ElementCandidate candidate = new(
+                0, SafeUiaProperties.GetAutomationId(found), SafeUiaProperties.GetName(found),
+                SafeUiaProperties.GetControlType(found).ToString(), SafeUiaProperties.GetClassName(found),
+                title, 0, string.Empty);
+            return ElementStateReader.BuildState(new ElementMatch(found, candidate, handle));
+        }
+        catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
+        {
+            // The window or the element closed while it was read.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Walk"/> looking for <paramref name="target"/>: <paramref name="found"/>
+    /// receives each match with its window and parent.
+    /// </summary>
+    internal static void Search<TNode>(
+        IReadOnlyList<(TNode Element, WindowIdentity Window)> roots,
+        NodeReads<TNode> reads,
+        ElementLocator target,
+        Func<long, long> rootOf,
+        Action<TNode, WindowIdentity, TNode?> found,
+        TraversalBudget budget,
+        WalkHealth health)
+        where TNode : class
+    {
+        LocatorSearch<TNode> search = new(reads, target, rootOf, budget, health);
+        Walk<TNode, TNode>(
+            roots,
+            reads.Children,
+            (element, window, parent) =>
+            {
+                (bool enter, bool match) = search.Visit(element, window.Handle);
+                if (match) found(element, window, parent);
+                return (enter, element);
+            },
+            static () => false,
+            budget,
+            health);
+    }
+
+    /// <summary>
+    /// Breadth-first walk of the windows within the budget. A branch that could
+    /// not be read leaves the walk truncated, so it cannot prove an absence.
+    /// <paramref name="visit"/> says whether to descend and what the children receive.
+    /// </summary>
+    internal static void Walk<TNode, TContext>(
+        IReadOnlyList<(TNode Element, WindowIdentity Window)> roots,
+        Func<TNode, TNode[]> readChildren,
+        Func<TNode, WindowIdentity, TContext?, (bool Descend, TContext? Context)> visit,
+        Func<bool> isFull,
+        TraversalBudget budget,
+        WalkHealth health)
+        where TContext : class
+    {
+        foreach ((TNode root, WindowIdentity window) in roots)
         {
             if (budget.IsTimeExceeded()) break;
-            WindowDescriptor? descriptor = windows.FirstOrDefault(w => w.WindowHandle == root.Handle.ToInt64());
-            if (descriptor is null) continue;
-            WindowIdentity window = new(processId, descriptor.WindowHandle,
-                new WindowBounds(descriptor.X, descriptor.Y, descriptor.Width, descriptor.Height));
-            Queue<(AutomationElement Element, string? ParentIdentity)> queue = new();
-            queue.Enqueue((root.Element, null));
+            Queue<(TNode Element, TContext? Parent)> queue = new();
+            queue.Enqueue((root, null));
             while (queue.Count > 0)
             {
                 if (!budget.TryStep()) break;
-                if (nodes.Count >= maximum)
+                if (isFull())
                 {
                     budget.MarkTruncated(TraversalTruncationReasons.MaxResults);
                     break;
                 }
-                (AutomationElement element, string? parentIdentity) = queue.Dequeue();
+                (TNode element, TContext? parent) = queue.Dequeue();
                 try
                 {
-                    if (SafeUiaProperties.GetControlType(element) == ControlType.Window &&
-                        SafeUiaProperties.GetNativeWindowHandle(element) != root.Handle) continue;
-                    SceneElement node = Read(element, window, "e" + (nodes.Count + 1).ToString(CultureInfo.InvariantCulture), parentIdentity);
-                    nodes.Add(node);
-                    string nodeIdentity = !string.IsNullOrEmpty(node.Identity)
-                        ? node.Identity
-                        : $"{node.Window.Handle}:{node.Role}:{node.Locator.AutomationId ?? node.Name}";
-                    foreach (AutomationElement child in SafeUiaProperties.GetChildren(element)) queue.Enqueue((child, nodeIdentity));
+                    (bool descend, TContext? context) = visit(element, window, parent);
+                    if (!descend) continue;
+                    foreach (TNode child in ReadChildren(element, readChildren, health)) queue.Enqueue((child, context));
                 }
                 catch (COMException) { budget.MarkTruncated(TraversalTruncationReasons.ComError); }
                 catch (FlaUI.Core.Exceptions.PropertyNotSupportedException) { }
             }
             if (budget.TruncationReason is TraversalTruncationReasons.TimeBudget or TraversalTruncationReasons.NodeLimit) break;
-            if (budget.IsTruncated && nodes.Count >= maximum) break;
+            if (budget.IsTruncated && isFull()) break;
         }
-        return new SceneCapture(windows, nodes, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason);
+        if (health.Failure is not null) budget.MarkTruncated(TraversalTruncationReasons.ComError);
+        else if (!health.Complete) budget.MarkTruncated(TraversalTruncationReasons.NodeLimit);
+    }
+
+    private static TNode[] ReadChildren<TNode>(TNode element, Func<TNode, TNode[]> read, WalkHealth health) =>
+        health.TryReadTolerant(() => read(element), out TNode[] children) ? children : [];
+
+    private static TraversalBudget CreateBudget(TimeSpan? timeBudget, TimeProvider? timeProvider) =>
+        timeBudget is TimeSpan explicitBudget
+            ? new TraversalBudget(explicitBudget, UiaDefaults.MaxTraversalNodes, timeProvider)
+            : TraversalBudget.FromEnvironment(UiaDefaults.MaxTraversalNodes, timeProvider);
+
+    private static List<(AutomationElement Element, WindowIdentity Window)> ResolveRoots(
+        UIA3Automation automation, int processId, string? title,
+        IReadOnlyList<WindowDescriptor> windows, WalkHealth health)
+    {
+        List<(AutomationElement, WindowIdentity)> roots = new();
+        foreach (WindowRoot root in ElementFinder.ResolveWindows(automation, processId, title, health))
+        {
+            WindowDescriptor? descriptor = windows.FirstOrDefault(w => w.WindowHandle == root.Handle.ToInt64());
+            if (descriptor is null) continue;
+            roots.Add((root.Element, new WindowIdentity(processId, descriptor.WindowHandle,
+                new WindowBounds(descriptor.X, descriptor.Y, descriptor.Width, descriptor.Height))));
+        }
+        return roots;
+    }
+
+    // An owned dialog listed under its owner is walked from its own window instead.
+    private static bool IsSeparateWindow(AutomationElement element, ControlType controlType, WindowIdentity window) =>
+        controlType == ControlType.Window && NestedWindowRule.IsSeparateRoot(
+            SafeUiaProperties.GetNativeWindowHandle(element).ToInt64(), window.Handle, WindowGeometry.RootOf);
+
+    private static string Reference(int index) => "e" + (index + 1).ToString(CultureInfo.InvariantCulture);
+
+    private static string FallbackIdentity(long window, string role, string key) => $"{window}:{role}:{key}";
+
+    private static string IdentityOf(AutomationElement element, WindowIdentity window)
+    {
+        string identity = string.Join(".", SafeUiaProperties.GetRuntimeId(element));
+        if (identity.Length > 0) return identity;
+        string automationId = SafeUiaProperties.GetAutomationId(element);
+        return FallbackIdentity(
+            window.Handle,
+            SafeUiaProperties.GetControlType(element).ToString(),
+            automationId.Length > 0 ? automationId : Clip(SafeUiaProperties.GetName(element), out _) ?? string.Empty);
     }
 
     public static SceneElement Read(AutomationElement element, WindowIdentity window, string reference, string? parentIdentity = null)
@@ -130,14 +296,18 @@ public sealed class UiaSceneDriver : ISceneDriver
         if (bounds.Width > 0 && bounds.Height > 0 && !password) { actions.Add(SceneActionability.ActionDragTo); actions.Add(SceneActionability.ActionRightClick); actions.Add(SceneActionability.ActionDoubleClick); }
         ElementLocator locator = new(AutomationId: string.IsNullOrEmpty(automationId) ? null : automationId,
             Name: string.IsNullOrEmpty(automationId) ? name : null, ControlType: role);
-        return new SceneElement(reference, "uia", role, Clip(name) ?? string.Empty, Clip(value), isEnabled,
+        string clippedName = Clip(name, out int? nameLength) ?? string.Empty;
+        string? clippedValue = Clip(value, out int? valueLength);
+        return new SceneElement(reference, "uia", role, clippedName, clippedValue, isEnabled,
             !isOffscreen, hasKeyboardFocus, isSelected,
             new WindowBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height), actions, window, locator,
             string.Join(".", runtimeId),
             ToggleState: toggleState,
             StateHash: Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name + "\0" + value))),
             ExpandCollapseState: expandCollapseState,
-            ParentIdentity: parentIdentity);
+            ParentIdentity: parentIdentity,
+            NameLength: nameLength,
+            ValueLength: valueLength);
     }
 
     /// <summary>
@@ -155,13 +325,13 @@ public sealed class UiaSceneDriver : ISceneDriver
             ? DesktopInputLease.AcquireWithoutInput()
             : DesktopInputLease.Acquire();
         using UIA3Automation automation = UiaClient.Create();
-        AutomationElement? element = Resolve(automation, node);
-        if (element is null) return OperationResult.Failure("stale: target identity, state, or geometry changed.");
+        (TargetState state, AutomationElement? element) = Resolve(automation, node);
+        if (element is null) return Refusal(state, StaleTargetMessage);
         List<AutomationElement> extras = new();
         foreach (SceneElement other in additional)
         {
-            AutomationElement? resolved = Resolve(automation, other);
-            if (resolved is null) return OperationResult.Failure("stale: an additional target changed.");
+            (TargetState otherState, AutomationElement? resolved) = Resolve(automation, other);
+            if (resolved is null) return AdditionalRefusal(otherState);
             extras.Add(resolved);
         }
         if (!node.Actions.Contains(action.Action, StringComparer.Ordinal)) return OperationResult.Failure("unsupported: action is not exposed by this target.");
@@ -246,24 +416,36 @@ public sealed class UiaSceneDriver : ISceneDriver
         return OperationResult.Ok();
     }
 
-    private static AutomationElement? Resolve(UIA3Automation automation, SceneElement expected)
+    // The element is returned only when the target is Found.
+    private static (TargetState State, AutomationElement? Element) Resolve(UIA3Automation automation, SceneElement expected)
     {
-        if (string.IsNullOrEmpty(expected.Identity) || !WindowGeometry.TryValidate(expected.Window, out _)) return null;
+        if (string.IsNullOrEmpty(expected.Identity)) return (TargetState.Gone, null);
+        if (!WindowGeometry.TryValidate(expected.Window, out _)) return (TargetState.Changed, null);
+        AutomationElement? current = FindByIdentity(
+            automation.FromHandle(new IntPtr(expected.Window.Handle)), expected.Identity);
+        if (current is null) return (TargetState.Gone, null);
+        try
+        {
+            TargetState state = Compare(expected, Read(current, expected.Window, expected.Ref));
+            return (state, state == TargetState.Found ? current : null);
+        }
+        catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
+        {
+            return (TargetState.Gone, null);
+        }
+    }
+
+    private static AutomationElement? FindByIdentity(AutomationElement root, string identity)
+    {
         Queue<AutomationElement> queue = new();
-        queue.Enqueue(automation.FromHandle(new IntPtr(expected.Window.Handle)));
+        queue.Enqueue(root);
         int count = 0;
         while (queue.Count > 0 && ++count <= UiaDefaults.MaxTraversalNodes)
         {
             AutomationElement current = queue.Dequeue();
             try
             {
-                if (string.Join(".", SafeUiaProperties.GetRuntimeId(current)) == expected.Identity)
-                {
-                    SceneElement actual = Read(current, expected.Window, expected.Ref);
-                    return actual.Name == expected.Name && actual.Role == expected.Role && actual.Value == expected.Value &&
-                        actual.Bounds == expected.Bounds && actual.Selected == expected.Selected &&
-                        actual.ToggleState == expected.ToggleState && actual.StateHash == expected.StateHash && actual.Enabled ? current : null;
-                }
+                if (string.Join(".", SafeUiaProperties.GetRuntimeId(current)) == identity) return current;
                 foreach (AutomationElement child in SafeUiaProperties.GetChildren(current)) queue.Enqueue(child);
             }
             catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
@@ -273,6 +455,26 @@ public sealed class UiaSceneDriver : ISceneDriver
         }
         return null;
     }
+
+    /// <summary>Whether a live element still is the observed one; disabled only when nothing else differs.</summary>
+    internal static TargetState Compare(SceneElement expected, SceneElement actual)
+    {
+        bool same = actual.Name == expected.Name && actual.Role == expected.Role && actual.Value == expected.Value &&
+            actual.Bounds == expected.Bounds && actual.Selected == expected.Selected &&
+            actual.ToggleState == expected.ToggleState && actual.StateHash == expected.StateHash;
+        if (!same) return TargetState.Changed;
+        return actual.Enabled ? TargetState.Found : TargetState.Disabled;
+    }
+
+    internal static OperationResult Refusal(
+        TargetState state, string staleMessage, string disabledMessage = TargetDisabledMessage) =>
+        state == TargetState.Disabled
+            ? OperationResult.FailureWith(disabledMessage, new { code = TargetDisabledCode })
+            : OperationResult.Failure(staleMessage);
+
+    /// <summary>The refusal for a target other than the main one, such as a drag destination.</summary>
+    internal static OperationResult AdditionalRefusal(TargetState state) =>
+        Refusal(state, StaleAdditionalTargetMessage, DisabledAdditionalTargetMessage);
 
     private static Point Center(SceneElement node) => new(node.Bounds.Left + node.Bounds.Width / 2, node.Bounds.Top + node.Bounds.Height / 2);
 
@@ -296,5 +498,19 @@ public sealed class UiaSceneDriver : ISceneDriver
             PointCheck(automation, node, element),
             revalidate => PointerDispatch.Click(Center(node), style, revalidate: revalidate));
 
-    private static string? Clip(string? value) => value?.Length > MaximumText ? value[..MaximumText] : value;
+    /// <summary>Cuts a text at <see cref="MaximumText"/>; <paramref name="fullLength"/> is set only when it was cut.</summary>
+    internal static string? Clip(string? value, out int? fullLength)
+    {
+        fullLength = value?.Length > MaximumText ? value.Length : null;
+        return fullLength is null ? value : value![..MaximumText];
+    }
+}
+
+/// <summary>What became of an observed target when it is looked up again.</summary>
+internal enum TargetState
+{
+    Found,
+    Gone,
+    Changed,
+    Disabled,
 }

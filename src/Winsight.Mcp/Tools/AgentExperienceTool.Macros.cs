@@ -70,15 +70,15 @@ public static partial class AgentExperienceTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
                 return JsonSerializer.Serialize(
-                    AgentFailure.Repairable(
+                    AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
                         targetError,
                         cause: "target_resolution",
                         suggestedTool: "set_target",
-                        suggestedArgs: new { processId = "<target process id>" }),
+                        suggestedArgs: new { processId = "<target process id>" })),
                     JsonOptions.Default);
             }
             ElementLocator clickLocator = LocatorFactory.From(
@@ -180,15 +180,15 @@ public static partial class AgentExperienceTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
                 return JsonSerializer.Serialize(
-                    AgentFailure.Repairable(
+                    AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
                         targetError,
                         cause: "target_resolution",
                         suggestedTool: "set_target",
-                        suggestedArgs: new { processId = "<target process id>" }),
+                        suggestedArgs: new { processId = "<target process id>" })),
                     JsonOptions.Default);
             }
             ElementLocator typeLocator = LocatorFactory.From(

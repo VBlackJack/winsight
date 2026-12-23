@@ -23,8 +23,12 @@ public sealed record YieldRefusal(string Message, long HumanIdleMs, int YieldToU
     public int RetryAfterMs => (int)Math.Max(0, YieldToUserMs - HumanIdleMs);
 }
 
-/// <summary>A <c>session_locked</c> refusal: its text and the source that reported the lock.</summary>
-public sealed record SessionLockRefusal(string Message, string Source);
+/// <summary>
+/// A refusal for the state of the desktop: <c>session_locked</c> unless
+/// <paramref name="Code"/> says otherwise, with its text and the source that reported it.
+/// </summary>
+public sealed record SessionLockRefusal(
+    string Message, string Source, string Code = UserActivityPolicy.SessionLockedCode, DateTime? SinceUtc = null);
 
 /// <summary>
 /// Optional politeness on a shared desktop: when
@@ -52,6 +56,9 @@ public static class UserActivityPolicy
     public const int MaxActivitySampleMs = 10_000;
     public const string UserActiveCode = "user_active";
     public const string SessionLockedCode = "session_locked";
+    public const string StoppedByUserCode = "stopped_by_user";
+    private const string StopSource = "stop_file";
+    private const string UtcFormat = "yyyy-MM-ddTHH:mm:ssZ";
 
     public static int? YieldToUserMs => Parse(Environment.GetEnvironmentVariable(YieldToUserVariable));
 
@@ -135,9 +142,30 @@ public static class UserActivityPolicy
     /// </summary>
     public static string? CheckSessionLocked() => EvaluateSessionLock()?.Message;
 
-    /// <summary>Same decision as <see cref="CheckSessionLocked()"/>, with the reporting source.</summary>
+    /// <summary>
+    /// Same decision as <see cref="CheckSessionLocked()"/>, with the reporting source.
+    /// The person's stop switch is checked first and refused the same way.
+    /// </summary>
     public static SessionLockRefusal? EvaluateSessionLock() =>
-        EvaluateSessionLock(UserActivityMonitor.ReadSessionLock);
+        EvaluateStop() ?? EvaluateSessionLock(UserActivityMonitor.ReadSessionLock);
+
+    /// <summary>The refusal while the person has stopped Winsight, else null.</summary>
+    public static SessionLockRefusal? EvaluateStop() =>
+        StopSignal.Current.Read() is { Stopped: true } stop
+            ? StopRefusal(stop.SinceUtc, "Nothing was sent.")
+            : null;
+
+    /// <summary>The stop refusal, telling in <paramref name="outcome"/> what had been sent.</summary>
+    internal static SessionLockRefusal StopRefusal(DateTime? sinceUtc, string outcome)
+    {
+        string since = sinceUtc?.ToString(UtcFormat, CultureInfo.InvariantCulture) ?? "an unknown time";
+        return new SessionLockRefusal(
+            $"{StoppedByUserCode}: the person stopped Winsight at {since}. {outcome} " +
+            "Do not retry; tell the user and wait.",
+            StopSource,
+            StoppedByUserCode,
+            sinceUtc);
+    }
 
     internal static string? CheckSessionLocked(Func<SessionLockReading> readSessionLock) =>
         EvaluateSessionLock(readSessionLock)?.Message;

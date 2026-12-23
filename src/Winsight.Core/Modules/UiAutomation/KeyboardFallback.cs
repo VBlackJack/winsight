@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using Winsight.Core.Modules.UserActivity;
+
 namespace Winsight.Core.Modules.UiAutomation;
 
 /// <summary>
@@ -41,13 +43,13 @@ internal static class KeyboardFallback
     }
 
     /// <summary>
-    /// Send the characters one by one while <paramref name="targeted"/> holds.
-    /// Returns how many were sent.
+    /// Send the characters one by one while <paramref name="targeted"/> holds and
+    /// the person has not stopped Winsight. Returns how many were sent.
     /// </summary>
     public static int Send(string text, Func<bool> targeted, Action<char> send)
     {
         int sent = 0;
-        while (sent < text.Length && targeted())
+        while (sent < text.Length && !StopSignal.Current.Read().Stopped && targeted())
         {
             send(text[sent]);
             sent++;

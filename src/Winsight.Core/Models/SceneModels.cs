@@ -29,7 +29,10 @@ public sealed record SceneElement(
     string? ToggleState = null,
     [property: JsonIgnore] string? StateHash = null,
     string? ExpandCollapseState = null,
-    [property: JsonIgnore] string? ParentIdentity = null)
+    [property: JsonIgnore] string? ParentIdentity = null,
+    // The full length of a text that was cut; absent when it is complete.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? NameLength = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ValueLength = null)
 {
     /// <summary>Owning window handle, serialized instead of the full window identity (bounds live in windows[]). Null for handle 0 (DOM).</summary>
     public long? WindowHandle => Window.Handle == 0 ? null : Window.Handle;
