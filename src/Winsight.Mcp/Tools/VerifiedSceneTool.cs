@@ -305,6 +305,10 @@ public static class VerifiedSceneTool
         {
             return await verification.AfterExceptionAsync(ex, cancellationToken).ConfigureAwait(false);
         }
+        catch (Exception ex) when (!dispatched && DesktopRefusal.From(ex) is { } refused)
+        {
+            return Refusal(store.Services.Memory, refused);
+        }
         catch (Exception ex)
         {
             return Result(dispatched ? "dispatched_unconfirmed" : "blocked", dispatched, false,

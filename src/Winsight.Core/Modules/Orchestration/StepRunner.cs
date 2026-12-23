@@ -300,6 +300,12 @@ public sealed class StepRunner
         catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, context.Token))
         {
             ClassifiedFailure failure = FailureClassifier.Classify(ex);
+            // A stop is the person's decision, not a failing step: its own text stays.
+            if (failure.Code == UserActivityPolicy.StoppedByUserCode)
+            {
+                return OperationResult.FailureWith(
+                    FailureClassifier.Describe(ex), new { code = failure.Code, retryable = false });
+            }
             return OperationResult.FailureWith(
                 $"{step.Action} step threw: {FailureClassifier.Describe(ex)}",
                 new { code = failure.Code, cause = failure.Cause });
