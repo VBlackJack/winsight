@@ -126,7 +126,9 @@ public static class ApplicationProfileTool
                 {
                     store.Services.Memory.RememberTypedText(pid, expect.Expected!);
                 }
-                SceneAction request = new(scene.Id, resolution.Matches[0].Ref, step.Action, expect, Text: text, ItemName: step.ItemName);
+                SceneAction request = new(scene.Id, resolution.Matches[0].Ref, step.Action, expect, Text: text, ItemName: step.ItemName,
+                    // The profile run takes its own recovery observation.
+                    Recover: false);
                 string output = await VerifiedSceneTool.Execute(store, request, cancellationToken).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(output);
                 results.Add(document.RootElement.Clone());

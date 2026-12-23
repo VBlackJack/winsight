@@ -186,7 +186,9 @@ public static class VerifiedBatchTool
                     Text: step.Text,
                     ItemName: step.ItemName,
                     TimeoutMs: step.TimeoutMs,
-                    BackgroundOnly: backgroundOnly);
+                    BackgroundOnly: backgroundOnly,
+                    // The batch takes its own recovery observation.
+                    Recover: false);
                 string output = await VerifiedSceneTool.Execute(store, action, cancellationToken).ConfigureAwait(false);
                 using JsonDocument doc = JsonDocument.Parse(output);
                 results.Add(doc.RootElement.Clone());
