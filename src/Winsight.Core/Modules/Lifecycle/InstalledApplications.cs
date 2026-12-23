@@ -40,6 +40,10 @@ public sealed record InstalledApplication(
 
     /// <summary>True for an entry that only package activation can start.</summary>
     public bool IsPackaged => TargetPath is null && PackageFamily is not null;
+
+    /// <summary>What an answer says about this entry.</summary>
+    public ApplicationSummary Summary() =>
+        new(Name, AppId, string.IsNullOrEmpty(Arguments) ? null : Arguments);
 }
 
 /// <summary>The entry a request names, or the failure that says why none was picked.</summary>
@@ -53,7 +57,10 @@ internal interface IApplicationCatalog
     string? PackagedExecutableName(InstalledApplication application);
 }
 
-/// <summary>Picks an installed application by id, display name or executable name. Never on a partial match.</summary>
+/// <summary>
+/// Picks an installed application by id, display name or executable name. Never on a partial
+/// match, and never by executable name through an entry that passes arguments to the program.
+/// </summary>
 internal static class ApplicationMatcher
 {
     public const string NotFoundCode = "app_not_found";
@@ -63,9 +70,11 @@ internal static class ApplicationMatcher
     public static ApplicationResolution Resolve(
         IReadOnlyList<InstalledApplication> applications,
         string request,
-        Func<InstalledApplication, bool> listable)
+        Func<InstalledApplication, bool> listable,
+        Func<InstalledApplication, string?>? packagedExecutableName = null)
     {
-        List<InstalledApplication> matches = FirstTier(applications, request);
+        Func<InstalledApplication, string?> executableName = ExecutableNames(packagedExecutableName);
+        List<InstalledApplication> matches = FirstTier(applications, request, executableName);
         List<InstalledApplication> targets = matches.DistinctBy(Identity, StringComparer.OrdinalIgnoreCase).ToList();
         if (targets.Count == 1)
         {
@@ -85,25 +94,69 @@ internal static class ApplicationMatcher
         return Refused(
             NotFoundCode,
             $"No installed application is named \"{request}\".",
-            applications.Where(a => Contains(a.Name, request) || Contains(a.AppId, request)),
+            Near(applications, request, executableName),
             applications.Count,
             listable);
     }
 
-    private static List<InstalledApplication> FirstTier(IReadOnlyList<InstalledApplication> applications, string request)
+    // The file name of the program an entry runs. A manifest is read at most once per request.
+    private static Func<InstalledApplication, string?> ExecutableNames(
+        Func<InstalledApplication, string?>? packagedExecutableName)
+    {
+        Dictionary<string, string?> read = new(StringComparer.OrdinalIgnoreCase);
+        return application =>
+        {
+            if (application.Executable is { } executable)
+            {
+                return Path.GetFileName(executable);
+            }
+            if (!application.IsPackaged || packagedExecutableName is null)
+            {
+                return null;
+            }
+            if (!read.TryGetValue(application.AppId, out string? name))
+            {
+                read[application.AppId] = name = packagedExecutableName(application);
+            }
+            return name;
+        };
+    }
+
+    private static List<InstalledApplication> FirstTier(
+        IReadOnlyList<InstalledApplication> applications,
+        string request,
+        Func<InstalledApplication, string?> executableName)
     {
         Func<InstalledApplication, bool>[] tiers =
         [
             a => Same(a.AppId, request),
             a => Same(a.Name, request),
-            a => a.Executable is { } executable &&
-                 (Same(Path.GetFileName(executable), request) ||
-                  Same(Path.GetFileNameWithoutExtension(executable), request)),
+            a => string.IsNullOrEmpty(a.Arguments) && IsProgram(executableName(a), request),
         ];
         return tiers
             .Select(tier => applications.Where(tier).ToList())
             .FirstOrDefault(found => found.Count > 0) ?? [];
     }
+
+    // Entries that run the requested program with arguments come first, so that the limit keeps them.
+    private static IEnumerable<InstalledApplication> Near(
+        IReadOnlyList<InstalledApplication> applications,
+        string request,
+        Func<InstalledApplication, string?> executableName)
+    {
+        bool RunsWithArguments(InstalledApplication a) =>
+            !string.IsNullOrEmpty(a.Arguments) && IsProgram(executableName(a), request);
+
+        return applications
+            .Where(RunsWithArguments)
+            .Concat(applications.Where(a => !RunsWithArguments(a) &&
+                (Contains(a.Name, request) || Contains(a.AppId, request) ||
+                 (executableName(a) is { } name && Contains(name, request)))));
+    }
+
+    private static bool IsProgram(string? fileName, string request) =>
+        fileName is not null &&
+        (Same(fileName, request) || Same(Path.GetFileNameWithoutExtension(fileName), request));
 
     // Two entries that start the same thing are one application.
     private static string Identity(InstalledApplication application) =>
@@ -114,20 +167,20 @@ internal static class ApplicationMatcher
         string reason,
         IEnumerable<InstalledApplication> candidates,
         int installedCount,
-        Func<InstalledApplication, bool> listable) =>
-        new(null, OperationResult.FailureWith(
-            $"{reason} Nothing was started. Call launch_app again with app set to the exact appId of one of " +
-            "data.candidates.",
-            new
-            {
-                code,
-                candidates = candidates
-                    .Where(listable)
-                    .Take(MaxCandidates)
-                    .Select(a => new { name = a.Name, appId = a.AppId })
-                    .ToList(),
-                installedCount,
-            }));
+        Func<InstalledApplication, bool> listable)
+    {
+        List<ApplicationSummary> listed = candidates
+            .Where(listable)
+            .Take(MaxCandidates)
+            .Select(a => a.Summary())
+            .ToList();
+        string advice = listed.Count > 0
+            ? "Call launch_app again with app set to the exact appId of one of data.candidates."
+            : "Call launch_app again with app set to the display name shown in the Start menu, or use path.";
+        return new(null, OperationResult.FailureWith(
+            $"{reason} Nothing was started. {advice}",
+            new { code, candidates = listed, installedCount }));
+    }
 
     private static bool Same(string value, string request) =>
         string.Equals(value, request, StringComparison.OrdinalIgnoreCase);

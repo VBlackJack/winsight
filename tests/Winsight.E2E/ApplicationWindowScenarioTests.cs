@@ -26,6 +26,7 @@ public class ApplicationWindowScenarioTests
 {
     private const string SettingsAppId =
         "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+    private const string CharmapName = "charmap";
     private const string MainTitle = "Winsight Lab";
     private const string FrameTitle = "Winsight Lab - MDI";
     private const string DialogTitle = "Winsight Lab - MDI dialog";
@@ -61,6 +62,30 @@ public class ApplicationWindowScenarioTests
         }
 
         closed.Success.Should().BeTrue(closed.Error);
+    }
+
+    [Fact]
+    public void Character_map_is_started_by_its_executable_name_and_closed()
+    {
+        AppLauncher launcher = new(new WindowDiscovery());
+        ApplicationResolution resolution = launcher.ResolveApplication(CharmapName, _ => true);
+        if (resolution.Match is not { Executable: { } executable })
+        {
+            Assert.Skip("The application catalogue of this machine does not list Character Map.");
+            return;
+        }
+
+        OperationResult launched = launcher.Launch(executable, timeoutMs: LaunchTimeoutMs);
+        launched.Success.Should().BeTrue(launched.Error);
+        LaunchResult result = (LaunchResult)launched.Data!;
+        try
+        {
+            result.Window.ProcessName.Should().BeEquivalentTo(CharmapName);
+        }
+        finally
+        {
+            launcher.Close(result.ProcessId, force: true);
+        }
     }
 
     [Fact]

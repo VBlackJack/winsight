@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Text.Json.Serialization;
+
 namespace Winsight.Core.Models;
 
 /// <summary>
@@ -29,4 +31,16 @@ public sealed record LaunchResult(
     bool? TargetSet = null,
     string? TargetError = null,
     int? AppProcessId = null,
-    IReadOnlyList<string>? EnvironmentNames = null);
+    IReadOnlyList<string>? EnvironmentNames = null,
+    ApplicationSummary? Application = null);
+
+/// <summary>
+/// An installed application as answers name it. <see cref="Arguments"/> are those of its
+/// entry only: they say that it opens a document or a mode.
+/// </summary>
+public sealed record ApplicationSummary(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("appId")] string AppId,
+    [property: JsonPropertyName("arguments")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Arguments = null);

@@ -59,8 +59,8 @@ public static class LifecycleTool
         int timeoutMs = AppLauncher.DefaultLaunchTimeoutMs,
         [Description("Automatically set the launched processId as the session default target (default true).")]
         bool setAsTarget = true,
-        [Description("Installed application: exact appId, display name or executable name. " +
-                     "A failure lists candidates.")]
+        [Description("Installed application: exact appId, display name, or executable name of an entry " +
+                     "without arguments. A failure lists candidates.")]
         string? app = null,
         [Description("Environment variables added over the inherited ones; a null value removes one. " +
                      "Results report names only.")]
@@ -120,7 +120,7 @@ public static class LifecycleTool
             if (result.Success && result.Data is LaunchResult launched)
             {
                 result = Bind(
-                    launched with { EnvironmentNames = environmentNames },
+                    launched with { EnvironmentNames = environmentNames, Application = installed?.Summary() },
                     target,
                     profiles,
                     setAsTarget,
@@ -257,6 +257,7 @@ public static class LifecycleTool
                     appProcessId = launched.AppProcessId,
                     handedOffToProcessId = launched.HandedOffToProcessId,
                     environmentNames = launched.EnvironmentNames,
+                    application = launched.Application,
                 });
             }
             launched = launched with { Window = launched.Window with { Title = string.Empty } };

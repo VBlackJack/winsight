@@ -41,7 +41,7 @@ public sealed partial class AppLauncher
                 $"The installed applications cannot be read: {ex.Message} Call launch_app with path instead.",
                 new { code = CatalogUnavailableCode }));
         }
-        return ApplicationMatcher.Resolve(applications, request, listable);
+        return ApplicationMatcher.Resolve(applications, request, listable, _catalog.PackagedExecutableName);
     }
 
     /// <summary>The file name of the program a packaged entry runs, or null when it cannot be read.</summary>

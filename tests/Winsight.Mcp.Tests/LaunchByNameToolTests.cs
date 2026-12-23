@@ -217,7 +217,7 @@ public sealed class LaunchByNameToolTests
         Catalog catalog = new(executable);
 
         GuardrailScope.Code(Launch(desktop, scope, "Store App", catalog: catalog)).Should().Be("policy_denied");
-        JsonElement missed = Launch(desktop, scope, "Store", catalog: catalog);
+        JsonElement missed = Launch(desktop, scope, "Stor", catalog: catalog);
 
         missed.GetProperty("data").GetProperty("candidates").GetArrayLength().Should().Be(0);
         desktop.Running.Should().BeFalse();
@@ -254,7 +254,7 @@ public sealed class LaunchByNameToolTests
         using GuardrailScope scope = Scope().Set(ToolAccessPolicy.DryRunVariable, "1");
         Desktop desktop = new();
 
-        JsonElement preview = Launch(desktop, scope, "EDITOR.exe").GetProperty("data").GetProperty("preview");
+        JsonElement preview = Launch(desktop, scope, "EDITOR").GetProperty("data").GetProperty("preview");
 
         preview.GetProperty("name").GetString().Should().Be("Editor");
         preview.GetProperty("appId").GetString().Should().Be("editor-id");
