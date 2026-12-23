@@ -16,6 +16,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Mcp.Serialization;
 
@@ -25,8 +26,9 @@ namespace Winsight.Mcp.Tools;
 public static class ManageWindowTool
 {
     [McpServerTool(Name = "manage_window", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Move, resize, maximize, minimize or restore a top-level window of the target process: the " +
-                 "main window by default, or the first window whose title contains windowTitle. Coordinates are " +
+    [Description("Move, resize, maximize, minimize, restore or activate a top-level window of the target " +
+                 "process: the main window by default, the first window whose title contains windowTitle, or " +
+                 "windowHandle. activate brings it to the foreground, restoring it when minimized. Coordinates are " +
                  "screen pixels of the window's outer frame. Moving or resizing a maximized or minimized window " +
                  "restores it first. Returns an OperationResult JSON whose data carries the settled state " +
                  "(normal, maximized, minimized), the actual bounds, and matchesRequest=false when the " +
@@ -35,7 +37,7 @@ public static class ManageWindowTool
     public static string ManageWindow(
         WindowManager manager,
         SessionTarget target,
-        [Description("Action: move, resize, set_bounds, maximize, minimize, or restore.")]
+        [Description("Action: move, resize, set_bounds, maximize, minimize, restore, or activate.")]
         string action,
         [Description("Left edge in screen pixels, for move and set_bounds.")]
         int? x = null,
@@ -48,13 +50,22 @@ public static class ManageWindowTool
         [Description("Act on the first window whose title contains this text instead of the main window.")]
         string? windowTitle = null,
         [Description("Target process id. Optional, falls back to the session default set by set_target.")]
-        int? processId = null)
+        int? processId = null,
+        [Description("Act on this top-level window of the process (from list_windows). Not with windowTitle.")]
+        long? windowHandle = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
+            if (windowHandle is not null && !string.IsNullOrWhiteSpace(windowTitle))
             {
-                return Serialize(AgentFailure.TargetRefused(targetError));
+                return Serialize(OperationResult.FailureWith(
+                    "Pass windowHandle or windowTitle, not both.",
+                    new { code = FailureClassifier.InvalidArgumentsCode }));
+            }
+            if (!WindowTargetResolver.TryResolve(
+                    target, processId, windowHandle, manager.WindowProcessId, out int pid, out OperationResult? refused))
+            {
+                return Serialize(refused!);
             }
             if (!WindowActionParser.TryParse(action, out WindowAction parsed))
             {
@@ -67,12 +78,12 @@ public static class ManageWindowTool
             }
             if (ToolAccessPolicy.GuardMutation(
                     "manage_window",
-                    new { processId = pid, action, x, y, width, height, windowTitle })
+                    new { processId = pid, action, x, y, width, height, windowTitle, windowHandle })
                 is { } gated)
             {
                 return Serialize(gated);
             }
-            return Serialize(manager.Apply(pid, parsed, x, y, width, height, windowTitle));
+            return Serialize(manager.Apply(pid, parsed, x, y, width, height, windowTitle, windowHandle));
         });
     }
 

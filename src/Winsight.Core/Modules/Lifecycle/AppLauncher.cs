@@ -15,6 +15,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Processes;
 using Winsight.Core.Modules.UiAutomation;
 
 namespace Winsight.Core.Modules.Lifecycle;
@@ -43,6 +44,11 @@ internal interface ILaunchEnvironment
     IReadOnlyList<WindowDescriptor> ListWindows(int? processId);
     string? AliasPackageFamily(string path);
     string? ProcessPackageFamily(int processId);
+    int ActivateApplication(string appId, string? arguments);
+    IReadOnlyList<int> HostedByWindow(long windowHandle);
+    int? WindowOwner(long windowHandle);
+    bool WindowExists(long windowHandle);
+    int PostClose(long windowHandle);
     long ElapsedMs();
     void Sleep(int milliseconds);
 }
@@ -53,7 +59,7 @@ internal interface ILaunchEnvironment
 /// races a still-initializing UI: the returned <see cref="LaunchResult"/>
 /// carries a classified window descriptor ready to drive.
 /// </summary>
-public sealed class AppLauncher
+public sealed partial class AppLauncher
 {
     public const int DefaultLaunchTimeoutMs = 15_000;
     internal const int MaxLaunchTimeoutMs = 120_000;
@@ -73,15 +79,17 @@ public sealed class AppLauncher
     private const string WindowTimeoutCode = "window_timeout";
 
     private readonly ILaunchEnvironment _environment;
+    private readonly IApplicationCatalog _catalog;
 
     public AppLauncher(WindowDiscovery discovery)
         : this(new NativeLaunchEnvironment(discovery))
     {
     }
 
-    internal AppLauncher(ILaunchEnvironment environment)
+    internal AppLauncher(ILaunchEnvironment environment, IApplicationCatalog? catalog = null)
     {
         _environment = environment;
+        _catalog = catalog ?? new ShellApplicationCatalog();
     }
 
     /// <summary>
@@ -101,7 +109,8 @@ public sealed class AppLauncher
         string? arguments = null,
         string? workingDirectory = null,
         string? waitForWindowTitle = null,
-        int timeoutMs = DefaultLaunchTimeoutMs)
+        int timeoutMs = DefaultLaunchTimeoutMs,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -134,6 +143,10 @@ public sealed class AppLauncher
         if (!string.IsNullOrEmpty(arguments))
         {
             startInfo.Arguments = arguments;
+        }
+        if (environment is { Count: > 0 })
+        {
+            LaunchVariables.Apply(startInfo.Environment, environment);
         }
 
         ILaunchedProcess startedProcess;
@@ -292,12 +305,7 @@ public sealed class AppLauncher
             return OperationResult.OkWith(new { processId, forced = false });
         }
 
-        // Titles are allowed here: these windows belong to the process being closed.
-        object[] blockingWindows = _environment
-            .ListWindows(processId)
-            .OrderByDescending(w => w.IsModal)
-            .Select(w => (object)new { windowHandle = w.WindowHandle, title = w.Title, kind = w.Kind, isModal = w.IsModal })
-            .ToArray();
+        object[] blockingWindows = BlockingWindows(processId);
         return OperationResult.FailureWith(
             $"Process {processId} is still running. Complete any close/save confirmation " +
             "(see data.blockingWindows), or explicitly request force=true to terminate it.",
@@ -311,6 +319,13 @@ public sealed class AppLauncher
                 blockingWindows,
             });
     }
+
+    // Titles are allowed here: these windows belong to the process being closed.
+    private object[] BlockingWindows(int processId) => _environment
+        .ListWindows(processId)
+        .OrderByDescending(w => w.IsModal)
+        .Select(w => (object)new { windowHandle = w.WindowHandle, title = w.Title, kind = w.Kind, isModal = w.IsModal })
+        .ToArray();
 
     // Short slices rather than one blocking wait, so the grace period follows the environment clock.
     private bool WaitForExit(ICloseableProcess process, int timeoutMs)
@@ -495,6 +510,17 @@ public sealed class AppLauncher
         public string? AliasPackageFamily(string path) => PackageIdentity.FromAlias(path);
 
         public string? ProcessPackageFamily(int processId) => PackageIdentity.FromProcess(processId);
+
+        public int ActivateApplication(string appId, string? arguments) =>
+            PackagedActivation.Activate(appId, arguments);
+
+        public IReadOnlyList<int> HostedByWindow(long windowHandle) => FrameHostProcesses.HostedIn(windowHandle);
+
+        public int? WindowOwner(long windowHandle) => WindowHandleCheck.OwnerOf(windowHandle);
+
+        public bool WindowExists(long windowHandle) => WindowHandleCheck.Exists(windowHandle);
+
+        public int PostClose(long windowHandle) => WindowHandleCheck.PostClose(windowHandle);
 
         public long ElapsedMs() => Environment.TickCount64;
 

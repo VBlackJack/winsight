@@ -30,4 +30,5 @@ public sealed record WindowStateResult(
     int Y,
     int Width,
     int Height,
-    bool MatchesRequest);
+    bool MatchesRequest,
+    bool? Foreground = null);

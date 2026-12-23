@@ -40,6 +40,14 @@ public static class FrameHostProcesses
     public static IReadOnlyList<int> Hosted(int frameProcessId) =>
         Hosted(frameProcessId, TopLevelWindows, ChildWindows);
 
+    /// <summary>The processes shown by one frame window.</summary>
+    public static IReadOnlyList<int> HostedIn(long frameWindow) =>
+        ChildWindows(new IntPtr(frameWindow))
+            .Where(child => string.Equals(child.ClassName, CoreWindowClass, StringComparison.Ordinal))
+            .Select(child => child.ProcessId)
+            .Distinct()
+            .ToList();
+
     internal static IReadOnlyList<int> Hosted(
         int frameProcessId,
         Func<IEnumerable<FrameWindow>> topLevelWindows,

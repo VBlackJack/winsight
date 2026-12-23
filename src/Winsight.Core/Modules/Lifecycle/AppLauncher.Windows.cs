@@ -1,0 +1,99 @@
+// Copyright 2026 Julien Bombled
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using Winsight.Core.Models;
+using Winsight.Core.Modules.UiAutomation;
+
+namespace Winsight.Core.Modules.Lifecycle;
+
+public sealed partial class AppLauncher
+{
+    private const string StillOpenCode = "still_open";
+    private const int ExitSettleMs = 1_000;
+
+    /// <summary>The process of a visible top-level window, or null when the handle is not one.</summary>
+    public int? WindowProcessId(long windowHandle) => _environment.WindowOwner(windowHandle);
+
+    /// <summary>
+    /// Ask one window of a process to close and wait for it to go. The process and
+    /// its other windows are left alone.
+    /// </summary>
+    public OperationResult CloseWindow(int processId, long windowHandle, int timeoutMs = DefaultCloseGraceMs)
+    {
+        if (timeoutMs <= 0 || timeoutMs > MaxCloseGraceMs)
+        {
+            return OperationResult.Failure($"timeoutMs must be between 1 and {MaxCloseGraceMs}.");
+        }
+        // The owner is read again here: a handle can be reused after the first check.
+        if (WindowHandleCheck.Refusal(windowHandle, processId, _environment.WindowOwner(windowHandle)) is { } refused)
+        {
+            return refused;
+        }
+
+        int error = _environment.PostClose(windowHandle);
+        if (error != 0)
+        {
+            return error == AccessDeniedError
+                ? OperationResult.FailureWith(
+                    $"Access denied closing window {windowHandle}: it probably runs with higher privileges than Winsight.",
+                    new { code = AccessDeniedCode, processId, windowHandle })
+                : OperationResult.FailureWith(
+                    $"Could not close window {windowHandle} (Win32 error {error}).",
+                    new { code = CloseFailedCode, processId, windowHandle });
+        }
+
+        long startMs = _environment.ElapsedMs();
+        while (_environment.WindowExists(windowHandle))
+        {
+            if (_environment.ElapsedMs() - startMs >= timeoutMs)
+            {
+                return OperationResult.FailureWith(
+                    $"Window {windowHandle} of process {processId} is still open. Complete any close/save " +
+                    "confirmation (see data.blockingWindows).",
+                    new
+                    {
+                        code = StillOpenCode,
+                        processId,
+                        windowHandle,
+                        blockingWindows = BlockingWindows(processId),
+                    });
+            }
+            _environment.Sleep(CloseSliceMs);
+        }
+
+        bool processExited = HasExitedAfterClose(processId);
+        return OperationResult.OkWith(new WindowClosedResult(processId, windowHandle, Closed: true, processExited));
+    }
+
+    // A process whose last window closed takes a moment to end.
+    private bool HasExitedAfterClose(int processId)
+    {
+        using ICloseableProcess? process = _environment.FindProcess(processId);
+        if (process is null)
+        {
+            return true;
+        }
+        try
+        {
+            return _environment.ListWindows(processId).Count == 0
+                ? WaitForExit(process, ExitSettleMs)
+                : process.HasExited;
+        }
+        catch (Exception ex) when (
+            ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return HasExitedOrGone(process, processId);
+        }
+    }
+}

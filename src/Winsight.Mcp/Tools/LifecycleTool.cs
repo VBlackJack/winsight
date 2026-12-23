@@ -16,6 +16,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.Lifecycle;
 using Winsight.Mcp.Serialization;
 
@@ -24,9 +25,15 @@ namespace Winsight.Mcp.Tools;
 [McpServerToolType]
 public static class LifecycleTool
 {
-    [McpServerTool(Name = "launch_app", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    private const string LaunchAction = "launch_app";
+    private const string CloseAction = "close_app";
+    private const string NotLaunchableCode = "app_not_launchable";
+    private const string EnvironmentUnsupportedCode = "environment_unsupported";
+
+    [McpServerTool(Name = LaunchAction, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Start an application and wait until its window is actually present before returning, " +
-                 "so you never race a still-initializing UI. Automatically binds the launched process as the " +
+                 "so you never race a still-initializing UI. Give `path` for an executable, or `app` for an " +
+                 "installed application by name. Automatically binds the launched process as the " +
                  "session target unless setAsTarget=false, so follow-up tools need no set_target call. " +
                  "targetSet=false with targetError means the target was refused and none is set. " +
                  "Returns an OperationResult whose data carries the new processId and a classified window " +
@@ -39,8 +46,8 @@ public static class LifecycleTool
         AppLauncher launcher,
         SessionTarget target,
         ApplicationProfiles profiles,
-        [Description("Absolute path to the executable to launch.")]
-        string path,
+        [Description("Absolute path to the executable to launch. Give path or app, not both.")]
+        string? path = null,
         [Description("Optional command-line arguments passed to the process.")]
         string? arguments = null,
         [Description("Optional working directory. Defaults to the executable's own directory.")]
@@ -51,61 +58,84 @@ public static class LifecycleTool
         [Description("Max milliseconds to wait for the window. Default 15000; max 120000.")]
         int timeoutMs = AppLauncher.DefaultLaunchTimeoutMs,
         [Description("Automatically set the launched processId as the session default target (default true).")]
-        bool setAsTarget = true)
+        bool setAsTarget = true,
+        [Description("Installed application: exact appId, display name or executable name. " +
+                     "A failure lists candidates.")]
+        string? app = null,
+        [Description("Environment variables added over the inherited ones; a null value removes one. " +
+                     "Results report names only.")]
+        Dictionary<string, string?>? environment = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            // Authorized first, so a dry run never previews a launch the real call would refuse.
-            if (!ToolAccessPolicy.TryAuthorizeLaunch(path, out string policyError))
+            if (environment is not null && LaunchVariables.Validate(environment) is { } invalid)
             {
-                return JsonSerializer.Serialize(AgentFailure.TargetRefused(policyError), JsonOptions.Default);
+                return Serialize(InvalidArguments(invalid));
             }
-            if (ToolAccessPolicy.GuardMutation("launch_app", new { path, arguments, workingDirectory }) is { } gated)
+            if ((path is null) == (app is null) || (app is not null && string.IsNullOrWhiteSpace(app)))
             {
-                return JsonSerializer.Serialize(gated, JsonOptions.Default);
+                return Serialize(InvalidArguments("Give exactly one of path or app."));
             }
-            OperationResult result = launcher.Launch(
-                path, arguments, workingDirectory, waitForWindowTitle, timeoutMs);
+
+            InstalledApplication? installed = null;
+            if (app is not null)
+            {
+                ApplicationResolution resolution = launcher.ResolveApplication(app, IsListable);
+                if (resolution.Match is not { } match)
+                {
+                    return Serialize(resolution.Failure!);
+                }
+                installed = match;
+            }
+            if (Refusal(installed, path, environment) is { } refused)
+            {
+                return Serialize(refused);
+            }
+
+            string? executable = installed is null ? path : installed.Executable;
+            string? commandLine = JoinArguments(installed?.Arguments, arguments);
+            IReadOnlyList<string>? environmentNames = LaunchVariables.Names(environment);
+            object preview = installed is null
+                ? new { path, arguments, workingDirectory, environmentNames }
+                : new
+                {
+                    app,
+                    name = installed.Name,
+                    appId = installed.AppId,
+                    executable,
+                    arguments = commandLine,
+                    workingDirectory,
+                    environmentNames,
+                };
+            if (ToolAccessPolicy.GuardMutation(LaunchAction, preview) is { } gated)
+            {
+                return Serialize(gated);
+            }
+
+            OperationResult result = executable is null
+                ? launcher.Activate(installed!, commandLine, waitForWindowTitle, timeoutMs)
+                : launcher.Launch(
+                    executable, commandLine, workingDirectory, waitForWindowTitle, timeoutMs, environment);
             if (result.Success && result.Data is LaunchResult launched)
             {
-                bool targetSet = false;
-                string? targetError = null;
-                if (setAsTarget)
-                {
-                    targetSet = target.TrySet(launched.ProcessId, out string refusal);
-                    if (!targetSet)
-                    {
-                        // Keeping the old target would let the next call act on the wrong application.
-                        target.ClearDefault();
-                        targetError = $"{refusal} The previous session target was cleared.";
-                    }
-                }
-
-                // A refused process is content too: no window title, no profile lookup.
-                bool readable = ToolAccessPolicy.TryAuthorizeProcess(launched.ProcessId, out _);
-                if (!readable)
-                {
-                    launched = launched with { Window = launched.Window with { Title = string.Empty } };
-                }
-                IReadOnlyList<string> matchingProfiles =
-                    readable ? profiles.FindMatchingNames(launched.ProcessId) : [];
-                result = OperationResult.OkWith(launched with
-                {
-                    MatchingProfiles = matchingProfiles.Count > 0 ? matchingProfiles : null,
-                    TargetSet = targetSet,
-                    TargetError = targetError,
-                });
+                result = Bind(
+                    launched with { EnvironmentNames = environmentNames },
+                    target,
+                    profiles,
+                    setAsTarget,
+                    byName: installed is not null);
             }
-            return JsonSerializer.Serialize(result, JsonOptions.Default);
+            return Serialize(result);
         });
     }
 
-    [McpServerTool(Name = "close_app", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
+    [McpServerTool(Name = CloseAction, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Close a process by id. By default requests a graceful shutdown (CloseMainWindow) and " +
                  "fails with still_running and the process's blockingWindows (modal first) if it does not " +
                  "exit within timeoutMs; set force=true to kill the process tree immediately. " +
                  "access_denied means the process is out of reach (usually elevated). A process that is " +
-                 "already gone is reported as success.")]
+                 "already gone is reported as success. With windowHandle, closes that one window only and " +
+                 "fails with still_open if it stays.")]
     public static string CloseApp(
         AppLauncher launcher,
         SessionTarget target,
@@ -114,24 +144,134 @@ public static class LifecycleTool
         [Description("Process id to close (from launch_app or list_windows). Optional; falls back to the session default set by set_target.")]
         int? processId = null,
         [Description("Milliseconds to wait for a graceful close. Default 5000; 1 to 30000.")]
-        int timeoutMs = AppLauncher.DefaultCloseGraceMs)
+        int timeoutMs = AppLauncher.DefaultCloseGraceMs,
+        [Description("Close only this top-level window of the process (from list_windows). Not with force.")]
+        long? windowHandle = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
+            if (force && windowHandle is not null)
             {
-                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
+                return Serialize(InvalidArguments("force=true kills a whole process: it cannot take windowHandle."));
             }
-            if (ToolAccessPolicy.GuardMutation("close_app", new { processId = pid, force, timeoutMs }) is { } gated)
+            if (!WindowTargetResolver.TryResolve(
+                    target, processId, windowHandle, launcher.WindowProcessId, out int pid, out OperationResult? refused))
             {
-                return JsonSerializer.Serialize(gated, JsonOptions.Default);
+                return Serialize(refused!);
             }
-            OperationResult result = launcher.Close(pid, force, timeoutMs);
-            if (result.Success)
+            if (force && ToolAccessPolicy.SharedHostRefusal(pid) is { } shared)
+            {
+                return Serialize(AgentFailure.Repairable(
+                    ToolAccessPolicy.SharedHostCode, shared, suggestedTool: CloseAction, retryable: false));
+            }
+            if (ToolAccessPolicy.GuardMutation(
+                    CloseAction, new { processId = pid, force, timeoutMs, windowHandle }) is { } gated)
+            {
+                return Serialize(gated);
+            }
+            OperationResult result = windowHandle is { } handle
+                ? launcher.CloseWindow(pid, handle, timeoutMs)
+                : launcher.Close(pid, force, timeoutMs);
+            // A closed window leaves its process running unless it was the last one.
+            if (result.Success && result.Data is not WindowClosedResult { ProcessExited: false })
             {
                 target.Forget(pid);
             }
-            return JsonSerializer.Serialize(result, JsonOptions.Default);
+            return Serialize(result);
         });
     }
+
+    // Candidates of a failed lookup: only entries a launch would accept.
+    private static bool IsListable(InstalledApplication application) =>
+        application.Executable is { } executable
+            ? ToolAccessPolicy.TryAuthorizeLaunch(executable, out _)
+            : ToolAccessPolicy.TryAuthorizePackagedLaunch(application.AppId, out _);
+
+    // Authorized before the dry-run gate, so a preview never shows a launch the real call would refuse.
+    private static OperationResult? Refusal(
+        InstalledApplication? installed, string? path, IReadOnlyDictionary<string, string?>? environment)
+    {
+        if (installed is { Executable: null, IsPackaged: false })
+        {
+            return OperationResult.FailureWith(
+                $"\"{installed.Name}\" does not start a program: its target is a document, a console or an address.",
+                new { code = NotLaunchableCode, name = installed.Name, appId = installed.AppId });
+        }
+
+        string? executable = installed is null ? path : installed.Executable;
+        string error;
+        bool allowed = executable is null
+            ? ToolAccessPolicy.TryAuthorizePackagedLaunch(installed!.AppId, out error)
+            : ToolAccessPolicy.TryAuthorizeLaunch(executable, out error);
+        if (!allowed || !ToolAccessPolicy.TryAuthorizeLaunchEnvironment(environment, out error))
+        {
+            return AgentFailure.TargetRefused(error);
+        }
+
+        return executable is null && environment is { Count: > 0 }
+            ? OperationResult.FailureWith(
+                $"\"{installed!.Name}\" is a packaged application: it cannot be given environment variables.",
+                new { code = EnvironmentUnsupportedCode, appId = installed.AppId })
+            : null;
+    }
+
+    private static OperationResult Bind(
+        LaunchResult launched,
+        SessionTarget target,
+        ApplicationProfiles profiles,
+        bool setAsTarget,
+        bool byName)
+    {
+        bool targetSet = false;
+        string? targetError = null;
+        if (setAsTarget)
+        {
+            targetSet = target.TrySet(launched.ProcessId, out string refusal);
+            if (!targetSet)
+            {
+                // Keeping the old target would let the next call act on the wrong application.
+                target.ClearDefault();
+                targetError = $"{refusal} The previous session target was cleared.";
+            }
+        }
+
+        // A refused process is content too: no window title, no profile lookup.
+        bool readable = ToolAccessPolicy.TryAuthorizeProcess(launched.ProcessId, out _);
+        if (!readable)
+        {
+            if (byName)
+            {
+                // Started by name, the window may be one that was already open: none of it is described.
+                return OperationResult.OkWith(new
+                {
+                    processId = launched.ProcessId,
+                    targetSet,
+                    targetError,
+                    appProcessId = launched.AppProcessId,
+                    handedOffToProcessId = launched.HandedOffToProcessId,
+                    environmentNames = launched.EnvironmentNames,
+                });
+            }
+            launched = launched with { Window = launched.Window with { Title = string.Empty } };
+        }
+        IReadOnlyList<string> matchingProfiles =
+            readable ? profiles.FindMatchingNames(launched.ProcessId) : [];
+        return OperationResult.OkWith(launched with
+        {
+            MatchingProfiles = matchingProfiles.Count > 0 ? matchingProfiles : null,
+            TargetSet = targetSet,
+            TargetError = targetError,
+        });
+    }
+
+    private static string? JoinArguments(string? entry, string? caller) =>
+        string.IsNullOrEmpty(entry) ? caller
+        : string.IsNullOrEmpty(caller) ? entry
+        : $"{entry} {caller}";
+
+    private static OperationResult InvalidArguments(string message) =>
+        OperationResult.FailureWith(message, new { code = FailureClassifier.InvalidArgumentsCode });
+
+    private static string Serialize(OperationResult result) =>
+        JsonSerializer.Serialize(result, JsonOptions.Default);
 }

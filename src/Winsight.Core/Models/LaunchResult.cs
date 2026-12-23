@@ -27,4 +27,6 @@ public sealed record LaunchResult(
     IReadOnlyList<string>? MatchingProfiles = null,
     int? HandedOffToProcessId = null,
     bool? TargetSet = null,
-    string? TargetError = null);
+    string? TargetError = null,
+    int? AppProcessId = null,
+    IReadOnlyList<string>? EnvironmentNames = null);

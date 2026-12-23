@@ -37,6 +37,9 @@ internal static class ToolAccessPolicy
     public const string AllowOwnHostVariable = "WINSIGHT_ALLOW_OWN_HOST";
     public const string DryRunVariable = "WINSIGHT_DRY_RUN";
     public const string PolicyDeniedCode = "policy_denied";
+    public const string SharedHostCode = "shared_host_process";
+
+    private const string ShellProcessName = "explorer";
     public const string OwnHostProtectedCode = "own_host_protected";
 
     // Seams: tests set these to stand in for the running processes.
@@ -263,6 +266,42 @@ internal static class ToolAccessPolicy
         DryRunMutation(action, preview) ??
         (checkSessionLocked() is { } sessionLocked ? UserActivityRefusals.ToResult(sessionLocked) : null) ??
         (checkYield() is { } userActive ? UserActivityRefusals.ToResult(userActive) : null);
+
+    /// <summary>
+    /// A packaged application has no path to compare, so it is refused while a
+    /// list of allowed executables is set.
+    /// </summary>
+    public static bool TryAuthorizePackagedLaunch(string appId, out string error)
+    {
+        error = IsListSet(AllowedExecutablePathsVariable)
+            ? $"{PolicyDeniedCode}: Packaged application \"{appId}\" has no executable path to compare with {AllowedExecutablePathsVariable}."
+            : string.Empty;
+        return error.Length == 0;
+    }
+
+    /// <summary>
+    /// Refuses launch variables while a list of allowed executables is set: a
+    /// loader variable can run other code inside an allowed program.
+    /// </summary>
+    public static bool TryAuthorizeLaunchEnvironment(
+        IReadOnlyDictionary<string, string?>? environment, out string error)
+    {
+        error = environment is { Count: > 0 } && IsListSet(AllowedExecutablePathsVariable)
+            ? $"{PolicyDeniedCode}: environment cannot be set while {AllowedExecutablePathsVariable} is set."
+            : string.Empty;
+        return error.Length == 0;
+    }
+
+    /// <summary>
+    /// Why this whole process may not be killed, or null: the shell and the frame
+    /// host show windows of the desktop and of other applications.
+    /// </summary>
+    public static string? SharedHostRefusal(int processId) =>
+        ReadProcessName(processId).Name is { } name &&
+        IsNamed([FrameHostProcesses.HostProcessName, ShellProcessName], name)
+            ? $"{SharedHostCode}: process {processId} ({name}) is shared by other windows and is not killed. " +
+              "Close one window with close_app(windowHandle)."
+            : null;
 
     public static bool TryAuthorizeLaunch(string executablePath, out string error)
     {

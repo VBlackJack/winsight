@@ -285,6 +285,16 @@ public sealed class OwnerRefusalFollowUpTests
 
         public string? ProcessPackageFamily(int processId) => null;
 
+        public int ActivateApplication(string appId, string? arguments) => throw new NotSupportedException();
+
+        public IReadOnlyList<int> HostedByWindow(long windowHandle) => [];
+
+        public int? WindowOwner(long windowHandle) => null;
+
+        public bool WindowExists(long windowHandle) => false;
+
+        public int PostClose(long windowHandle) => 0;
+
         public long ElapsedMs() => _elapsedMs;
 
         public void Sleep(int milliseconds) => _elapsedMs += milliseconds;
