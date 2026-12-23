@@ -406,7 +406,11 @@ public sealed class UiaSceneDriver : ISceneDriver
                 Func<OperationResult?> dropCheck = PointCheck(automation, additional[0], extras[0]);
                 if (PointerDispatch.Guarded(
                     () => pressCheck() ?? dropCheck(),
-                    revalidate => PointerDispatch.Drag(from, moves, timing, revalidate)) is { } dragRefused)
+                    revalidate => PointerDispatch.Drag(
+                        from, moves, timing, revalidate,
+                        releaseCheck: actual => ActionInvoker.ReleaseRefusal(
+                            actual, node.Window.ProcessId, allowOutOfWindow: false,
+                            ActionInvoker.RootWindowOwner, recipientRefusal: null))) is { } dragRefused)
                 {
                     return dragRefused;
                 }

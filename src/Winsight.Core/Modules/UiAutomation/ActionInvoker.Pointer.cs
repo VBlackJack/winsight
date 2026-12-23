@@ -376,7 +376,10 @@ public sealed partial class ActionInvoker
             DragTiming timing = new(pacing.StepDelayMs, pacing.HoldMs, pacing.StepDelayMs, pacing.DropDelayMs);
             return PointerDispatch.Guarded(
                 DragRefusal,
-                revalidate => PointerDispatch.Drag(from, moves, timing, revalidate, integrity: integrity))
+                revalidate => PointerDispatch.Drag(
+                    from, moves, timing, revalidate, integrity: integrity,
+                    releaseCheck: actual => ReleaseRefusal(
+                        actual, processId, allowOutOfWindow, RootWindowOwner, recipientRefusal)))
                 ?? OperationResult.OkWith(new DragResult(from.X, from.Y, to.X, to.Y, moves.Count));
         }
     }
@@ -391,7 +394,34 @@ public sealed partial class ActionInvoker
         Func<int, string?>? recipientRefusal) =>
         recipientRefusal?.Invoke(ownerAt(point)) is { } refusal ? OperationResult.Failure(refusal) : null;
 
-    private static int RootWindowOwner(System.Drawing.Point point)
+    /// <summary>
+    /// Why the button may not be released where the pointer actually is, or null.
+    /// Only the owner of the window there is read: a drag may move or resize the
+    /// target, and shows windows of its own.
+    /// </summary>
+    internal static OperationResult? ReleaseRefusal(
+        System.Drawing.Point actual,
+        int targetProcessId,
+        bool allowOutOfWindow,
+        Func<System.Drawing.Point, int> ownerAt,
+        Func<int, string?>? recipientRefusal)
+    {
+        int owner = ownerAt(actual);
+        if (owner == targetProcessId)
+        {
+            return null;
+        }
+        if (allowOutOfWindow)
+        {
+            return DropRefusal(actual, _ => owner, recipientRefusal);
+        }
+        return OperationResult.FailureWith(
+            $"{WindowGeometry.PointOccludedCode}: {DragContext("release", actual)}another application's window " +
+            $"is under the pointer, so the drag was cancelled before the drop. {DragOcclusionAdvice}",
+            new { code = WindowGeometry.PointOccludedCode });
+    }
+
+    internal static int RootWindowOwner(System.Drawing.Point point)
     {
         IntPtr window = WindowFromPoint(point);
         if (window == IntPtr.Zero)
