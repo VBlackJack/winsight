@@ -112,29 +112,9 @@ public static class VerifiedSceneTool
             OperationResult ocr = services.Ocr.Read(pid, title ?? primary.Title);
             if (ocr.Success && ocr.Data is VisualTextResult textResult && textResult.Lines.Count > 0)
             {
-                WindowIdentity winId = new(pid, primary.WindowHandle, new WindowBounds(primary.X, primary.Y, primary.Width, primary.Height));
-                int idx = 1;
-                foreach (VisualTextLine line in textResult.Lines)
-                {
-                    if (string.IsNullOrWhiteSpace(line.Text) || line.Bounds.Width <= 0 || line.Bounds.Height <= 0) continue;
-                    string reference = "t" + idx++;
-                    elements.Add(new SceneElement(
-                        reference,
-                        "ocr",
-                        "ocr_text",
-                        line.Text,
-                        null,
-                        true,
-                        true,
-                        false,
-                        null,
-                        new WindowBounds(primary.X + line.Bounds.X, primary.Y + line.Bounds.Y, line.Bounds.Width, line.Bounds.Height),
-                        ["activate", "right_click", "double_click"],
-                        winId,
-                        new ElementLocator(),
-                        $"ocr:{primary.WindowHandle}:{line.Bounds.X},{line.Bounds.Y},{line.Bounds.Width},{line.Bounds.Height}"));
-                }
-                source = source == "uia" ? "uia+ocr" : source + "+ocr";
+                IReadOnlyList<SceneElement> targets = OcrTargets.From(textResult, capture.Windows);
+                elements.AddRange(targets);
+                if (targets.Count > 0) source = source == "uia" ? "uia+ocr" : source + "+ocr";
             }
         }
 
