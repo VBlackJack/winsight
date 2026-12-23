@@ -55,6 +55,15 @@ internal static class WindowTargetResolver
         refusal = windowHandle is { } checkedHandle
             ? WindowHandleCheck.Refusal(checkedHandle, resolved, owner)
             : null;
+        // The caller named no process: say which one was used and how to name the other.
+        if (refusal is not null && processId is null && owner is { } holder)
+        {
+            refusal = refusal with
+            {
+                Error = $"{refusal.Error} Process {resolved} is the session target. If this is the window you " +
+                        $"mean, pass processId={holder}; otherwise list the windows again.",
+            };
+        }
         return refusal is null;
     }
 }

@@ -38,8 +38,8 @@ public static class WindowHandleCheck
         }
         (string code, string message) = owner is null
             ? (NotFoundCode, $"No visible top-level window has the handle {windowHandle}.")
-            : (NotInProcessCode, $"Window {windowHandle} does not belong to process {processId}.");
-        return OperationResult.FailureWith(message, new { code, windowHandle, processId });
+            : (NotInProcessCode, $"Window {windowHandle} belongs to process {owner}, not to process {processId}.");
+        return OperationResult.FailureWith(message, new { code, windowHandle, processId, ownerProcessId = owner });
     }
 
     /// <summary>The process of a visible top-level window, or null when the handle is not one.</summary>
