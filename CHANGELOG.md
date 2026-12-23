@@ -11,9 +11,9 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- When the installer cannot close a running Winsight server, or when `/NOCLOSEAPPLICATIONS` asks it not to, it stops before it replaces any file, says so, and returns exit code 7 in silent mode. It used to stop in the middle, with exit code 5 and a folder that mixed two versions.
-- The installer no longer closes other programs that use a Winsight file. It asks to close them, as for any file in use.
-- An installation can no longer be cancelled while files are being copied.
+- When the installer cannot close a running Winsight server, when another program holds the server file, or when `/NOCLOSEAPPLICATIONS` asks it to close nothing, it stops before it replaces any file, says so, and returns exit code 7 in silent mode. It used to stop in the middle, with exit code 5 and a folder that mixed two versions.
+- The installer no longer closes other programs that use a Winsight file, unless `/CLOSEAPPLICATIONS` is given. It asks to close them. With `/SUPPRESSMSGBOXES` it cannot ask: it stops with exit code 5, and `winsight-mcp.exe` is missing until setup is run again.
+- The Cancel button of the installer is disabled while files are being copied. Only the message about a file in use still offers to cancel.
 
 ### Fixed
 
