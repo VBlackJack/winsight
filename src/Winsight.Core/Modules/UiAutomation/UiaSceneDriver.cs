@@ -139,11 +139,31 @@ public sealed class UiaSceneDriver : ISceneDriver
                 0, SafeUiaProperties.GetAutomationId(found), SafeUiaProperties.GetName(found),
                 SafeUiaProperties.GetControlType(found).ToString(), SafeUiaProperties.GetClassName(found),
                 title, 0, string.Empty);
-            return ElementStateReader.BuildState(new ElementMatch(found, candidate, handle));
+            return ReadLive(
+                () => ElementStateReader.BuildState(new ElementMatch(found, candidate, handle)),
+                () => found.Properties.IsOffscreen.ValueOrDefault,
+                () => found.Properties.HasKeyboardFocus.ValueOrDefault);
         }
         catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
         {
             // The window or the element closed while it was read.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The state with visibility and focus read raw: a state built from fallbacks
+    /// would call an element that no longer answers visible and unfocused.
+    /// Null when one of the two reads fails.
+    /// </summary>
+    internal static ElementState? ReadLive(Func<ElementState> build, Func<bool> isOffscreen, Func<bool> hasFocus)
+    {
+        try
+        {
+            return build() with { IsVisible = !isOffscreen(), HasKeyboardFocus = hasFocus() };
+        }
+        catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
+        {
             return null;
         }
     }
