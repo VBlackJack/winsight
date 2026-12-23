@@ -66,6 +66,13 @@ jobs:
           }
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-setup.ps1
 
+      - name: Test installer update with running servers
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-setup-update.ps1 -PayloadDirectory "artifacts\setup\winsight-$version-win-x64"
+          exit $LASTEXITCODE
+
       - name: Upload installer
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
@@ -111,5 +118,6 @@ jobs:
           if-no-files-found: ignore
           path: |
             TestResults/**
+            artifacts/setup-update-test/logs/**
             ${{ runner.temp }}\winsight/**
             ${{ runner.temp }}\winsight-tests/**
