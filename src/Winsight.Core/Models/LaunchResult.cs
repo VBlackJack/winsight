@@ -22,6 +22,8 @@ namespace Winsight.Core.Models;
 /// title), already classified so the agent can drive it immediately.
 /// <see cref="TargetSet"/> says whether the server bound that process as the
 /// session target; <see cref="TargetError"/> says why it refused to.
+/// <see cref="ReusedRunningProcess"/> is true when the window belongs to a process
+/// that was running before the call.
 /// </summary>
 public sealed record LaunchResult(
     int ProcessId,
@@ -32,7 +34,9 @@ public sealed record LaunchResult(
     string? TargetError = null,
     int? AppProcessId = null,
     IReadOnlyList<string>? EnvironmentNames = null,
-    ApplicationSummary? Application = null);
+    ApplicationSummary? Application = null,
+    bool? ReusedRunningProcess = null,
+    string? Warning = null);
 
 /// <summary>
 /// An installed application as answers name it. <see cref="Arguments"/> are those of its

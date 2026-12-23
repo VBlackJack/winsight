@@ -29,6 +29,9 @@ public static class LifecycleTool
     private const string CloseAction = "close_app";
     private const string NotLaunchableCode = "app_not_launchable";
     private const string EnvironmentUnsupportedCode = "environment_unsupported";
+    private const string ReusedProcessWarning =
+        "The application was already running and may not have received the environment variables. " +
+        "Close it and launch again to be sure.";
 
     [McpServerTool(Name = LaunchAction, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Start an application and wait until its window is actually present before returning, " +
@@ -120,7 +123,14 @@ public static class LifecycleTool
             if (result.Success && result.Data is LaunchResult launched)
             {
                 result = Bind(
-                    launched with { EnvironmentNames = environmentNames, Application = installed?.Summary() },
+                    launched with
+                    {
+                        EnvironmentNames = environmentNames,
+                        Application = installed?.Summary(),
+                        Warning = launched.ReusedRunningProcess == true && environment is { Count: > 0 }
+                            ? ReusedProcessWarning
+                            : null,
+                    },
                     target,
                     profiles,
                     setAsTarget,
@@ -265,6 +275,8 @@ public static class LifecycleTool
                     handedOffToProcessId = launched.HandedOffToProcessId,
                     environmentNames = launched.EnvironmentNames,
                     application = launched.Application,
+                    reusedRunningProcess = launched.ReusedRunningProcess,
+                    warning = launched.Warning,
                 });
             }
             launched = launched with { Window = launched.Window with { Title = string.Empty } };

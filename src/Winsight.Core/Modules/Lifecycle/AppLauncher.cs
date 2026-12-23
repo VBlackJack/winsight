@@ -58,6 +58,10 @@ internal interface ILaunchEnvironment
     ILaunchedProcess? OpenActivated(int processId) => null;
 
     string? ProcessAppUserModelId(int processId) => null;
+
+    DateTime? ProcessStartTimeUtc(int processId) => null;
+
+    DateTime UtcNow() => DateTime.UtcNow;
 }
 
 /// <summary>
@@ -156,6 +160,7 @@ public sealed partial class AppLauncher
             LaunchVariables.Apply(startInfo.Environment, environment);
         }
 
+        DateTime startedAtUtc = _environment.UtcNow();
         ILaunchedProcess startedProcess;
         try
         {
@@ -207,7 +212,8 @@ public sealed partial class AppLauncher
                     return OperationResult.OkWith(new LaunchResult(
                         handedOff.ProcessId,
                         handedOff,
-                        HandedOffToProcessId: handedOff.ProcessId));
+                        HandedOffToProcessId: handedOff.ProcessId,
+                        ReusedRunningProcess: StartedBefore(handedOff.ProcessId, startedAtUtc)));
                 }
             }
 
@@ -399,6 +405,10 @@ public sealed partial class AppLauncher
             ?? windows.FirstOrDefault(w => !string.IsNullOrEmpty(w.Title));
     }
 
+    // Null rather than false: an answer only says that a process was reused.
+    private bool? StartedBefore(int processId, DateTime momentUtc) =>
+        _environment.ProcessStartTimeUtc(processId) is { } started && started < momentUtc ? true : null;
+
     private List<WindowDescriptor> ListAppearedWindows(HashSet<long> baselineHandles, int exitedProcessId) =>
         _environment
             .ListWindows(processId: null)
@@ -526,6 +536,19 @@ public sealed partial class AppLauncher
         public ILaunchedProcess? OpenActivated(int processId) => ActivatedProcess.Open(processId);
 
         public string? ProcessAppUserModelId(int processId) => PackageIdentity.AppUserModelId(processId);
+
+        public DateTime? ProcessStartTimeUtc(int processId)
+        {
+            try
+            {
+                using Process process = Process.GetProcessById(processId);
+                return process.StartTime.ToUniversalTime();
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+            {
+                return null;
+            }
+        }
 
         public int ActivateApplication(string appId, string? arguments) =>
             PackagedActivation.Activate(appId, arguments);
