@@ -203,7 +203,7 @@ public sealed class ElementWaiter
         string Health = "",
         bool Complete = true);
 
-    private sealed record WaitExpectation(
+    internal sealed record WaitExpectation(
         string? Text,
         Regex? NamePattern,
         int? Count,
@@ -233,6 +233,37 @@ public sealed class ElementWaiter
             // Treat as an unmet condition and let the next poll retry.
             health.Drop(ex);
             return new PollResult(ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe(), Complete: false);
+        }
+        try
+        {
+            using WindowReadGuard? guard = matches.Count > 0
+                ? new WindowReadGuard(matches[0].WindowHandle, processId, health)
+                : null;
+            return Judge(processId, locator, condition, expectation, matches, status, health);
+        }
+        catch (TargetNotRespondingException ex)
+        {
+            health.Drop(ex);
+            return new PollResult(
+                ConditionMet: false, matches.Count, State: null, Health: health.Describe(), Complete: false);
+        }
+    }
+
+    /// <summary>What one walk says about the condition.</summary>
+    internal static PollResult Judge(
+        int processId,
+        ElementLocator locator,
+        WaitCondition condition,
+        WaitExpectation expectation,
+        List<ElementMatch> matches,
+        ElementLookupStatus status,
+        WalkHealth health)
+    {
+        // Nothing found while a window was silent: neither present nor absent.
+        if (matches.Count == 0 && health.NotResponding is not null)
+        {
+            return new PollResult(
+                ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe(), Complete: false);
         }
         int totalMatches = matches.Count;
 
@@ -286,10 +317,20 @@ public sealed class ElementWaiter
                     state = ElementStateReader.BuildState(matches[0]);
                     if (condition == WaitCondition.ChildCount)
                     {
-                        childCount = WaitConditionEvaluator.CountChildren(
-                            matches[0].Element.FindAllChildren()
-                                .Select(c => c.Properties.ControlType.ValueOrDefault.ToString()),
-                            expectation.ChildControlType);
+                        // A slow and empty list is not a count of zero.
+                        WalkHealth childHealth = new();
+                        if (!childHealth.TryRead(matches[0].Element.FindAllChildren, out AutomationElement[] children) ||
+                            !childHealth.Complete)
+                        {
+                            return new PollResult(false, 1, null, Health: childHealth.Describe(), Complete: false);
+                        }
+                        if (!childHealth.TryRead(
+                            () => children.Select(c => c.Properties.ControlType.ValueOrDefault.ToString()).ToList(),
+                            out List<string> types))
+                        {
+                            return new PollResult(false, 1, null, Health: childHealth.Describe(), Complete: false);
+                        }
+                        childCount = WaitConditionEvaluator.CountChildren(types, expectation.ChildControlType);
                     }
                 }
                 catch (Exception ex) when (UiaFailures.IsTransient(ex))

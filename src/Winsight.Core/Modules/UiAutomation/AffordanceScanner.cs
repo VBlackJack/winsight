@@ -18,6 +18,7 @@ using System.Text;
 using FlaUI.Core.AutomationElements;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -78,7 +79,8 @@ public sealed class AffordanceScanner
             : DefaultMaxResults;
 
         using UIA3Automation automation = UiaClient.Create();
-        IReadOnlyList<WindowRoot> windows = ElementFinder.ResolveWindows(automation, processId, windowTitle);
+        WalkHealth health = new();
+        IReadOnlyList<WindowRoot> windows = ElementFinder.ResolveWindows(automation, processId, windowTitle, health);
 
         List<ElementState> states = new();
         TraversalBudget budget = timeBudget is TimeSpan explicitBudget
@@ -92,61 +94,70 @@ public sealed class AffordanceScanner
             {
                 break;
             }
-            Queue<AutomationElement> queue = new();
-            queue.Enqueue(window.Element);
-            while (queue.Count > 0 && states.Count < cap)
+            IntPtr handle = window.Handle;
+            if (health.IsOnSilentThread(handle, WindowProbes.Native)) continue;
+            try
             {
-                if (!budget.TryStep())
+                using WindowReadGuard guard = new(handle, processId, health);
+                Queue<AutomationElement> queue = new();
+                queue.Enqueue(window.Element);
+                while (queue.Count > 0 && states.Count < cap)
                 {
-                    if (budget.TruncationReason == TraversalTruncationReasons.NodeLimit)
+                    if (!budget.TryStep())
                     {
-                        throw new InvalidOperationException(
-                            $"UI Automation traversal exceeded {UiaDefaults.MaxTraversalNodes} nodes while describing process {processId}. " +
-                            "Pass windowTitle or a smaller maxResults.");
+                        if (budget.TruncationReason == TraversalTruncationReasons.NodeLimit)
+                        {
+                            throw new InvalidOperationException(
+                                $"UI Automation traversal exceeded {UiaDefaults.MaxTraversalNodes} nodes while describing process {processId}. " +
+                                "Pass windowTitle or a smaller maxResults.");
+                        }
+                        break;
                     }
-                    break;
-                }
 
-                AutomationElement current = queue.Dequeue();
-                (string AutomationId, string Name, string ClassName, string ControlType)? snapshot =
-                    TryReadSnapshot(current);
-                if (snapshot is null)
-                {
-                    dropped = true;
-                    continue;
-                }
-
-                (string automationId, string name, string className, string controlType) = snapshot.Value;
-                if (InteractableControlTypes.Contains(controlType))
-                {
-                    ElementMatch match = new(
-                        current,
-                        new ElementCandidate(states.Count, automationId, name, controlType, className, window.Title),
-                        window.Handle);
-                    states.Add(ElementStateReader.BuildState(match));
-                }
-
-                try
-                {
-                    foreach (AutomationElement child in current.FindAllChildren())
+                    AutomationElement current = queue.Dequeue();
+                    (string AutomationId, string Name, string ClassName, string ControlType)? snapshot =
+                        TryReadSnapshot(current);
+                    if (snapshot is null)
                     {
-                        queue.Enqueue(child);
+                        dropped = true;
+                        continue;
+                    }
+
+                    (string automationId, string name, string className, string controlType) = snapshot.Value;
+                    if (InteractableControlTypes.Contains(controlType))
+                    {
+                        ElementMatch match = new(
+                            current,
+                            new ElementCandidate(states.Count, automationId, name, controlType, className, window.Title),
+                            window.Handle);
+                        states.Add(ElementStateReader.BuildState(match));
+                    }
+
+                    if (health.TryReadTolerant(current.FindAllChildren, out AutomationElement[] children))
+                    {
+                        foreach (AutomationElement child in children)
+                        {
+                            queue.Enqueue(child);
+                        }
                     }
                 }
-                catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
-                {
-                    dropped = true;
-                }
+                capped |= states.Count >= cap && queue.Count > 0;
             }
-            capped |= states.Count >= cap && queue.Count > 0;
+            catch (TargetNotRespondingException ex)
+            {
+                health.DropSilent(ex, WindowProbes.Native.ThreadOf(handle));
+            }
             if (budget.IsTruncated)
             {
                 break;
             }
         }
 
+        dropped |= health.Failure is not null;
         truncated = budget.IsTruncated || capped || dropped;
-        truncationReason = budget.TruncationReason ??
+        truncationReason = health.NotResponding is not null
+            ? TraversalTruncationReasons.ComError
+            : budget.TruncationReason ??
             (capped ? TraversalTruncationReasons.MaxResults
                 : dropped ? TraversalTruncationReasons.ComError
                 : null);

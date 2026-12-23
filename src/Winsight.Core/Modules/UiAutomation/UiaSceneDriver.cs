@@ -22,6 +22,7 @@ using FlaUI.Core.Definitions;
 using FlaUI.Core.Patterns;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -97,7 +98,12 @@ public sealed class UiaSceneDriver : ISceneDriver
             () => nodes.Count >= maximum,
             budget,
             health);
-        return new SceneCapture(windows, nodes, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason)
+        // A silent window is the reason to give, even when waiting for it also used up the time.
+        bool silent = health.NotResponding is not null;
+        return new SceneCapture(
+            windows, nodes, budget.IsTruncated, "uia",
+            SurfaceHint: silent ? TargetNotRespondingException.SceneHint : null,
+            TruncationReason: silent ? TraversalTruncationReasons.ComError : budget.TruncationReason)
         {
             Gaps = budget.Gaps,
         };
@@ -127,7 +133,11 @@ public sealed class UiaSceneDriver : ISceneDriver
             },
             budget,
             health);
-        return new SceneCapture(windows, matches, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason)
+        return new SceneCapture(
+            windows, matches, budget.IsTruncated, "uia",
+            TruncationReason: health.NotResponding is null
+                ? budget.TruncationReason
+                : TraversalTruncationReasons.ComError)
         {
             Gaps = budget.Gaps,
         };
@@ -143,7 +153,8 @@ public sealed class UiaSceneDriver : ISceneDriver
         using UIA3Automation automation = UiaClient.Create();
         try
         {
-            AutomationElement? found = FindByIdentity(automation.FromHandle(handle), element.Identity);
+            using WindowReadGuard guard = new(handle, processId);
+            AutomationElement? found = FindByIdentity(guard.Read(() => automation.FromHandle(handle)), element.Identity);
             if (found is null) return null;
             ElementCandidate candidate = new(
                 0, SafeUiaProperties.GetAutomationId(found), SafeUiaProperties.GetName(found),
@@ -157,6 +168,11 @@ public sealed class UiaSceneDriver : ISceneDriver
         catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
         {
             // The window or the element closed while it was read.
+            return null;
+        }
+        catch (TargetNotRespondingException)
+        {
+            // Null as for any failed read: nothing here can tell an element that left from one that stays.
             return null;
         }
     }
@@ -189,7 +205,8 @@ public sealed class UiaSceneDriver : ISceneDriver
         Func<long, long> rootOf,
         Action<TNode, WindowIdentity, TNode?> found,
         TraversalBudget budget,
-        WalkHealth health)
+        WalkHealth health,
+        WindowProbes? probes = null)
         where TNode : class
     {
         LocatorSearch<TNode> search = new(reads, target, rootOf, budget, health);
@@ -204,7 +221,8 @@ public sealed class UiaSceneDriver : ISceneDriver
             },
             static () => false,
             budget,
-            health);
+            health,
+            probes);
     }
 
     /// <summary>
@@ -218,31 +236,44 @@ public sealed class UiaSceneDriver : ISceneDriver
         Func<TNode, WindowIdentity, TContext?, (bool Descend, TContext? Context)> visit,
         Func<bool> isFull,
         TraversalBudget budget,
-        WalkHealth health)
+        WalkHealth health,
+        WindowProbes? probes = null)
         where TContext : class
     {
+        probes ??= WindowProbes.Native;
         foreach ((TNode root, WindowIdentity window) in roots)
         {
             if (budget.IsTimeExceeded()) break;
-            Queue<(TNode Element, TContext? Parent)> queue = new();
-            queue.Enqueue((root, null));
-            while (queue.Count > 0)
+            IntPtr handle = new(window.Handle);
+            if (health.IsOnSilentThread(handle, probes)) continue;
+            try
             {
-                if (!budget.TryStep()) break;
-                if (isFull())
+                using WindowReadGuard guard = new(handle, window.ProcessId, health, probes);
+                Queue<(TNode Element, TContext? Parent)> queue = new();
+                queue.Enqueue((root, null));
+                while (queue.Count > 0)
                 {
-                    budget.MarkTruncated(TraversalTruncationReasons.MaxResults);
-                    break;
+                    if (!budget.TryStep()) break;
+                    if (isFull())
+                    {
+                        budget.MarkTruncated(TraversalTruncationReasons.MaxResults);
+                        break;
+                    }
+                    (TNode element, TContext? parent) = queue.Dequeue();
+                    try
+                    {
+                        (bool descend, TContext? context) = visit(element, window, parent);
+                        if (!descend) continue;
+                        foreach (TNode child in ReadChildren(element, readChildren, health)) queue.Enqueue((child, context));
+                    }
+                    catch (COMException) { budget.MarkTruncated(TraversalTruncationReasons.ComError); }
+                    catch (FlaUI.Core.Exceptions.PropertyNotSupportedException) { }
                 }
-                (TNode element, TContext? parent) = queue.Dequeue();
-                try
-                {
-                    (bool descend, TContext? context) = visit(element, window, parent);
-                    if (!descend) continue;
-                    foreach (TNode child in ReadChildren(element, readChildren, health)) queue.Enqueue((child, context));
-                }
-                catch (COMException) { budget.MarkTruncated(TraversalTruncationReasons.ComError); }
-                catch (FlaUI.Core.Exceptions.PropertyNotSupportedException) { }
+            }
+            catch (TargetNotRespondingException ex)
+            {
+                health.DropSilent(ex, probes.ThreadOf(handle));
+                budget.MarkTruncated(TraversalTruncationReasons.ComError);
             }
             if (budget.TruncationReason is TraversalTruncationReasons.TimeBudget or TraversalTruncationReasons.NodeLimit) break;
             if (budget.IsTruncated && isFull()) break;
@@ -468,8 +499,10 @@ public sealed class UiaSceneDriver : ISceneDriver
     {
         if (string.IsNullOrEmpty(expected.Identity)) return (TargetState.Gone, null);
         if (!WindowGeometry.TryValidate(expected.Window, out _)) return (TargetState.Changed, null);
-        AutomationElement? current = FindByIdentity(
-            automation.FromHandle(new IntPtr(expected.Window.Handle)), expected.Identity);
+        // Closed before anything acts; a silent window leaves by an exception, with nothing sent.
+        IntPtr handle = new(expected.Window.Handle);
+        using WindowReadGuard guard = new(handle, expected.Window.ProcessId);
+        AutomationElement? current = FindByIdentity(guard.Read(() => automation.FromHandle(handle)), expected.Identity);
         if (current is null) return (TargetState.Gone, null);
         try
         {

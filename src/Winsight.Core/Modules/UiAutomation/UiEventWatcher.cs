@@ -64,7 +64,14 @@ public sealed class UiEventWatcher
         }
 
         using UIA3Automation automation = UiaClient.Create();
-        IReadOnlyList<WindowRoot> roots = ElementFinder.ResolveWindows(automation, processId, windowTitle);
+        WalkHealth health = new();
+        IReadOnlyList<WindowRoot> roots = ElementFinder.ResolveWindows(automation, processId, windowTitle, health);
+        // Watching the other windows only would report a silence that proves nothing.
+        if (health.NotResponding is { } silent &&
+            ElementFinder.LacksPreferredWindow(processId, windowTitle, roots))
+        {
+            return OperationResult.Failure(silent.Message);
+        }
         if (roots.Count == 0)
         {
             return OperationResult.Failure($"No visible windows found for process {processId}.");

@@ -33,30 +33,41 @@ internal static class SafeUiaProperties
 {
     public static T Read<T>(Func<T> getter, T fallback = default!)
     {
+        WindowReadGuard? guard = WindowReadGuard.Current;
+        long started = guard?.Now ?? 0;
         try
         {
-            return getter();
+            T value = getter();
+            guard?.After(started);
+            return value;
         }
         catch (Exception ex) when (IsIgnorableUiaException(ex))
         {
+            guard?.After(started, ex);
             return fallback;
         }
     }
 
     public static T ReadProperty<T>(IAutomationProperty<T> property, T fallback = default!)
     {
+        WindowReadGuard? guard = WindowReadGuard.Current;
+        long started = guard?.Now ?? 0;
         try
         {
-            return property.TryGetValue(out T? value) && value is not null ? value : fallback;
+            T result = property.TryGetValue(out T? value) && value is not null ? value : fallback;
+            guard?.After(started);
+            return result;
         }
         catch (Exception ex) when (IsIgnorableUiaException(ex))
         {
+            guard?.After(started, ex);
             return fallback;
         }
     }
 
     public static bool IsIgnorableUiaException(Exception ex) =>
-        UiaFailures.IsTransient(ex) || ex is System.NotSupportedException or InvalidOperationException;
+        ex is not TargetNotRespondingException &&
+        (UiaFailures.IsTransient(ex) || ex is System.NotSupportedException or InvalidOperationException);
 
     public static ControlType GetControlType(AutomationElement element) =>
         Read(() => ReadProperty(element.Properties.ControlType, ControlType.Unknown), ControlType.Unknown);
@@ -91,17 +102,23 @@ internal static class SafeUiaProperties
 
     internal static bool ReadIsPassword(Func<bool> read)
     {
+        WindowReadGuard? guard = WindowReadGuard.Current;
+        long started = guard?.Now ?? 0;
         try
         {
-            return read();
+            bool isPassword = read();
+            guard?.After(started);
+            return isPassword;
         }
-        catch (PropertyNotSupportedException)
+        catch (PropertyNotSupportedException ex)
         {
             // The provider has no such property, which is not a failed read.
+            guard?.After(started, ex);
             return false;
         }
         catch (Exception ex) when (IsIgnorableUiaException(ex))
         {
+            guard?.After(started, ex);
             return true;
         }
     }
@@ -154,6 +171,20 @@ internal static class SafeUiaProperties
             return pattern.ExpandCollapseState.TryGetValue(out ExpandCollapseState state) ? state.ToString() : null;
         }, null);
 
-    public static AutomationElement[] GetChildren(AutomationElement element) =>
-        Read(() => element.FindAllChildren(), Array.Empty<AutomationElement>());
+    public static AutomationElement[] GetChildren(AutomationElement element)
+    {
+        WindowReadGuard? guard = WindowReadGuard.Current;
+        long started = guard?.Now ?? 0;
+        try
+        {
+            AutomationElement[] children = element.FindAllChildren();
+            if (guard?.After(started) == true && children.Length == 0) guard.Health?.DropEmptyChildren();
+            return children;
+        }
+        catch (Exception ex) when (IsIgnorableUiaException(ex))
+        {
+            guard?.After(started, ex);
+            return Array.Empty<AutomationElement>();
+        }
+    }
 }
