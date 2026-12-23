@@ -25,6 +25,8 @@ namespace Winsight.Mcp.Tools;
 [McpServerToolType]
 public static class SceneVisionTool
 {
+    internal const string ElementSource = "vision";
+
     [McpServerTool(Name = "locate_scene_target", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Vision fallback for a window in an existing scene. Uses the configured grounder (cloud or local ONNX), returning a NEW observation with v1 target and provenance/confidence. Query can describe visible text. This is not a dedicated OCR engine. Requires confidence >=0.8. act_verified rechecks the full screenshot bytes and window identity before clicking; visual change requires locating again. Use a native UIA or managed postcondition for verification.")]
     public static Task<string> Locate(SceneStore store, IElementGrounder grounder, string observation,
@@ -44,7 +46,7 @@ public static class SceneVisionTool
             if (!double.IsFinite(grounded.Confidence) || grounded.Confidence < 0.8 || grounded.Confidence > 1 ||
                 grounded.X < 0 || grounded.Y < 0 || grounded.X >= screenshot.Width || grounded.Y >= screenshot.Height)
                 return VerifiedSceneTool.Serialize(OperationResult.Failure("Vision confidence or coordinates did not meet the action threshold."));
-            SceneElement node = new("v1", "vision", "visual_target", query, null, true, true, false, null,
+            SceneElement node = new("v1", ElementSource, "visual_target", query, null, true, true, false, null,
                 new WindowBounds(descriptor.X + grounded.X, descriptor.Y + grounded.Y, 1, 1),
                 ["activate", "right_click", "double_click"], expected, new ElementLocator(), hash,
                 Confidence: grounded.Confidence, StateHash: hash);

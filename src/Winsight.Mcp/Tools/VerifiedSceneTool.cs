@@ -289,6 +289,7 @@ public static class VerifiedSceneTool
             beforeVisual = request.Expect.Kind == "visual_change" && node.Source != "dom"
                 ? store.Services.Capture.CaptureFrame(entry.ProcessId, request.Expect.WindowTitle ?? entry.Title)
                 : null;
+            entry = WithFreshBaseline(store.Services, entry, request);
             entry = WithFullMenuBaseline(store.Services, entry, node, request);
             ProcessExitProbe.Hold(process);
             VerifiedDispatch afterDispatch = new(store, entry, process, node, request, beforeVisual);
@@ -402,9 +403,9 @@ public static class VerifiedSceneTool
         if (expect.Kind == "any_change" && !IsMenuItemActivation(targetNode, action))
         {
             (SceneCapture baseline, SceneCapture current) = CaptureComparison(services, entry, expect);
-            SceneDiff diff = ComputeDiff(baseline, current);
+            SceneDiff diff = ComputeDiff(baseline, current, entry.EffectiveFilter.WindowTitle);
             object? hint = diff.HasChanges && targetNode is not null
-                ? BuildAnyChangeUnrelatedHint(baseline, current, targetNode, diff)
+                ? BuildAnyChangeUnrelatedHint(baseline, current, targetNode, diff, entry.EffectiveFilter.WindowTitle)
                 : null;
             return (diff.HasChanges, diff, hint);
         }
@@ -417,15 +418,24 @@ public static class VerifiedSceneTool
         SceneCapture before,
         SceneCapture after,
         SceneElement targetNode,
-        SceneDiff diff)
+        SceneDiff diff,
+        string? walkedTitle = null)
     {
         if (!diff.HasChanges || diff.WindowsAdded.Count > 0)
         {
             return null;
         }
 
+        // A target that left together with its window is not unrelated to the change.
+        long targetWindow = targetNode.Window.Handle;
+        if (before.Windows.Any(w => w.WindowHandle == targetWindow) &&
+            !after.Windows.Any(w => w.WindowHandle == targetWindow))
+        {
+            return null;
+        }
+
         string targetKey = ElementKeyFor(targetNode);
-        ElementRules rules = ElementRules.For(before, after);
+        ElementRules rules = ElementRules.For(before, after, walkedTitle);
 
         Dictionary<string, SceneElement> beforeByKey = new(StringComparer.Ordinal);
         foreach (SceneElement e in before.Elements) beforeByKey.TryAdd(ElementKeyFor(e), e);
@@ -547,11 +557,11 @@ public static class VerifiedSceneTool
             {
                 SceneCapture rawAfterMenu = services.Driver.Capture(pid, entry.EffectiveFilter.WindowTitle, UiaDefaults.MaxTraversalNodes);
                 return EvaluateMenuItemAnyChange(
-                    entry.Capture, InScope(rawAfterMenu, ScopeOf(entry, expect)), targetNode!,
+                    entry.LooseBaseline ?? entry.Capture, InScope(rawAfterMenu, ScopeOf(entry, expect)), targetNode!,
                     entry.UnfilteredElementKeys, entry.UnfilteredKeyGaps);
             }
             (SceneCapture baseline, SceneCapture current) = CaptureComparison(services, entry, expect);
-            SceneDiff diff = ComputeDiff(baseline, current);
+            SceneDiff diff = ComputeDiff(baseline, current, entry.EffectiveFilter.WindowTitle);
             return (diff.HasChanges, diff);
         }
         if (expect.Kind == "visual_change")
@@ -603,6 +613,35 @@ public static class VerifiedSceneTool
         : capture with { Elements = capture.Elements.Where(e => windows.Contains(e.Window.Handle)).ToList() };
 
     /// <summary>
+    /// True for an observation made by locate_scene_target: it holds an element no
+    /// capture returns, and was not read through the filter it carries.
+    /// </summary>
+    internal static bool IsLocated(SceneCapture observed) =>
+        observed.Elements.Any(e => e.Source == SceneVisionTool.ElementSource);
+
+    /// <summary>
+    /// A located observation cannot be compared with what follows, so the baseline
+    /// is read again, through its own filter, just before the input.
+    /// </summary>
+    private static SceneStore.Entry WithFreshBaseline(SceneServices services, SceneStore.Entry entry, SceneAction request)
+    {
+        if ((request.Expect.Kind != ExpectationKinds.AnyChange && !request.ObserveAfter) || !IsLocated(entry.Capture))
+        {
+            return entry;
+        }
+        SceneCaptureFilter filter = entry.EffectiveFilter;
+        SceneCapture raw = services.Driver.Capture(entry.ProcessId, filter.WindowTitle, CaptureLimitFor(filter));
+        return entry with
+        {
+            LooseBaseline = EnrichCaptureWithBaseline(
+                services, entry.ProcessId, filter.WindowTitle, raw,
+                filter.ActionableOnly, filter.FilterText, filter.IncludeOcr, filter.MaxResults).Loose,
+            UnfilteredElementKeys = raw.Elements.Select(ElementKeyFor).ToHashSet(StringComparer.Ordinal),
+            UnfilteredKeyGaps = raw.Gaps,
+        };
+    }
+
+    /// <summary>
     /// A menu item is verified by menu elements that look new, so a cut observation
     /// needs the keys of the whole tree, read just before the input.
     /// </summary>
@@ -610,7 +649,7 @@ public static class VerifiedSceneTool
         SceneServices services, SceneStore.Entry entry, SceneElement node, SceneAction request)
     {
         if (request.Expect.Kind != ExpectationKinds.AnyChange || !IsMenuItemActivation(node, request.Action) ||
-            !entry.Capture.Truncated || entry.EffectiveFilter.HasElementFilter)
+            !(entry.LooseBaseline ?? entry.Capture).Truncated || entry.EffectiveFilter.HasElementFilter)
         {
             return entry;
         }
@@ -709,7 +748,7 @@ public static class VerifiedSceneTool
         SceneCapture afterFiltered = EnrichCapture(
             services, pid, filter.WindowTitle, afterRaw,
             filter.ActionableOnly, filter.FilterText, filter.IncludeOcr, filter.MaxResults);
-        SceneDiff diff = ComputeDiff(beforeFiltered, afterFiltered);
+        SceneDiff diff = ComputeDiff(beforeFiltered, afterFiltered, filter.WindowTitle);
         return (diff.HasChanges, diff);
     }
 
@@ -718,7 +757,8 @@ public static class VerifiedSceneTool
             ? element.Identity
             : $"{element.Window.Handle}:{element.Role}:{element.Locator.AutomationId ?? element.Name}";
 
-    internal static SceneDiff ComputeDiff(SceneCapture before, SceneCapture after)
+    /// <param name="walkedTitle">The window filter both captures were read through, if any.</param>
+    internal static SceneDiff ComputeDiff(SceneCapture before, SceneCapture after, string? walkedTitle = null)
     {
         HashSet<long> beforeHandles = before.Windows.Select(w => w.WindowHandle).ToHashSet();
         HashSet<long> afterHandles = after.Windows.Select(w => w.WindowHandle).ToHashSet();
@@ -731,7 +771,7 @@ public static class VerifiedSceneTool
         Dictionary<string, SceneElement> afterByKey = new(StringComparer.Ordinal);
         foreach (SceneElement e in after.Elements) afterByKey.TryAdd(ElementKeyFor(e), e);
 
-        ElementRules rules = ElementRules.For(before, after);
+        ElementRules rules = ElementRules.For(before, after, walkedTitle);
         List<string> added = new();
         List<string> changed = new();
         foreach ((string key, SceneElement current) in afterByKey)
@@ -765,13 +805,13 @@ public static class VerifiedSceneTool
     {
         private const SceneGaps WalkGaps = SceneGaps.FailedReads | SceneGaps.Stopped;
 
-        public static ElementRules For(SceneCapture before, SceneCapture after)
+        public static ElementRules For(SceneCapture before, SceneCapture after, string? walkedTitle = null)
         {
             SceneGaps beforeWalk = before.Gaps & WalkGaps;
             SceneGaps afterWalk = after.Gaps & WalkGaps;
-            // Two pages of the same size hold different elements once the windows change order.
+            // Two pages of the same size hold different elements once the walked windows change order.
             if (((before.Gaps | after.Gaps) & SceneGaps.Capped) != 0 &&
-                !before.Windows.Select(w => w.WindowHandle).SequenceEqual(after.Windows.Select(w => w.WindowHandle)))
+                !Walked(before, walkedTitle).SequenceEqual(Walked(after, walkedTitle)))
             {
                 return new ElementRules(false, false, false);
             }
@@ -782,6 +822,10 @@ public static class VerifiedSceneTool
             }
             return new ElementRules(beforeWalk == 0, afterWalk == 0, afterWalk != 0);
         }
+
+        private static IEnumerable<long> Walked(SceneCapture capture, string? title) => capture.Windows
+            .Where(w => string.IsNullOrEmpty(title) || w.Title.Contains(title, StringComparison.OrdinalIgnoreCase))
+            .Select(w => w.WindowHandle);
 
         public bool CountsAdded(SceneElement element) =>
             Added && (!AddedNeedsIdentity || !string.IsNullOrEmpty(element.Identity));
