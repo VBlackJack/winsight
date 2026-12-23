@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Mcp.Tools;
 
@@ -28,6 +29,27 @@ internal sealed record RepairableFailureData(
 
 internal static class AgentFailure
 {
+    private const string AccessPolicyCause = "access_policy";
+
+    /// <summary>The code of a refusal the owner decided, else null.</summary>
+    public static string? OwnerRefusalCode(string message) =>
+        new[]
+        {
+            ToolAccessPolicy.PolicyDeniedCode,
+            ToolAccessPolicy.OwnHostProtectedCode,
+            UserActivityPolicy.StoppedByUserCode,
+        }.FirstOrDefault(code => message.StartsWith(code + ":", StringComparison.Ordinal));
+
+    /// <summary>
+    /// The failure for a refused or missing target. An owner's refusal carries its
+    /// code and is not retryable; any other error gives <paramref name="otherwise"/>,
+    /// or a plain failure.
+    /// </summary>
+    public static OperationResult TargetRefused(string error, Func<OperationResult>? otherwise = null) =>
+        OwnerRefusalCode(error) is { } code
+            ? Repairable(code, error, AccessPolicyCause, retryable: false)
+            : otherwise?.Invoke() ?? OperationResult.Failure(error);
+
     public static OperationResult Repairable(
         string code,
         string message,
@@ -54,8 +76,10 @@ internal static class AgentFailure
     public static object BuildHint(string toolName, string status, string message, SessionMemory? memory = null)
     {
         string code = ClassifyCode(status, message);
-        (string suggestedTool, string guidance) = code switch
+        (string? suggestedTool, string guidance) = code switch
         {
+            ToolAccessPolicy.PolicyDeniedCode or ToolAccessPolicy.OwnHostProtectedCode or UserActivityPolicy.StoppedByUserCode
+                => (null, "The owner set this limit. Stop and tell the user; do not work around it."),
             "foreground_rejects_synthetic_input" => ("observe_scene", "The foreground host rejects synthetic input while a powered-on VM is shown in the active tab (host UI with no running VM in the active tab accepts it). Switch to another tab or bring another window to the foreground, use UI Automation patterns (click_element / select_item / act_verified with UIA actions) for host UI, or vmsight for guest VM input."),
             "input_context_blocked" => ("get_user_activity", "Winsight is running in a restricted job object or non-interactive window station that blocks synthetic input. Launch winsight-mcp in an interactive desktop session without job UI restrictions."),
             "uipi_blocked" => ("set_target", "Target process runs at a higher integrity level than Winsight. Windows UIPI silently drops synthetic input; restart Winsight at the same integrity level."),
@@ -81,6 +105,7 @@ internal static class AgentFailure
 
     private static string ClassifyCode(string status, string message)
     {
+        if (OwnerRefusalCode(message) is { } ownerCode) return ownerCode;
         if (message.Contains("foreground_rejects_synthetic_input", StringComparison.OrdinalIgnoreCase)) return "foreground_rejects_synthetic_input";
         if (message.Contains("input_context_blocked", StringComparison.OrdinalIgnoreCase)) return "input_context_blocked";
         if (message.Contains("uipi_blocked", StringComparison.OrdinalIgnoreCase)) return "uipi_blocked";

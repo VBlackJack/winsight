@@ -29,7 +29,7 @@ public static class ApplicationProfileTool
     public static string Save(ApplicationProfiles profiles, SessionTarget target, string name, ProfileStep[] steps,
         int? processId = null, bool dryRun = false) => ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             if (steps is null || steps.Length is < 1 or > 20) return VerifiedSceneTool.Serialize(OperationResult.Failure("Expected 1..20 steps."));
             foreach (ProfileStep step in steps)
             {
@@ -48,7 +48,7 @@ public static class ApplicationProfileTool
         string name, Dictionary<string, string>? parameters = null, int? processId = null, bool dryRun = true,
         IProgress<ProgressNotificationValue>? progress = null, CancellationToken cancellationToken = default) => ToolSafety.SafeInvokeAsync(async () =>
         {
-            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!target.TryResolveForInput(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             ApplicationProfile profile = profiles.Load(name);
             using Process process = Process.GetProcessById(pid);
             long processStart = process.StartTime.ToUniversalTime().Ticks;
@@ -143,7 +143,7 @@ public static class ApplicationProfileTool
         [Description("Preview the generated profile without writing to disk.")]
         bool dryRun = false) => ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             IReadOnlyList<ProfileStep> recorded = memory.GetVerifiedSteps(pid);
             if (recorded.Count == 0)
             {

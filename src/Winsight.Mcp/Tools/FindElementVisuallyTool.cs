@@ -71,7 +71,13 @@ public static class FindElementVisuallyTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
+            }
+
+            // Locating is a read; clicking the result is an action on the process.
+            if (!string.IsNullOrWhiteSpace(act) && !ToolAccessPolicy.TryAuthorizeInput(pid, out string inputError))
+            {
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(inputError), JsonOptions.Default);
             }
 
             ClickStyle? requestedAction = null;

@@ -79,16 +79,22 @@ public static partial class AgentExperienceTool
                         suggestedArgs: new { captureSource = CaptureSourceParser.WindowName }),
                     JsonOptions.Default);
             }
+            if (includeScreenshot &&
+                ToolAccessPolicy.OccludedCaptureRefusal(parsedSource, allowOccluded) is { } occludedRefusal)
+            {
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(occludedRefusal), JsonOptions.Default);
+            }
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                memory.RecordFailure(nameof(Observe), "missing_target", targetError, "set_target");
+                memory.RecordFailure(
+                    nameof(Observe), AgentFailure.OwnerRefusalCode(targetError) ?? "missing_target", targetError, "set_target");
                 return JsonSerializer.Serialize(
-                    AgentFailure.Repairable(
+                    AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
                         targetError,
                         cause: "target_resolution",
                         suggestedTool: "set_target",
-                        suggestedArgs: new { processId = "<target process id>" }),
+                        suggestedArgs: new { processId = "<target process id>" })),
                     JsonOptions.Default);
             }
             if (maxResults <= 0 || maxResults > UiaDefaults.MaxDescribeResults)
@@ -158,14 +164,15 @@ public static partial class AgentExperienceTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                memory.RecordFailure(nameof(PlanSteps), "missing_target", targetError, "set_target");
+                memory.RecordFailure(
+                    nameof(PlanSteps), AgentFailure.OwnerRefusalCode(targetError) ?? "missing_target", targetError, "set_target");
                 return JsonSerializer.Serialize(
-                    AgentFailure.Repairable(
+                    AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
                         targetError,
                         cause: "target_resolution",
                         suggestedTool: "set_target",
-                        suggestedArgs: new { processId = "<target process id>" }),
+                        suggestedArgs: new { processId = "<target process id>" })),
                     JsonOptions.Default);
             }
 
@@ -219,14 +226,15 @@ public static partial class AgentExperienceTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                memory.RecordFailure(nameof(RepairLocator), "missing_target", targetError, "set_target");
+                memory.RecordFailure(
+                    nameof(RepairLocator), AgentFailure.OwnerRefusalCode(targetError) ?? "missing_target", targetError, "set_target");
                 return JsonSerializer.Serialize(
-                    AgentFailure.Repairable(
+                    AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
                         targetError,
                         cause: "target_resolution",
                         suggestedTool: "set_target",
-                        suggestedArgs: new { processId = "<target process id>" }),
+                        suggestedArgs: new { processId = "<target process id>" })),
                     JsonOptions.Default);
             }
 
@@ -286,16 +294,22 @@ public static partial class AgentExperienceTool
                     OperationResult.Failure("processId and step.processId must identify the same target."),
                     JsonOptions.Default);
             }
-            if (!target.TryResolve(processId ?? step.ProcessId, out int pid, out string targetError))
+            int? requested = processId ?? step.ProcessId;
+            string targetError;
+            bool resolved = StepRunner.IsScreenStep(step.Action)
+                ? target.TryResolveForInput(requested, out int pid, out targetError)
+                : target.TryResolve(requested, out pid, out targetError);
+            if (!resolved)
             {
-                memory.RecordFailure(nameof(ActAndObserve), "missing_target", targetError, "set_target");
+                memory.RecordFailure(
+                    nameof(ActAndObserve), AgentFailure.OwnerRefusalCode(targetError) ?? "missing_target", targetError, "set_target");
                 return JsonSerializer.Serialize(
-                    AgentFailure.Repairable(
+                    AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
                         targetError,
                         cause: "target_resolution",
                         suggestedTool: "set_target",
-                        suggestedArgs: new { processId = "<target process id>" }),
+                        suggestedArgs: new { processId = "<target process id>" })),
                     JsonOptions.Default);
             }
 

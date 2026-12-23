@@ -48,7 +48,7 @@ public static class ListCdpTargetsTool
         {
             if (!target.TryResolve(hostProcessId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             if (CdpEndpointPolicy.DenyUnauthorizedPort(detector, pid, port) is { } denied)
             {

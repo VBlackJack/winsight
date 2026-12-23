@@ -92,9 +92,9 @@ public static class DragTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return Serialize(OperationResult.Failure(targetError));
+                return Serialize(AgentFailure.TargetRefused(targetError));
             }
             string space = (coordinateSpace ?? WindowSpace).Trim();
             bool windowRelative = string.Equals(space, WindowSpace, StringComparison.OrdinalIgnoreCase);
@@ -124,7 +124,10 @@ public static class DragTool
                 return Serialize(gated);
             }
 
-            return Serialize(invoker.Drag(pid, source, destination, pacing, windowTitle, windowRelative, allowOutOfWindow));
+            OperationResult result = invoker.Drag(
+                pid, source, destination, pacing, windowTitle, windowRelative, allowOutOfWindow,
+                ToolAccessPolicy.DropRecipientRefusal);
+            return Serialize(result.Error is { } error ? AgentFailure.TargetRefused(error, () => result) : result);
         });
     }
 

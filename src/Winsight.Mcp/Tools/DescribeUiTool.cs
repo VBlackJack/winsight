@@ -58,7 +58,7 @@ public static class DescribeUiTool
 
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
 
             IReadOnlyList<UiInteractable> elements = scanner.DescribeWithBudget(

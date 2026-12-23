@@ -36,7 +36,7 @@ public static class DomSceneTool
         int? processId = null, int maxResults = 200, CancellationToken cancellationToken = default)
         => ToolSafety.SafeInvokeAsync(async () =>
         {
-            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(OperationResult.Failure(error));
+            if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             if (maxResults is < 1 or > 1000) return VerifiedSceneTool.Serialize(OperationResult.Failure("maxResults must be 1..1000."));
             OperationResult? denied = CdpEndpointPolicy.DenyUnauthorizedPort(store.Services.WebView2, pid, port);
             if (denied is not null) return VerifiedSceneTool.Serialize(denied);

@@ -61,6 +61,10 @@ public static class SceneScreenshotTool
             SceneStore.Entry? entry = store.Get(observation);
             if (entry is null) return ErrorResult("Observation expired or consumed.");
             if (!ToolAccessPolicy.TryAuthorizeProcess(entry.ProcessId, out string error)) return ErrorResult(error);
+            if (ToolAccessPolicy.OccludedCaptureRefusal(parsedSource, allowOccluded) is { } occludedRefusal)
+            {
+                return ErrorResult(occludedRefusal);
+            }
             if (entry.Capture.Windows.Count == 0) return ErrorResult($"Observation {observation} contains no windows.");
             if (paddingPx is < 0 or > 400) return ErrorResult("paddingPx must be 0..400.");
 
@@ -158,6 +162,6 @@ public static class SceneScreenshotTool
     private static CallToolResult ErrorResult(string message) => new()
     {
         IsError = true,
-        Content = { new TextContentBlock { Text = VerifiedSceneTool.Serialize(OperationResult.Failure(message)) } },
+        Content = { new TextContentBlock { Text = VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(message)) } },
     };
 }

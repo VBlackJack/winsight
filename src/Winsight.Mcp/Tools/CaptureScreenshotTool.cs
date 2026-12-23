@@ -111,6 +111,21 @@ public static class CaptureScreenshotTool
                     },
                 };
             }
+            if (ToolAccessPolicy.OccludedCaptureRefusal(parsedSource, allowOccluded) is { } occludedRefusal)
+            {
+                return new CallToolResult
+                {
+                    IsError = true,
+                    Content =
+                    {
+                        new TextContentBlock
+                        {
+                            Text = JsonSerializer.Serialize(
+                                AgentFailure.TargetRefused(occludedRefusal), JsonOptions.Default),
+                        },
+                    },
+                };
+            }
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
                 return new CallToolResult
@@ -121,7 +136,7 @@ public static class CaptureScreenshotTool
                         new TextContentBlock
                         {
                             Text = JsonSerializer.Serialize(
-                                OperationResult.Failure(targetError), JsonOptions.Default),
+                                AgentFailure.TargetRefused(targetError), JsonOptions.Default),
                         },
                     },
                 };

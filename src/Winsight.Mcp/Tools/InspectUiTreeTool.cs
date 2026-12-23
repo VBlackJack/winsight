@@ -52,7 +52,7 @@ public static class InspectUiTreeTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             UiElementNode node = inspector.Inspect(pid, maxDepth, windowTitle, controlType, nameContains, mainWindow);
             return JsonSerializer.Serialize(node, JsonOptions.Default);

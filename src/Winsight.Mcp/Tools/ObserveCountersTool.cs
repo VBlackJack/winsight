@@ -48,7 +48,7 @@ public static class ObserveCountersTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             CounterSnapshot snapshot = observer.ObserveCounters(pid, providerName, durationMs);
             return JsonSerializer.Serialize(snapshot, JsonOptions.Default);

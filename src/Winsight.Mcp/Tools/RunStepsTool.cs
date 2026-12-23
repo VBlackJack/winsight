@@ -208,7 +208,7 @@ public static class RunStepsTool
         int? effectiveProcessId = processId ?? target.ProcessId;
         if (!ValidateBatchPolicy(steps, effectiveProcessId, out string policyError))
         {
-            return JsonSerializer.Serialize(OperationResult.Failure(policyError), JsonOptions.Default);
+            return JsonSerializer.Serialize(AgentFailure.TargetRefused(policyError), JsonOptions.Default);
         }
         if (captureExceptions && effectiveProcessId is null)
         {
@@ -362,8 +362,14 @@ public static class RunStepsTool
         foreach (BatchStep step in steps)
         {
             int? pid = step.ProcessId ?? defaultProcessId;
-            if (pid is int processId &&
-                !ToolAccessPolicy.TryAuthorizeProcess(processId, out error))
+            if (pid is not int processId)
+            {
+                continue;
+            }
+            bool authorized = StepRunner.IsScreenStep(step.Action)
+                ? ToolAccessPolicy.TryAuthorizeInput(processId, out error)
+                : ToolAccessPolicy.TryAuthorizeProcess(processId, out error);
+            if (!authorized)
             {
                 return false;
             }

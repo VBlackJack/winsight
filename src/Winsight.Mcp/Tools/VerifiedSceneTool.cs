@@ -38,10 +38,10 @@ public static class VerifiedSceneTool
         {
             if (!target.TryResolve(processId, out int pid, out string error))
             {
-                return Serialize(AgentFailure.Repairable(
+                return Serialize(AgentFailure.TargetRefused(error, () => AgentFailure.Repairable(
                     "missing_target", error, "target_resolution", "set_target",
                     new { processId = "<target process id>" },
-                    loop: store.Services.Memory.RecordFailure("observe_scene", "missing_target", error, "set_target")));
+                    loop: store.Services.Memory.RecordFailure("observe_scene", "missing_target", error, "set_target"))));
             }
             if (maxResults is < 1 or > 1000) return Serialize(OperationResult.Failure("maxResults must be 1..1000."));
             return Serialize(OperationResult.OkWith(Capture(store, pid, windowTitle, maxResults, actionableOnly, filterText, includeOcr)));
@@ -222,7 +222,12 @@ public static class VerifiedSceneTool
             if (invalid is not null) return Result("blocked", false, false, invalid);
             entry = store.Get(request.Observation);
             if (entry is null) return Result("stale", false, false, "Observation expired, consumed, or unknown. Call observe_scene.");
-            if (!ToolAccessPolicy.TryAuthorizeProcess(entry.ProcessId, out string error)) return Result("blocked", false, false, error);
+            if (!ToolAccessPolicy.TryAuthorizeInput(entry.ProcessId, out string error))
+            {
+                return AgentFailure.OwnerRefusalCode(error) is null
+                    ? Result("blocked", false, false, error)
+                    : Refusal(store.Services.Memory, AgentFailure.TargetRefused(error));
+            }
             using Process process = Process.GetProcessById(entry.ProcessId);
             if (process.StartTime.ToUniversalTime().Ticks != entry.ProcessStart) return Result("stale", false, false, "Process was replaced.");
             SceneElement? node = entry.Capture.Elements.SingleOrDefault(n => n.Ref == request.Target);

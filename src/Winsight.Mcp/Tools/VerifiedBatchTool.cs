@@ -56,11 +56,11 @@ public static class VerifiedBatchTool
         CancellationToken cancellationToken = default)
         => ToolSafety.SafeInvokeAsync(async () =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return VerifiedSceneTool.Serialize(AgentFailure.Repairable(
+                return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                     "missing_target", targetError, "target_resolution", "set_target",
-                    new { processId = "<target process id>" }));
+                    new { processId = "<target process id>" })));
             }
             if (steps is null || steps.Length is < 1 or > MaxBatchSteps)
             {

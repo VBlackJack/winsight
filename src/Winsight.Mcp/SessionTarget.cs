@@ -146,6 +146,43 @@ public sealed partial class SessionTarget
     }
 
     /// <summary>
+    /// Drop what points at a process that was closed: the default target when it
+    /// is that process, and the aliases bound to it.
+    /// </summary>
+    public void Forget(int processId)
+    {
+        lock (_gate)
+        {
+            if (_processId == processId)
+            {
+                _processId = null;
+            }
+            foreach (string alias in _aliases.Where(pair => pair.Value == processId).Select(pair => pair.Key).ToList())
+            {
+                _aliases.Remove(alias);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Same as <see cref="TryResolve"/> for a tool that acts on the process: the
+    /// processes hosting this server are refused too.
+    /// </summary>
+    public bool TryResolveForInput(int? explicitProcessId, out int processId, out string error)
+    {
+        if (!TryResolve(explicitProcessId, out processId, out error))
+        {
+            return false;
+        }
+        if (!ToolAccessPolicy.TryAuthorizeInput(processId, out error))
+        {
+            processId = 0;
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Resolve the effective process id: the explicit one if provided, otherwise
     /// the session default. Returns false with a clear error when neither exists.
     /// </summary>

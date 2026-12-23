@@ -59,7 +59,7 @@ public static class ElementStateTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
 
             ElementLocator locator = LocatorFactory.From(
@@ -87,7 +87,7 @@ public static class ElementStateTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             return JsonSerializer.Serialize(reader.Read(pid), JsonOptions.Default);
         });
@@ -143,7 +143,7 @@ public static class ElementStateTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
 
             if (!WaitConditionParser.TryParse(condition, out WaitCondition parsed))

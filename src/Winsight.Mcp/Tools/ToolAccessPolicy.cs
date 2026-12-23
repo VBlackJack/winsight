@@ -14,18 +14,50 @@
 
 using System.Diagnostics;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Processes;
 using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Mcp.Tools;
+
+/// <summary>Whether a process runs, and its name when that can be read.</summary>
+internal readonly record struct ProcessNameReading(bool Running, string? Name);
 
 internal static class ToolAccessPolicy
 {
     private static readonly char[] ListSeparators = { ';', ',' };
 
+    private const string ExecutableSuffix = ".exe";
+    private const string UnreadableName = "name unreadable";
+
     public const string AllowedProcessIdsVariable = "WINSIGHT_ALLOWED_PROCESS_IDS";
     public const string AllowedProcessNamesVariable = "WINSIGHT_ALLOWED_PROCESS_NAMES";
     public const string AllowedExecutablePathsVariable = "WINSIGHT_ALLOWED_EXECUTABLES";
+    public const string DeniedProcessNamesVariable = "WINSIGHT_DENIED_PROCESS_NAMES";
+    public const string AllowOwnHostVariable = "WINSIGHT_ALLOW_OWN_HOST";
     public const string DryRunVariable = "WINSIGHT_DRY_RUN";
+    public const string PolicyDeniedCode = "policy_denied";
+    public const string OwnHostProtectedCode = "own_host_protected";
+
+    // Seams: tests set these to stand in for the running processes.
+    internal static Func<int, ProcessNameReading> ReadProcessName { get; set; } = ReadRunningProcessName;
+
+    internal static Func<int, IReadOnlyList<int>> HostedByFrame { get; set; } = FrameHostProcesses.Hosted;
+
+    internal static Func<int, bool> IsOwnHost { get; set; } =
+        processId => OwnHostProcesses.Current.IsProtected(processId);
+
+    /// <summary>True when any list of allowed ids, allowed names or denied names is set.</summary>
+    public static bool HasProcessLists =>
+        IsListSet(AllowedProcessIdsVariable) ||
+        IsListSet(AllowedProcessNamesVariable) ||
+        IsListSet(DeniedProcessNamesVariable);
+
+    /// <summary>True when input to the processes hosting this server is refused.</summary>
+    public static bool IsOwnHostProtected => !IsOwnHostAllowed && OwnHostProcesses.Current.Any;
+
+    private static bool IsOwnHostAllowed =>
+        IsTruthy(Environment.GetEnvironmentVariable(AllowOwnHostVariable));
 
     public static bool IsDryRunEnabled =>
         IsTruthy(Environment.GetEnvironmentVariable(DryRunVariable));
@@ -34,11 +66,18 @@ internal static class ToolAccessPolicy
     {
         error = string.Empty;
 
+        // The deny list comes first: it wins over both allow lists.
+        if (DeniedNameOf(processId) is { } deniedName)
+        {
+            error = $"{PolicyDeniedCode}: Process {processId} ({deniedName}) is denied by {DeniedProcessNamesVariable}.";
+            return false;
+        }
+
         string[] allowedIds = SplitList(Environment.GetEnvironmentVariable(AllowedProcessIdsVariable));
         if (allowedIds.Length > 0 &&
             !allowedIds.Any(id => int.TryParse(id, out int allowed) && allowed == processId))
         {
-            error = $"Process {processId} is denied by {AllowedProcessIdsVariable}.";
+            error = $"{PolicyDeniedCode}: Process {processId} is denied by {AllowedProcessIdsVariable}.";
             return false;
         }
 
@@ -58,12 +97,126 @@ internal static class ToolAccessPolicy
 
             if (!allowedNames.Any(name => string.Equals(name, processName, StringComparison.OrdinalIgnoreCase)))
             {
-                error = $"Process {processId} ({processName}) is denied by {AllowedProcessNamesVariable}.";
+                error = $"{PolicyDeniedCode}: Process {processId} ({processName}) is denied by {AllowedProcessNamesVariable}.";
                 return false;
             }
         }
 
         return true;
+    }
+
+    /// <summary>The gate of an action on a process: access to it, and it does not host this server.</summary>
+    public static bool TryAuthorizeInput(int processId, out string error)
+    {
+        if (!TryAuthorizeProcess(processId, out error))
+        {
+            return false;
+        }
+        if (IsOwnHostAllowed || !IsOwnHost(processId))
+        {
+            return true;
+        }
+
+        string name = ReadProcessName(processId).Name ?? UnreadableName;
+        error = $"{OwnHostProtectedCode}: process {processId} ({name}) hosts this server; input to it is blocked.";
+        return false;
+    }
+
+    /// <summary>
+    /// Why a drag may not be released on the window of this process, or null.
+    /// Process 0 stands for a window whose owner cannot be read.
+    /// </summary>
+    public static string? DropRecipientRefusal(int processId)
+    {
+        if (processId == 0)
+        {
+            return HasProcessLists
+                ? $"{PolicyDeniedCode}: the owner of the window under the drop point cannot be read while a process list is set."
+                : null;
+        }
+        return TryAuthorizeInput(processId, out string error) ? null : error;
+    }
+
+    /// <summary>
+    /// Why this capture is refused while a deny list is set, or null: a screen
+    /// copy that accepts covering windows can show a denied application.
+    /// </summary>
+    public static string? OccludedCaptureRefusal(CaptureSource source, bool allowOccluded) =>
+        allowOccluded && source == CaptureSource.Screen && IsListSet(DeniedProcessNamesVariable)
+            ? $"{PolicyDeniedCode}: allowOccluded=true with captureSource='screen' could show a denied application " +
+              $"while {DeniedProcessNamesVariable} is set. Use captureSource='window'."
+            : null;
+
+    // The name that denies this process, or null. A process that no longer runs
+    // is not denied, so closing it stays a success.
+    private static string? DeniedNameOf(int processId)
+    {
+        string[] denied = SplitList(Environment.GetEnvironmentVariable(DeniedProcessNamesVariable));
+        if (denied.Length == 0)
+        {
+            return null;
+        }
+        ProcessNameReading reading = ReadProcessName(processId);
+        if (!reading.Running)
+        {
+            return null;
+        }
+        if (reading.Name is not { } name)
+        {
+            return UnreadableName;
+        }
+        if (IsNamed(denied, name))
+        {
+            return name;
+        }
+        // A packaged application shows inside the shared frame host.
+        bool frameShowsDenied =
+            string.Equals(name, FrameHostProcesses.HostProcessName, StringComparison.OrdinalIgnoreCase) &&
+            HostedByFrame(processId)
+                .Select(ReadProcessName)
+                .Any(hosted => hosted.Running && (hosted.Name is null || IsNamed(denied, hosted.Name)));
+        return frameShowsDenied ? name : null;
+    }
+
+    private static bool IsNamed(string[] names, string processName) =>
+        names.Any(name => string.Equals(
+            WithoutExecutableSuffix(name), WithoutExecutableSuffix(processName), StringComparison.OrdinalIgnoreCase));
+
+    private static string WithoutExecutableSuffix(string name) =>
+        name.EndsWith(ExecutableSuffix, StringComparison.OrdinalIgnoreCase)
+            ? name[..^ExecutableSuffix.Length]
+            : name;
+
+    private static bool IsListSet(string variable) =>
+        SplitList(Environment.GetEnvironmentVariable(variable)).Length > 0;
+
+    private static ProcessNameReading ReadRunningProcessName(int processId)
+    {
+        using Process? process = TryGetProcessById(processId);
+        if (process is null)
+        {
+            return new ProcessNameReading(false, null);
+        }
+        try
+        {
+            return new ProcessNameReading(true, process.ProcessName);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return new ProcessNameReading(!HasExited(process), null);
+        }
+    }
+
+    private static bool HasExited(Process process)
+    {
+        try
+        {
+            return process.HasExited;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
     }
 
     private static Process? TryGetProcessById(int processId)
@@ -114,6 +267,13 @@ internal static class ToolAccessPolicy
     public static bool TryAuthorizeLaunch(string executablePath, out string error)
     {
         error = string.Empty;
+        string[] denied = SplitList(Environment.GetEnvironmentVariable(DeniedProcessNamesVariable));
+        if (denied.Length > 0 && IsNamed(denied, Path.GetFileName(Path.GetFullPath(executablePath))))
+        {
+            error = $"{PolicyDeniedCode}: Executable \"{Path.GetFullPath(executablePath)}\" is denied by {DeniedProcessNamesVariable}.";
+            return false;
+        }
+
         string[] allowedPaths = SplitList(Environment.GetEnvironmentVariable(AllowedExecutablePathsVariable));
         if (allowedPaths.Length == 0)
         {
@@ -127,7 +287,7 @@ internal static class ToolAccessPolicy
             return true;
         }
 
-        error = $"Executable \"{fullPath}\" is denied by {AllowedExecutablePathsVariable}.";
+        error = $"{PolicyDeniedCode}: Executable \"{fullPath}\" is denied by {AllowedExecutablePathsVariable}.";
         return false;
     }
 

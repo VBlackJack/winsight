@@ -61,7 +61,7 @@ public static class WaitAnyTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return Serialize(AgentFailure.Repairable("missing_target", targetError, "target_resolution", "set_target"));
+                return Serialize(AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable("missing_target", targetError, "target_resolution", "set_target")));
             }
             if (conditions is null || conditions.Length is < 1 or > MaxBranches)
             {

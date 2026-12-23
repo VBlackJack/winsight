@@ -78,7 +78,7 @@ public static class VisualObservationTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return Serialize(OperationResult.Failure(targetError));
+                return Serialize(AgentFailure.TargetRefused(targetError));
             }
             VisualWaitOptions options = new(timeoutMs, pollMs, SsimThreshold: threshold, LocalSsimThreshold: localThreshold);
             (VisualWaitOptions capped, int? capMs) = Cap(options);
@@ -132,7 +132,7 @@ public static class VisualObservationTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return Serialize(OperationResult.Failure(targetError));
+                return Serialize(AgentFailure.TargetRefused(targetError));
             }
             VisualWaitOptions options = new(timeoutMs, pollMs, stableComparisons, threshold, localThreshold);
             (VisualWaitOptions capped, int? capMs) = Cap(options);
@@ -173,7 +173,7 @@ public static class VisualObservationTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                return Serialize(OperationResult.Failure(targetError));
+                return Serialize(AgentFailure.TargetRefused(targetError));
             }
             return Serialize(reader.Read(pid, windowTitle, region, language, scale));
         });

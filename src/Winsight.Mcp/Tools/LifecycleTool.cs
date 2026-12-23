@@ -24,7 +24,7 @@ namespace Winsight.Mcp.Tools;
 [McpServerToolType]
 public static class LifecycleTool
 {
-    [McpServerTool(Name = "launch_app", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [McpServerTool(Name = "launch_app", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Start an application and wait until its window is actually present before returning, " +
                  "so you never race a still-initializing UI. Automatically binds the launched process as the " +
                  "session target unless setAsTarget=false, so follow-up tools need no set_target call. " +
@@ -58,7 +58,7 @@ public static class LifecycleTool
             // Authorized first, so a dry run never previews a launch the real call would refuse.
             if (!ToolAccessPolicy.TryAuthorizeLaunch(path, out string policyError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(policyError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(policyError), JsonOptions.Default);
             }
             if (ToolAccessPolicy.GuardMutation("launch_app", new { path, arguments, workingDirectory }) is { } gated)
             {
@@ -111,18 +111,18 @@ public static class LifecycleTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return JsonSerializer.Serialize(OperationResult.Failure(targetError), JsonOptions.Default);
+                return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
             if (ToolAccessPolicy.GuardMutation("close_app", new { processId = pid, force, timeoutMs }) is { } gated)
             {
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
             OperationResult result = launcher.Close(pid, force, timeoutMs);
-            if (result.Success && target.ProcessId == pid)
+            if (result.Success)
             {
-                target.Clear();
+                target.Forget(pid);
             }
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });

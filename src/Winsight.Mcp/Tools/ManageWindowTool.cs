@@ -52,9 +52,9 @@ public static class ManageWindowTool
     {
         return ToolSafety.SafeInvoke(() =>
         {
-            if (!target.TryResolve(processId, out int pid, out string targetError))
+            if (!target.TryResolveForInput(processId, out int pid, out string targetError))
             {
-                return Serialize(OperationResult.Failure(targetError));
+                return Serialize(AgentFailure.TargetRefused(targetError));
             }
             if (!WindowActionParser.TryParse(action, out WindowAction parsed))
             {
