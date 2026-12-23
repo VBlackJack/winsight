@@ -199,11 +199,21 @@ public sealed class StepRunner
 
                 // A visual-change wait must compare against the screen before the
                 // action that precedes it, or a fast change happens before its reference.
+                // A window that does not answer gives no such picture: the action is not sent.
+                OperationResult? unpictured = null;
                 if (screenStep && !dryRun && i + 1 < steps.Count &&
                     Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
                 {
                     reference?.Dispose();
-                    reference = TryCaptureReference(steps[i + 1], defaultProcessId, cancellationToken);
+                    reference = null;
+                    try
+                    {
+                        reference = TryCaptureReference(steps[i + 1], defaultProcessId, cancellationToken);
+                    }
+                    catch (TargetNotRespondingException ex)
+                    {
+                        unpictured = ReferenceRefusal(step, ex);
+                    }
                 }
 
                 StepContext context = new(
@@ -216,7 +226,8 @@ public sealed class StepRunner
                 };
                 inProgress = i;
                 Notify(observer, listener => listener.Starting(i));
-                OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference, context);
+                OperationResult outcome =
+                    unpictured ?? ExecuteSafely(step, defaultProcessId, dryRun, reference, context);
                 inProgress = null;
                 if (context.Cut is { } cut && ReportCut(cut, outcome) is { } reported)
                 {
@@ -292,12 +303,22 @@ public sealed class StepRunner
         {
             return _waits.CaptureReference(processId, wait);
         }
-        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
+        catch (Exception ex) when (ex is not TargetNotRespondingException &&
+            !IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
         {
             // GDI+ fails with several exception types, none of which may cost the
             // journal. The wait captures its own reference when it runs.
             return null;
         }
+    }
+
+    private static OperationResult ReferenceRefusal(BatchStep step, TargetNotRespondingException exception)
+    {
+        ClassifiedFailure failure = FailureClassifier.Classify(exception);
+        return OperationResult.FailureWith(
+            $"{step.Action} step not sent: the wait_visual_change that follows needs a picture of the window " +
+            $"taken before it. {FailureClassifier.Describe(exception)}",
+            new { code = failure.Code, cause = failure.Cause });
     }
 
     /// <summary>The failure to report for a step the budget shortened, or null when that did not matter.</summary>

@@ -154,10 +154,13 @@ public static class VerifiedSceneTool
             }
             catch (TargetNotRespondingException)
             {
+                unanswered = true;
                 surfaceHint = TargetNotRespondingException.SceneHint;
             }
         }
 
+        // The text that was asked for is missing, so what this capture lacks proves nothing.
+        bool textUnread = includeOcr && unanswered;
         List<SceneElement> allElements = elements;
         (List<SceneElement> strictElements, bool strictCapped) = ApplyElementFilters(
             allElements, actionableOnly ? SceneActionability.IsActionable : null, filterText, maxResults);
@@ -166,8 +169,12 @@ public static class VerifiedSceneTool
             : (strictElements, strictCapped);
         elements = strictElements;
         bool truncatedByCap = strictCapped;
-        bool truncated = capture.Truncated || truncatedByCap;
-        string? truncationReason = capture.TruncationReason
+        bool truncated = capture.Truncated || textUnread || truncatedByCap;
+        string? walkReason = capture.TruncationReason
+            ?? (textUnread ? TraversalTruncationReasons.ComError : null);
+        // Stopped rather than FailedReads: two sides that are both FailedReads still count additions.
+        SceneGaps walkGaps = capture.Gaps | (textUnread ? SceneGaps.Stopped : SceneGaps.None);
+        string? truncationReason = walkReason
             ?? (truncatedByCap ? TraversalTruncationReasons.MaxResults : null);
 
         if (surfaceHint is null && capture.Windows.Count > 0 && uiaActionableCount <= 2)
@@ -193,7 +200,7 @@ public static class VerifiedSceneTool
             Elements = elements,
             Truncated = truncated,
             TruncationReason = truncationReason,
-            Gaps = capture.Gaps | CapGap(strictCapped),
+            Gaps = walkGaps | CapGap(strictCapped),
             Source = source,
             SurfaceHint = surfaceHint,
             MatchingProfiles = matching.Count > 0 ? matching : null,
@@ -203,9 +210,9 @@ public static class VerifiedSceneTool
         SceneCapture loose = strict with
         {
             Elements = looseElements,
-            Truncated = capture.Truncated || looseCapped,
-            TruncationReason = capture.TruncationReason ?? (looseCapped ? TraversalTruncationReasons.MaxResults : null),
-            Gaps = capture.Gaps | CapGap(looseCapped),
+            Truncated = capture.Truncated || textUnread || looseCapped,
+            TruncationReason = walkReason ?? (looseCapped ? TraversalTruncationReasons.MaxResults : null),
+            Gaps = walkGaps | CapGap(looseCapped),
         };
         return (strict, loose);
     }

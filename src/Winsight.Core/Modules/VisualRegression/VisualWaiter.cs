@@ -103,11 +103,19 @@ public sealed class VisualWaiter
 
     private readonly WindowCapture _capture;
     private readonly VisualDiffer _differ;
+    private readonly Func<CancellationToken, IWaitClock> _startClock;
 
     public VisualWaiter(WindowCapture capture, VisualDiffer differ)
+        : this(capture, differ, token => new StopwatchClock(token))
+    {
+    }
+
+    internal VisualWaiter(
+        WindowCapture capture, VisualDiffer differ, Func<CancellationToken, IWaitClock> startClock)
     {
         _capture = capture;
         _differ = differ;
+        _startClock = startClock;
     }
 
     /// <summary>
@@ -127,10 +135,10 @@ public sealed class VisualWaiter
             return OperationResult.Failure(invalid);
         }
         VisualDiffOptions diff = DiffOptions(options);
-        StopwatchClock clock = new(cancellationToken);
         using CapturedFrame? initial = reference is null
-            ? Grab(() => _capture.CaptureFrame(processId, windowTitle, region), options, clock, cancellationToken)
+            ? FirstFrame(processId, windowTitle, region, options, cancellationToken)
             : null;
+        IWaitClock clock = _startClock(cancellationToken);
         WindowRegion used = initial?.Region ?? region ?? new WindowRegion(0, 0, reference!.Width, reference.Height);
         return RunChange(
             reference ?? initial!.Bitmap,
@@ -155,9 +163,8 @@ public sealed class VisualWaiter
             return OperationResult.Failure(invalid);
         }
         VisualDiffOptions diff = DiffOptions(options);
-        StopwatchClock clock = new(cancellationToken);
-        using CapturedFrame first = Grab(
-            () => _capture.CaptureFrame(processId, windowTitle, region), options, clock, cancellationToken);
+        using CapturedFrame first = FirstFrame(processId, windowTitle, region, options, cancellationToken);
+        IWaitClock clock = _startClock(cancellationToken);
         return RunStable(
             first.Bitmap,
             () => _capture.CaptureFrame(processId, windowTitle, region).Detach(),
@@ -258,6 +265,19 @@ public sealed class VisualWaiter
             previous.Dispose();
         }
     }
+
+    // The first picture has its own time limit, so that taking it costs the wait nothing.
+    private CapturedFrame FirstFrame(
+        int processId,
+        string? windowTitle,
+        WindowRegion? region,
+        VisualWaitOptions options,
+        CancellationToken cancellationToken) =>
+        Grab(
+            () => _capture.CaptureFrame(processId, windowTitle, region),
+            options,
+            _startClock(cancellationToken),
+            cancellationToken);
 
     // A wait outlasts a busy window: it asks again for as long as the wait has time left.
     private static T Grab<T>(

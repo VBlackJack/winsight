@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Mcp.Tools;
 
@@ -29,7 +30,16 @@ internal static class ElementExpectation
         if (expect.Kind == ExpectationKinds.Exists) return CheckExists(services, processId, expect);
         if (expect.Locator is null)
         {
-            ElementState? pinned = actedElement is null ? null : services.Driver.ReadPinned(processId, actedElement);
+            ElementState? pinned;
+            try
+            {
+                pinned = actedElement is null ? null : services.Driver.ReadPinned(processId, actedElement);
+            }
+            catch (TargetNotRespondingException ex)
+            {
+                // The element may well be there: its window did not say.
+                return (false, new { code = TargetNotRespondingException.Code, message = ex.Message });
+            }
             return pinned is null ? (false, new { code = TargetGoneCode }) : (Holds(expect, pinned), pinned);
         }
         OperationResult read = services.ElementState.Read(processId, expect.Locator, expect.WindowTitle);
@@ -60,7 +70,18 @@ internal static class ElementExpectation
             OperationResult read = services.ElementState.Read(processId, expect.Locator!, expect.WindowTitle);
             return (read.Success, read.Success ? read.Data : read);
         }
-        object? state = count == 1 ? services.Driver.ReadPinned(processId, scene.Elements[0]) : null;
+        object? state = null;
+        if (count == 1)
+        {
+            try
+            {
+                state = services.Driver.ReadPinned(processId, scene.Elements[0]);
+            }
+            catch (TargetNotRespondingException)
+            {
+                // The element was found; only its state stays unknown.
+            }
+        }
         return (true, state ?? new { count, scene.Truncated });
     }
 

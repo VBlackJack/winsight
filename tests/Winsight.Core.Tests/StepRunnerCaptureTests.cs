@@ -16,6 +16,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 using Xunit;
 
 namespace Winsight.Core.Tests;
@@ -122,6 +123,41 @@ public sealed class StepRunnerCaptureTests
 
         Run(null, step, dryRun: true).Error.Should().StartWith("screenshot step: region");
     }
+
+    [Fact]
+    public void A_step_before_a_visual_wait_is_not_sent_when_its_window_cannot_be_pictured()
+    {
+        _waits.Reference = () => throw new TargetNotRespondingException(Handle, ProcessId, "it cannot be captured");
+
+        StepResult result = RunBeforeVisualWait().Steps[^1];
+
+        result.Error.Should().Contain("not sent").And.Contain("target_not_responding:");
+        Data(result).GetProperty("code").GetString().Should().Be("target_not_responding");
+        _waits.Calls.Should().NotContain("hover_point");
+    }
+
+    [Fact]
+    public void A_picture_that_cannot_be_taken_keeps_the_journal_of_the_steps_before_it()
+    {
+        _waits.Reference = () => throw new TargetNotRespondingException(Handle, ProcessId, "it cannot be captured");
+
+        BatchResult batch = RunBeforeVisualWait();
+
+        batch.Steps.Select(step => step.Success).Should().Equal(true, false);
+        batch.FailedAtIndex.Should().Be(1);
+        _waits.Calls.Should().Equal("wait");
+    }
+
+    // A wait, then an action whose effect a visual wait is to observe.
+    private BatchResult RunBeforeVisualWait() =>
+        FakeStepWaits.Runner(_waits).Run(
+            [
+                new BatchStep("wait", ProcessId: ProcessId, AutomationId: "a", Condition: "exists"),
+                new BatchStep("hover_point", ProcessId: ProcessId, X: 10, Y: 10),
+                new BatchStep("wait_visual_change", ProcessId: ProcessId),
+            ],
+            defaultProcessId: null, stopOnError: true,
+            cancellationToken: TestContext.Current.CancellationToken);
 
     private static BatchStep Point(string action, string captureId) => new(
         action, ProcessId: ProcessId, X: 100, Y: 50, Delta: action == "scroll_point" ? 1 : null,

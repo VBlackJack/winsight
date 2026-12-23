@@ -163,6 +163,33 @@ public sealed partial class WindowCaptureProbeTests
     }
 
     [Fact]
+    public void A_slow_first_capture_takes_no_time_away_from_a_stability_wait()
+    {
+        const int Timeout = 1000;
+        const int Poll = 100;
+        long now = 0;
+        int prints = 0;
+        WindowCapture capture = new(
+            (_, _) => true,
+            (Graphics _, IntPtr _, out int win32Error) =>
+            {
+                now += prints++ == 0 ? Timeout - 1 : 0;
+                win32Error = 0;
+                return true;
+            },
+            _ => Bounds,
+            (_, _) => new IntPtr(Handle));
+        VisualWaiter waiter = new(
+            capture, new VisualDiffer(), _ => new SharedTimeClock(() => now, ms => now += ms));
+
+        OperationResult result = waiter.WaitForStable(
+            ProcessId, null, null, new VisualWaitOptions(TimeoutMs: Timeout, PollMs: Poll, StableComparisons: 3),
+            TestContext.Current.CancellationToken);
+
+        result.Success.Should().BeTrue(result.Error);
+    }
+
+    [Fact]
     public void Print_window_is_called_in_exactly_one_place()
     {
         string source = Path.Combine(RepositoryRoot(), "src");
@@ -207,6 +234,16 @@ public sealed partial class WindowCaptureProbeTests
             }
         }
         throw new DirectoryNotFoundException($"{SolutionFile} was not found above {AppContext.BaseDirectory}.");
+    }
+
+    /// <summary>A clock started now over a time that the test moves.</summary>
+    private sealed class SharedTimeClock(Func<long> now, Action<int> sleep) : IWaitClock
+    {
+        private readonly long _start = now();
+
+        public long ElapsedMs => now() - _start;
+
+        public void Sleep(int milliseconds) => sleep(milliseconds);
     }
 
     private sealed class ScriptedClock : IWaitClock

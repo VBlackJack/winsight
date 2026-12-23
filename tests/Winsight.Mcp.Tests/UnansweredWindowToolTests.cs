@@ -22,12 +22,13 @@ using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.Ocr;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Mcp.Tools;
+using Windows.Media.Ocr;
 using Xunit;
 
 namespace Winsight.Mcp.Tests;
 
 /// <summary>A picture that cannot be taken costs neither the other conditions, the scene, nor the journal.</summary>
-[SupportedOSPlatform("windows")]
+[SupportedOSPlatform("windows10.0.10240.0")]
 public sealed class UnansweredWindowToolTests : IDisposable
 {
     private const long Handle = 0x42;
@@ -40,6 +41,9 @@ public sealed class UnansweredWindowToolTests : IDisposable
 
     /// <summary>How many probes the window answers before it stops.</summary>
     private int _answers;
+
+    /// <summary>Called on each probe.</summary>
+    private Action _onProbe = () => { };
 
     public UnansweredWindowToolTests()
     {
@@ -64,11 +68,65 @@ public sealed class UnansweredWindowToolTests : IDisposable
     [Fact]
     public async Task Another_branch_wins_while_the_text_of_a_window_cannot_be_read()
     {
+        SkipWithoutOcr();
+
         JsonElement result = await WaitAny(
             new WaitAnyBranch("ocr_contains", ExpectedText: "Saved"),
             new WaitAnyBranch("window_closed", WindowTitle: Absent));
 
         result.GetProperty("data").GetProperty("matchedIndex").GetInt32().Should().Be(1, result.ToString());
+        _probes.Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task A_window_that_did_not_answer_is_asked_once_per_pass()
+    {
+        const int Baselines = 3;
+        _answers = Baselines;
+
+        JsonElement result = await WaitAny(
+            new WaitAnyBranch("visual_change"), new WaitAnyBranch("visual_change"),
+            new WaitAnyBranch("visual_change"), new WaitAnyBranch("window_closed", WindowTitle: Absent));
+
+        result.GetProperty("data").GetProperty("matchedIndex").GetInt32().Should().Be(3, result.ToString());
+        _probes.Should().Be(Baselines + 1);
+    }
+
+    [Fact]
+    public async Task Each_window_filter_that_did_not_answer_is_asked_in_its_own_right()
+    {
+        const int Baselines = 2;
+        _answers = Baselines;
+
+        await WaitAny(
+            new WaitAnyBranch("visual_change", WindowTitle: "first"),
+            new WaitAnyBranch("visual_change", WindowTitle: "second"),
+            new WaitAnyBranch("window_closed", WindowTitle: Absent));
+
+        _probes.Should().Be(Baselines * 2);
+    }
+
+    [Fact]
+    public async Task A_cancelled_wait_asks_no_further_branch()
+    {
+        const int Baselines = 2;
+        _answers = Baselines;
+        using CancellationTokenSource cancellation = new();
+        _onProbe = () =>
+        {
+            if (_probes > Baselines) cancellation.Cancel();
+        };
+
+        Func<Task> wait = () => WaitAnyTool.WaitAny(
+            new SceneStore(Services()), new SessionTarget(),
+            [
+                new WaitAnyBranch("visual_change", WindowTitle: "first"),
+                new WaitAnyBranch("visual_change", WindowTitle: "second"),
+            ],
+            timeoutMs: WaitMs, processId: Environment.ProcessId, cancellationToken: cancellation.Token);
+
+        await wait.Should().ThrowAsync<OperationCanceledException>();
+        _probes.Should().Be(Baselines + 1);
     }
 
     [Fact]
@@ -111,13 +169,100 @@ public sealed class UnansweredWindowToolTests : IDisposable
     [Fact]
     public void A_window_that_stops_answering_at_ocr_keeps_its_scene_and_says_so()
     {
-        Assert.SkipWhen(VisualTextReader.AvailableLanguages().Count == 0, "No Windows OCR component.");
+        SkipWithoutOcr();
 
         SceneCapture enriched = VerifiedSceneTool.EnrichCapture(
             Services(), Environment.ProcessId, null, Scene(), includeOcr: true);
 
         enriched.Elements.Should().ContainSingle();
         enriched.SurfaceHint.Should().Be(TargetNotRespondingException.SceneHint);
+    }
+
+    [Fact]
+    public void A_scene_whose_text_was_refused_shows_no_change_against_one_that_read_it()
+    {
+        SkipWithoutOcr();
+
+        SceneCapture unread = VerifiedSceneTool.EnrichCapture(
+            Services(), Environment.ProcessId, null, Scene(), includeOcr: true);
+
+        ShouldProveNothingAgainstReadText(unread);
+    }
+
+    [Fact]
+    public void A_scene_whose_text_was_not_asked_of_a_silent_window_shows_no_change_either()
+    {
+        SceneCapture silent = Scene() with { SurfaceHint = TargetNotRespondingException.SceneHint };
+
+        SceneCapture unread = VerifiedSceneTool.EnrichCapture(
+            Services(), Environment.ProcessId, null, silent, includeOcr: true);
+
+        ShouldProveNothingAgainstReadText(unread);
+    }
+
+    [Fact]
+    public void The_loose_capture_of_an_unread_scene_is_incomplete_too()
+    {
+        SceneCapture silent = Scene() with { SurfaceHint = TargetNotRespondingException.SceneHint };
+
+        SceneCapture loose = VerifiedSceneTool.EnrichCaptureWithBaseline(
+            Services(), Environment.ProcessId, null, silent, actionableOnly: true, includeOcr: true).Loose;
+
+        loose.Truncated.Should().BeTrue();
+        loose.TruncationReason.Should().Be(TraversalTruncationReasons.ComError);
+        loose.Gaps.Should().HaveFlag(SceneGaps.Stopped);
+    }
+
+    [Fact]
+    public void An_acted_element_of_a_silent_window_is_not_reported_as_gone()
+    {
+        (bool passed, object? evidence) = CheckPinned(new SceneExpectation("value", Expected: "done"));
+
+        passed.Should().BeFalse();
+        JsonSerializer.SerializeToElement(evidence).GetProperty("code").GetString()
+            .Should().Be("target_not_responding");
+    }
+
+    [Fact]
+    public void An_element_found_in_a_window_that_then_falls_silent_still_exists()
+    {
+        (bool passed, object? evidence) = CheckPinned(
+            new SceneExpectation("exists", Locator: new ElementLocator(Name: "Save")));
+
+        passed.Should().BeTrue();
+        JsonSerializer.SerializeToElement(evidence).GetProperty("count").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public void Observe_says_why_it_has_no_screenshot()
+    {
+        JsonElement data = GuardrailScope.Parse(AgentExperienceTool.Observe(
+            new WindowDiscovery(), new AffordanceScanner(), Capture(), new SessionTarget(), new SessionMemory(),
+            includeScreenshot: true, processId: Environment.ProcessId)).GetProperty("data");
+
+        data.TryGetProperty("screenshot", out _).Should().BeFalse();
+        data.GetProperty("screenshotError").GetString().Should().StartWith("target_not_responding:");
+    }
+
+    [Fact]
+    public void A_complete_scan_adds_no_truncation_field()
+    {
+        JsonElement data = GuardrailScope.Parse(AgentExperienceTool.PlanSteps(
+            new AffordanceScanner(), new SessionTarget(), new SessionMemory(), "save",
+            processId: Environment.ProcessId)).GetProperty("data");
+
+        data.TryGetProperty("truncated", out _).Should().BeFalse();
+        data.TryGetProperty("truncationReason", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_cut_scan_says_that_it_was_cut_and_why()
+    {
+        AgentExperienceTool.UiScan scan = AgentExperienceTool.UiScan.Of(
+            [], truncated: true, TraversalTruncationReasons.ComError);
+
+        scan.Truncated.Should().BeTrue();
+        scan.TruncationReason.Should().Be(TraversalTruncationReasons.ComError);
     }
 
     [Fact]
@@ -133,9 +278,41 @@ public sealed class UnansweredWindowToolTests : IDisposable
     [Fact]
     public void Act_and_observe_has_no_screenshot_error_field_when_nothing_failed()
     {
-        JsonElement data = ActAndObserve(includeScreenshot: false).GetProperty("data");
+        _answers = int.MaxValue;
+        _scope.Set(ScreenshotOutput.OutputDirectoryVariable, _scope.Directory);
 
+        JsonElement data = ActAndObserve(includeScreenshot: true).GetProperty("data");
+
+        data.GetProperty("screenshot").GetProperty("path").GetString().Should().StartWith(_scope.Directory);
         data.TryGetProperty("screenshotError", out _).Should().BeFalse();
+    }
+
+    private static void SkipWithoutOcr() => Assert.SkipWhen(
+        OcrEngine.TryCreateFromUserProfileLanguages() is null, "No Windows OCR component.");
+
+    // The other side holds the same elements and one text target, as a read that succeeded would.
+    private static void ShouldProveNothingAgainstReadText(SceneCapture unread)
+    {
+        SceneCapture read = Scene() with
+        {
+            Elements = [.. Scene().Elements, TruthDriver.Element("t1", "ocr_text", "Saved", "ocr")],
+        };
+
+        unread.Truncated.Should().BeTrue();
+        unread.TruncationReason.Should().Be(TraversalTruncationReasons.ComError);
+        unread.Gaps.Should().HaveFlag(SceneGaps.Stopped);
+        VerifiedSceneTool.ComputeDiff(unread, read).HasChanges.Should().BeFalse();
+        VerifiedSceneTool.ComputeDiff(read, unread).HasChanges.Should().BeFalse();
+    }
+
+    private static (bool Passed, object? Evidence) CheckPinned(SceneExpectation expect)
+    {
+        TruthHarness harness = new();
+        SceneStore.Entry entry = harness.Observe();
+        harness.Driver.Pinned = _ =>
+            throw new TargetNotRespondingException(Handle, Environment.ProcessId, "its content cannot be read");
+        return ElementExpectation.Check(
+            harness.Store.Services, Environment.ProcessId, expect, entry.Capture.Elements[0], entry.Capture);
     }
 
     private JsonElement ActAndObserve(bool includeScreenshot) =>
@@ -151,7 +328,12 @@ public sealed class UnansweredWindowToolTests : IDisposable
             processId: Environment.ProcessId, cancellationToken: TestContext.Current.CancellationToken));
 
     private WindowCapture Capture() => new(
-        (_, _) => ++_probes <= _answers,
+        (_, _) =>
+        {
+            bool answers = ++_probes <= _answers;
+            _onProbe();
+            return answers;
+        },
         (Graphics _, IntPtr _, out int win32Error) =>
         {
             win32Error = 0;

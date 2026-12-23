@@ -108,10 +108,13 @@ public static class WaitAnyTool
                 do
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    // The window filters whose window did not answer during this pass.
+                    HashSet<string> silent = new(StringComparer.OrdinalIgnoreCase);
                     for (int i = 0; i < conditions.Length; i++)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         (bool matched, object? evidence, bool complete) = EvaluateBranch(
-                            store.Services, pid, conditions[i], visualBaselines.GetValueOrDefault(i));
+                            store.Services, pid, conditions[i], visualBaselines.GetValueOrDefault(i), silent);
                         if (complete)
                         {
                             unwalked.Remove(i);
@@ -196,8 +199,15 @@ public static class WaitAnyTool
         SceneServices services,
         int pid,
         WaitAnyBranch branch,
-        CapturedFrame? visualBaseline)
+        CapturedFrame? visualBaseline,
+        HashSet<string> silent)
     {
+        // A window that did not answer is not asked again before the next pass.
+        string filter = branch.WindowTitle ?? string.Empty;
+        if (branch.Kind is "ocr_contains" or "visual_change" && silent.Contains(filter))
+        {
+            return (false, null, true);
+        }
         switch (branch.Kind)
         {
             case "element_exists":
@@ -240,6 +250,7 @@ public static class WaitAnyTool
                     catch (TargetNotRespondingException)
                     {
                         // No picture of this window on this poll; another branch can still win.
+                        silent.Add(filter);
                         return (false, null, true);
                     }
                     if (!ocr.Success || ocr.Data is not VisualTextResult text) return (false, null, true);
@@ -256,6 +267,7 @@ public static class WaitAnyTool
                     }
                     catch (TargetNotRespondingException)
                     {
+                        silent.Add(filter);
                         return (false, null, true);
                     }
                 }
