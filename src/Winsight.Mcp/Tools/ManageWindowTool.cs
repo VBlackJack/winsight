@@ -87,28 +87,41 @@ public static class ManageWindowTool
             {
                 return Serialize(gated);
             }
-            OperationResult applied = manager.Apply(pid, parsed, x, y, width, height, windowTitle, windowHandle);
-            return Serialize(CheckShown(manager, pid, parsed, applied));
+            OperationResult applied = manager.Apply(
+                pid, parsed, x, y, width, height, windowTitle, windowHandle, out long? picked);
+            return Serialize(CheckShown(manager, pid, parsed, applied, picked));
         });
     }
 
     // Showing a packaged application tells what its frame holds: a denied one is put away again.
+    // A failed action can have restored the window before it failed.
     internal static OperationResult CheckShown(
-        WindowManager manager, int processId, WindowAction action, OperationResult applied)
+        WindowManager manager, int processId, WindowAction action, OperationResult applied,
+        long? pickedHandle = null)
     {
         // Every action but minimize leaves the window on screen.
         if (action == WindowAction.Minimize ||
-            applied.Data is not WindowStateResult shown ||
-            ToolAccessPolicy.RaisedWindowRefusal(processId, shown.WindowHandle) is not { } refused)
+            ShownWindow(manager, applied, pickedHandle) is not { } shown ||
+            ToolAccessPolicy.RaisedWindowRefusal(processId, shown) is not { } refused)
         {
             return applied;
         }
         if (AgentFailure.OwnerRefusalCode(refused.Error!) is null)
         {
-            return ToolAccessPolicy.FrameUnreadAfterAction(action.ToString(), shown.WindowHandle);
+            return applied.Success ? ToolAccessPolicy.FrameUnreadAfterAction(action.ToString(), shown) : applied;
         }
-        MinimizeWindow(manager, processId, shown.WindowHandle);
+        MinimizeWindow(manager, processId, shown);
         return refused;
+    }
+
+    // Nothing is read, nor waited for, about a failed action whose window is still put away.
+    private static long? ShownWindow(WindowManager manager, OperationResult applied, long? pickedHandle)
+    {
+        if (applied.Data is WindowStateResult state)
+        {
+            return state.WindowHandle;
+        }
+        return !applied.Success && pickedHandle is { } picked && manager.IsOnScreen(picked) ? picked : null;
     }
 
     private static string Serialize(OperationResult result) =>

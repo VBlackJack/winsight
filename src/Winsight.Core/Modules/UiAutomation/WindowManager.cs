@@ -133,8 +133,25 @@ public sealed class WindowManager
         int? width = null,
         int? height = null,
         string? windowTitle = null,
-        long? windowHandle = null)
+        long? windowHandle = null) =>
+        Apply(processId, action, x, y, width, height, windowTitle, windowHandle, out _);
+
+    /// <summary>
+    /// The same, telling which window was picked whatever the outcome: a failed action may
+    /// already have restored it. Null when no window was picked.
+    /// </summary>
+    public OperationResult Apply(
+        int processId,
+        WindowAction action,
+        int? x,
+        int? y,
+        int? width,
+        int? height,
+        string? windowTitle,
+        long? windowHandle,
+        out long? pickedHandle)
     {
+        pickedHandle = null;
         string? invalid = WindowActionParser.ValidateArguments(action, x, y, width, height);
         if (invalid is not null)
         {
@@ -146,6 +163,7 @@ public sealed class WindowManager
         {
             return refused;
         }
+        pickedHandle = handle.ToInt64();
         if (action == WindowAction.Activate)
         {
             return Activate(processId, handle, title, windowHandle);
@@ -212,6 +230,10 @@ public sealed class WindowManager
             rect.Bottom - rect.Top,
             settled));
     }
+
+    /// <summary>Whether the window still exists and is not minimized.</summary>
+    public bool IsOnScreen(long windowHandle) =>
+        _surface.Read(new IntPtr(windowHandle)) is { } shown && shown.State != StateMinimized;
 
     private (IntPtr Handle, string Title, OperationResult? Refused) Pick(
         int processId, string? windowTitle, long? windowHandle)
