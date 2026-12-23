@@ -107,10 +107,14 @@ cadre ; elle est donc jugée une fois la fenêtre ramenée à l'écran :
 refusée. Quand ce que montre le cadre reste illisible au bout de 1 s, la réponse
 est `frame_content_unknown:` (réessayable) : rien n'a été envoyé, sauf par
 [`manage_window`](#manage_window), dont l'action est déjà appliquée.
-`click_element`, le clic de `click_and_wait` et l'étape `click` de `run_steps`
-et `replay_steps` posent la question avant leur appel Invoke ou Toggle, sans
-ramener la fenêtre à l'écran : sur une application empaquetée réduite, ils
-répondent donc `frame_content_unknown` ; restaurez-la d'abord. La liste
+`click_element`, le clic de `click_and_wait` et l'étape `click` de `run_steps`,
+`replay_steps` et `act_and_observe` posent la question avant leur appel Invoke
+ou Toggle, sans ramener la fenêtre à l'écran. Sur une application empaquetée
+réduite, un bouton du cadre lui-même répond donc `frame_content_unknown`, et un
+élément de l'application est introuvable : restaurez d'abord la fenêtre.
+`act_verified` et `run_verified_steps` avec `backgroundOnly=true` posent aussi
+la question avant leur appel de pattern, sans ramener la fenêtre à l'écran
+(`scroll_into_view` excepté). La liste
 couvre aussi :
 
 - les processus démarrés par un processus fermé avec `force=true` : la fermeture
@@ -2933,7 +2937,7 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `capture_point_unowned` | `click_point`, `hover_point`, `scroll_point` avec un `captureId` du bureau | Le pixel est uni, vide ou sur la fenêtre d'un autre processus. Voir [`click_point`](#click_point). Rien n'est envoyé. |
 | `background_unsupported` | `click_element`, `type_text`, `select_item`, `act_verified`, `run_verified_steps` avec `backgroundOnly` | Aucun pattern UI Automation ne peut le faire. Non réessayable. Rappeler sans `backgroundOnly`. |
 | `shared_host_process` | `close_app` | Le processus affiche les fenêtres d'autres applications : en fermer une avec `windowHandle`. |
-| `frame_content_unknown` | Outils de saisie, `manage_window`, `close_app`, `act_verified` | Avec une liste de refus, l'application montrée par une fenêtre de l'hôte de cadres est illisible. Observer, puis réessayer. |
+| `frame_content_unknown` | Outils de saisie, `manage_window`, `close_app`, `act_verified` | Avec une liste de refus, l'application montrée par une fenêtre de l'hôte de cadres est illisible. Restaurer la fenêtre si elle est réduite, observer, puis réessayer. |
 | `target_process_replaced` | Outils qui utilisent la cible de session | Son processus s'est terminé et l'identifiant appartient à un autre. Appeler `set_target`. |
 | `window_not_found` / `window_not_in_process` | `manage_window`, `close_app` avec `windowHandle` | Le handle n'est pas une fenêtre de premier niveau visible, ou appartient à `data.ownerProcessId`. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` capture le rectangle du bureau composé par DWM aux bornes de la fenêtre cible (incluant popups, menus et info-bulles flottants avec coordonnées relatives à la fenêtre); refusé si la fenêtre n'est pas visible ou est recouverte par un autre processus sauf avec `allowOccluded=true`. `ScreenshotResult.captureSource` indique le mode utilisé. Seul le cadre étendu DWM est copié (les bandes de bordure de redimensionnement restent transparentes; l'image garde la taille du rectangle de la fenêtre), avec repli sur le rectangle complet quand le cadre est indisponible. |

@@ -98,9 +98,13 @@ again then, and send no input to a denied one. When what the frame shows cannot
 be read within 1 s, the answer is `frame_content_unknown:` (retryable): nothing
 was sent, except by [`manage_window`](#manage_window), whose action was already
 applied. `click_element`, the click of `click_and_wait` and the `click` step of
-`run_steps` and `replay_steps` ask before their Invoke or Toggle call and do not
-bring the window forward, so on a minimized packaged application they answer
-`frame_content_unknown`: restore it first. The list also covers:
+`run_steps`, `replay_steps` and `act_and_observe` ask before their Invoke or
+Toggle call and do not bring the window forward. On a minimized packaged
+application, a button of the frame itself therefore answers
+`frame_content_unknown`, and an element of the application is not found:
+restore the window first. `act_verified` and `run_verified_steps` with
+`backgroundOnly=true` also ask before their pattern call without bringing the
+window forward (`scroll_into_view` excepted). The list also covers:
 
 - the processes started by a process that is closed with `force=true`: the close
   is refused when one of them is denied, or when they cannot be listed (the
@@ -2744,7 +2748,7 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `capture_point_unowned` | `click_point`, `hover_point`, `scroll_point` with a desktop `captureId` | The pixel is flat, empty or on a window of another process. See [`click_point`](#click_point). Nothing is sent. |
 | `background_unsupported` | `click_element`, `type_text`, `select_item`, `act_verified`, `run_verified_steps` with `backgroundOnly` | No UI Automation pattern can do it. Not retryable. Call again without `backgroundOnly`. |
 | `shared_host_process` | `close_app` | The process shows windows of other applications: close one with `windowHandle`. |
-| `frame_content_unknown` | Input tools, `manage_window`, `close_app`, `act_verified` | With a deny list set, the application shown by a frame host window could not be read. Observe, then retry. |
+| `frame_content_unknown` | Input tools, `manage_window`, `close_app`, `act_verified` | With a deny list set, the application shown by a frame host window could not be read. Restore the window if it is minimized, observe, then retry. |
 | `target_process_replaced` | Tools using the session target | Its process ended and the id belongs to another one. Call `set_target`. |
 | `window_not_found` / `window_not_in_process` | `manage_window`, `close_app` with `windowHandle` | The handle is not a visible top-level window, or belongs to `data.ownerProcessId`. |
 | `captureSource` / `allowOccluded` | `capture_screenshot`, `capture_scene`, `observe` | `captureSource="screen"` captures the DWM-composited desktop rectangle of the target window bounds (showing floating popups, menus, and tooltips while preserving window-relative coordinates); refused when not visible or occluded by another process unless `allowOccluded=true`. `ScreenshotResult.captureSource` reports the mode used. Only the DWM extended frame is copied (resize-border strips stay transparent; the image keeps the window-rectangle size), falling back to the full rectangle when the frame is unavailable. |
