@@ -53,7 +53,8 @@ public sealed partial class ActionInvoker
         bool allowOutOfWindow = false,
         WindowIdentity? expectedWindow = null,
         bool focusWindow = false,
-        int? settleMs = null)
+        int? settleMs = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (PointerDispatch.ValidateSettle(settleMs) is { } settleError)
         {
@@ -67,7 +68,7 @@ public sealed partial class ActionInvoker
         lock (DesktopInputGate)
         {
             return PointActionCore(
-                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, expectedWindow, focusWindow,
+                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, expectedWindow, focusWindow, raisedCheck,
                 (point, revalidate) => PointerDispatch.Click(point, style, settleMs, revalidate, integrity: integrity));
         }
     }
@@ -89,7 +90,8 @@ public sealed partial class ActionInvoker
         bool allowOutOfWindow = false,
         bool focusWindow = false,
         int? settleMs = null,
-        WindowIdentity? expectedWindow = null)
+        WindowIdentity? expectedWindow = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if ((PointerDispatch.ValidateScroll(notches) ?? PointerDispatch.ValidateSettle(settleMs)) is { } invalid)
         {
@@ -103,7 +105,7 @@ public sealed partial class ActionInvoker
         lock (DesktopInputGate)
         {
             return PointActionCore(
-                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, expectedWindow, focusWindow,
+                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, expectedWindow, focusWindow, raisedCheck,
                 (point, revalidate) => PointerDispatch.Scroll(point, notches, horizontal, settleMs, revalidate, integrity: integrity));
         }
     }
@@ -123,7 +125,8 @@ public sealed partial class ActionInvoker
         bool allowOutOfWindow = false,
         bool focusWindow = false,
         int? settleMs = null,
-        WindowIdentity? expectedWindow = null)
+        WindowIdentity? expectedWindow = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if ((PointerDispatch.ValidateHold(holdMs) ?? PointerDispatch.ValidateSettle(settleMs)) is { } invalid)
         {
@@ -137,7 +140,7 @@ public sealed partial class ActionInvoker
         lock (DesktopInputGate)
         {
             return PointActionCore(
-                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, expectedWindow, focusWindow,
+                processId, x, y, windowTitle, windowRelative, allowOutOfWindow, expectedWindow, focusWindow, raisedCheck,
                 (point, revalidate) => PointerDispatch.Hover(point, holdMs, settleMs, revalidate, integrity: integrity));
         }
     }
@@ -203,10 +206,11 @@ public sealed partial class ActionInvoker
         }
     }
 
-    private static OperationResult PointActionCore(
+    private OperationResult PointActionCore(
         int processId, int x, int y, string? windowTitle,
         bool windowRelative, bool allowOutOfWindow, WindowIdentity? expectedWindow,
-        bool focusWindow, Func<System.Drawing.Point, Func<string?>, OperationResult?> dispatch)
+        bool focusWindow, RaisedWindowCheck? raisedCheck,
+        Func<System.Drawing.Point, Func<string?>, OperationResult?> dispatch)
     {
         if (expectedWindow is not null && expectedWindow.ProcessId != processId)
         {
@@ -219,11 +223,15 @@ public sealed partial class ActionInvoker
         }
         if (focusWindow)
         {
-            WindowFocusResult focus = WindowFocus.FocusWindow(
+            WindowFocusResult focus = FocusHandle(
                 new IntPtr(window.Handle), windowTitle ?? string.Empty, processId);
             if (!focus.Success)
             {
                 return focus.ToOperationResult();
+            }
+            if (raisedCheck?.Invoke(processId, window.Handle) is { } refused)
+            {
+                return refused;
             }
             // Raising a minimized or covered window can move it: resolve its frame again.
             if (expectedWindow is null)
@@ -330,7 +338,8 @@ public sealed partial class ActionInvoker
         string? windowTitle = null,
         bool windowRelative = true,
         bool allowOutOfWindow = false,
-        Func<int, string?>? recipientRefusal = null)
+        Func<int, string?>? recipientRefusal = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
@@ -352,7 +361,7 @@ public sealed partial class ActionInvoker
             using UIA3Automation automation = UiaClient.Create();
             // A drag is physical input: raise the target window first, so a
             // window left on top of it does not swallow the press.
-            if (FocusDragSource(automation, processId, source, windowTitle) is { } focusFailure)
+            if (FocusDragSource(automation, processId, source, windowTitle, raisedCheck) is { } focusFailure)
             {
                 return focusFailure;
             }
@@ -509,13 +518,14 @@ public sealed partial class ActionInvoker
 
     // An element source names its window; raising the process's topmost window
     // instead could raise a dialog that covers it.
-    private static OperationResult? FocusDragSource(
-        UIA3Automation automation, int processId, DragEndpoint source, string? windowTitle)
+    private OperationResult? FocusDragSource(
+        UIA3Automation automation, int processId, DragEndpoint source, string? windowTitle,
+        RaisedWindowCheck? raisedCheck)
     {
         WindowFocusResult focus;
         if (source.IsPoint)
         {
-            focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
+            focus = FocusProcess(processId, windowTitle);
         }
         else
         {
@@ -527,10 +537,12 @@ public sealed partial class ActionInvoker
             IntPtr host = new(ElementPointer.HostRoot(automation, search.Element!));
             // A menu or tooltip cannot take the foreground: raise the window behind it.
             focus = host == IntPtr.Zero || NativeWindowEnumerator.IsTransient(host)
-                ? WindowFocus.FocusProcessWindow(processId, windowTitle)
-                : WindowFocus.FocusWindow(host, search.Match!.Candidate.WindowTitle, processId);
+                ? FocusProcess(processId, windowTitle)
+                : FocusHandle(host, search.Match!.Candidate.WindowTitle, processId);
         }
-        return focus.Success ? null : focus.ToOperationResult();
+        return focus.Success
+            ? raisedCheck?.Invoke(processId, focus.WindowHandle.ToInt64())
+            : focus.ToOperationResult();
     }
 
     private const uint AncestorRoot = 2;

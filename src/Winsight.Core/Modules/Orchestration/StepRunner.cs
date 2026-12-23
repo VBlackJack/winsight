@@ -116,6 +116,20 @@ public sealed class StepRunner
         bool dryRun,
         bool stopOnForegroundChange,
         IStepObserver? observer,
+        CancellationToken cancellationToken) =>
+        Run(steps, defaultProcessId, stopOnError, maxDurationMs, dryRun, stopOnForegroundChange,
+            observer, guard: null, cancellationToken);
+
+    /// <summary>The same run, asking <paramref name="guard"/> what each step may do.</summary>
+    public BatchResult Run(
+        IReadOnlyList<BatchStep> steps,
+        int? defaultProcessId,
+        bool stopOnError,
+        int? maxDurationMs,
+        bool dryRun,
+        bool stopOnForegroundChange,
+        IStepObserver? observer,
+        BatchGuard? guard,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(steps);
@@ -157,6 +171,15 @@ public sealed class StepRunner
                 }
 
                 bool screenStep = IsScreenAction(Normalize(step.Action));
+                if ((step.ProcessId ?? defaultProcessId) is int guarded &&
+                    guard?.Authorize(guarded, screenStep) is { } denied)
+                {
+                    results.Add(new StepResult(
+                        i, step.Action ?? string.Empty, step.Label, false, denied.Error, denied.Data));
+                    failedAtIndex ??= i;
+                    break;
+                }
+
                 if (guardForeground && screenStep)
                 {
                     ForegroundSample current = _foreground.Read();
@@ -185,7 +208,10 @@ public sealed class StepRunner
                     maxDurationMs is int limit
                         ? (int)Math.Max(1, limit - stopwatch.ElapsedMilliseconds)
                         : null,
-                    cancellationToken);
+                    cancellationToken)
+                {
+                    Raised = guard?.Raised,
+                };
                 inProgress = i;
                 Notify(observer, listener => listener.Starting(i));
                 OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference, context);
@@ -393,12 +419,12 @@ public sealed class StepRunner
         return action switch
         {
             "click" => Click(step, pid),
-            "click_point" => ClickPoint(step, pid, captured),
-            "scroll_point" => ScrollPoint(step, pid, captured),
+            "click_point" => ClickPoint(step, pid, captured, context.Raised),
+            "scroll_point" => ScrollPoint(step, pid, captured, context.Raised),
             "hover_point" => HoverPoint(step, pid, context, captured),
             "type" => Type(step, pid),
-            "type_keys" => TypeKeys(step, pid),
-            "key_chord" => KeyChord(step, pid),
+            "type_keys" => TypeKeys(step, pid, context.Raised),
+            "key_chord" => KeyChord(step, pid, context.Raised),
             "select" => Select(step, pid),
             "hover" => Hover(step, pid, context),
             "wait" => Wait(step, pid, context),
@@ -527,12 +553,13 @@ public sealed class StepRunner
         return PointerDispatch.ValidateScroll(delta) is { } deltaError ? OperationResult.Failure(deltaError) : null;
     }
 
-    private OperationResult ScrollPoint(BatchStep step, int processId, WindowIdentity? captured)
+    private OperationResult ScrollPoint(
+        BatchStep step, int processId, WindowIdentity? captured, RaisedWindowCheck? raised)
     {
         TryCoordinateSpace(step.CoordinateSpace, out bool windowRelative, out _);
         return _invoker.ScrollPoint(
             processId, step.X!.Value, step.Y!.Value, step.Delta!.Value, step.Horizontal ?? false, step.WindowTitle,
-            windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs, captured);
+            windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs, captured, raised);
     }
 
     private static VisualWaitOptions FitToBudget(VisualWaitOptions options, StepContext context) =>
@@ -548,7 +575,7 @@ public sealed class StepRunner
             step = step with { HoldMs = granted };
         }
         TryCoordinateSpace(step.CoordinateSpace, out bool windowRelative, out _);
-        return _waits.HoverPoint(processId, step, windowRelative, captured);
+        return _waits.HoverPoint(processId, step, windowRelative, captured, context.Raised);
     }
 
     private static OperationResult? ValidateTypeKeys(BatchStep step)
@@ -562,7 +589,7 @@ public sealed class StepRunner
             : OperationResult.Failure(modeError!);
     }
 
-    private OperationResult TypeKeys(BatchStep step, int processId)
+    private OperationResult TypeKeys(BatchStep step, int processId, RaisedWindowCheck? raised)
     {
         if (!TypeKeysMode.TryParse(step.Mode, out bool paste, out string? modeError))
         {
@@ -573,7 +600,7 @@ public sealed class StepRunner
             return OperationResult.Failure(refusal);
         }
         return _invoker.TypeKeys(
-            processId, step.Text!, step.WindowTitle, paste, restoreDelayMs: step.RestoreDelayMs);
+            processId, step.Text!, step.WindowTitle, paste, restoreDelayMs: step.RestoreDelayMs, raisedCheck: raised);
     }
 
     private static OperationResult? ValidateKeyChord(BatchStep step)
@@ -592,7 +619,8 @@ public sealed class StepRunner
         return _invoker.Click(processId, Locator(step), style, step.WindowTitle);
     }
 
-    private OperationResult ClickPoint(BatchStep step, int processId, WindowIdentity? captured)
+    private OperationResult ClickPoint(
+        BatchStep step, int processId, WindowIdentity? captured, RaisedWindowCheck? raised)
     {
         if (step.X is not int x || step.Y is not int y)
         {
@@ -628,13 +656,13 @@ public sealed class StepRunner
         return _invoker.Type(processId, Locator(step), step.Text, step.WindowTitle, step.FocusWindow ?? false);
     }
 
-    private OperationResult KeyChord(BatchStep step, int processId)
+    private OperationResult KeyChord(BatchStep step, int processId, RaisedWindowCheck? raised)
     {
         if (string.IsNullOrEmpty(step.Chord))
         {
             return OperationResult.Failure("key_chord step requires chord.");
         }
-        return _invoker.SendKeyChord(processId, step.Chord, step.WindowTitle);
+        return _invoker.SendKeyChord(processId, step.Chord, step.WindowTitle, raisedCheck: raised);
     }
 
     private OperationResult Select(BatchStep step, int processId)
@@ -816,6 +844,8 @@ public sealed class StepRunner
     {
         public CancellationToken Token { get; } = token;
 
+        public RaisedWindowCheck? Raised { get; init; }
+
         public BudgetCut? Cut { get; private set; }
 
         /// <summary>The shorter duration to use, or null when the request fits the budget.</summary>
@@ -887,9 +917,14 @@ public sealed class StepRunner
 
         public OperationResult HoverPoint(
             int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow) =>
+            HoverPoint(processId, step, windowRelative, expectedWindow, raised: null);
+
+        public OperationResult HoverPoint(
+            int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow,
+            RaisedWindowCheck? raised) =>
             invoker.HoverPoint(
                 processId, step.X!.Value, step.Y!.Value, step.HoldMs, step.WindowTitle,
                 windowRelative, step.AllowOutOfWindow ?? false, step.FocusWindow ?? false, step.SettleMs,
-                expectedWindow);
+                expectedWindow, raised);
     }
 }

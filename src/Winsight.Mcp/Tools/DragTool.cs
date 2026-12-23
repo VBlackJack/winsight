@@ -126,7 +126,7 @@ public static class DragTool
 
             OperationResult result = invoker.Drag(
                 pid, source, destination, pacing, windowTitle, windowRelative, allowOutOfWindow,
-                ToolAccessPolicy.DropRecipientRefusal);
+                ToolAccessPolicy.DropRecipientRefusal, ToolAccessPolicy.RaisedWindowRefusal);
             return Serialize(result.Error is { } error ? AgentFailure.TargetRefused(error, () => result) : result);
         });
     }

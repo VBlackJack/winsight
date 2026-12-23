@@ -14,6 +14,7 @@
 
 using System.Drawing;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.VisualRegression;
 
 namespace Winsight.Core.Modules.Orchestration;
@@ -52,4 +53,10 @@ internal interface IStepWaits
     Bitmap CaptureReference(int processId, BatchStep wait);
 
     OperationResult HoverPoint(int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow);
+
+    /// <summary>The same hover, asking <paramref name="raised"/> once the window was brought forward.</summary>
+    OperationResult HoverPoint(
+        int processId, BatchStep step, bool windowRelative, WindowIdentity? expectedWindow,
+        RaisedWindowCheck? raised) =>
+        HoverPoint(processId, step, windowRelative, expectedWindow);
 }

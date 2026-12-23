@@ -35,6 +35,11 @@ namespace Winsight.Core.Modules.UiAutomation;
 public sealed partial class ActionInvoker
 {
     private static readonly object DesktopInputGate = new();
+
+    // Seams: tests stand in for the two ways an action brings a window forward.
+    internal Func<int, string?, WindowFocusResult> FocusProcess { get; init; } = WindowFocus.FocusProcessWindow;
+
+    internal Func<IntPtr, string, int, WindowFocusResult> FocusHandle { get; init; } = WindowFocus.FocusWindow;
     internal const int DefaultTooltipTimeoutMs = 1500;
     internal const int MaxTooltipTimeoutMs = 10_000;
     private const int TooltipPollIntervalMs = 50;
@@ -212,7 +217,8 @@ public sealed partial class ActionInvoker
         int processId,
         string chord,
         string? windowTitle = null,
-        bool allowWebView2Input = false)
+        bool allowWebView2Input = false,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (CheckInputIntegrity(processId, out IntegrityComparison integrity) is { } blocked)
         {
@@ -226,10 +232,14 @@ public sealed partial class ActionInvoker
                 return OperationResult.Failure(parseError!);
             }
 
-            WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
+            WindowFocusResult focus = FocusProcess(processId, windowTitle);
             if (!focus.Success)
             {
                 return focus.ToOperationResult();
+            }
+            if (raisedCheck?.Invoke(processId, focus.WindowHandle.ToInt64()) is { } refused)
+            {
+                return refused;
             }
 
             Thread.Sleep(FocusInputSettleMs);
@@ -287,7 +297,8 @@ public sealed partial class ActionInvoker
         string? windowTitle = null,
         bool paste = false,
         bool allowWebView2Input = false,
-        int? restoreDelayMs = null)
+        int? restoreDelayMs = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (TextTyper.Validate(text) is { } invalid)
         {
@@ -308,10 +319,14 @@ public sealed partial class ActionInvoker
         using DesktopInputLease desktopLease = DesktopInputLease.Acquire();
         lock (DesktopInputGate)
         {
-            WindowFocusResult focus = WindowFocus.FocusProcessWindow(processId, windowTitle);
+            WindowFocusResult focus = FocusProcess(processId, windowTitle);
             if (!focus.Success)
             {
                 return focus.ToOperationResult();
+            }
+            if (raisedCheck?.Invoke(processId, focus.WindowHandle.ToInt64()) is { } refused)
+            {
+                return refused;
             }
             Thread.Sleep(FocusInputSettleMs);
             FocusedElementInfo? focused;

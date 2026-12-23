@@ -25,6 +25,10 @@ namespace Winsight.Mcp.Tools;
 [McpServerToolType]
 public static class ManageWindowTool
 {
+    // Seam: tests stand in for minimizing a window again.
+    internal static Func<WindowManager, int, long, OperationResult> MinimizeWindow { get; set; } =
+        static (manager, processId, handle) => manager.Apply(processId, WindowAction.Minimize, windowHandle: handle);
+
     [McpServerTool(Name = "manage_window", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Move, resize, maximize, minimize, restore or activate a top-level window of the target " +
                  "process: the main window by default, the first window whose title contains windowTitle, or " +
@@ -83,8 +87,26 @@ public static class ManageWindowTool
             {
                 return Serialize(gated);
             }
-            return Serialize(manager.Apply(pid, parsed, x, y, width, height, windowTitle, windowHandle));
+            OperationResult applied = manager.Apply(pid, parsed, x, y, width, height, windowTitle, windowHandle);
+            return Serialize(CheckShown(manager, pid, parsed, applied));
         });
+    }
+
+    // Showing a packaged application tells what its frame holds: a denied one is put away again.
+    private static OperationResult CheckShown(
+        WindowManager manager, int processId, WindowAction action, OperationResult applied)
+    {
+        if (action is not (WindowAction.Activate or WindowAction.Restore) ||
+            applied.Data is not WindowStateResult shown ||
+            ToolAccessPolicy.RaisedWindowRefusal(processId, shown.WindowHandle) is not { } refused)
+        {
+            return applied;
+        }
+        if (AgentFailure.OwnerRefusalCode(refused.Error!) is not null)
+        {
+            MinimizeWindow(manager, processId, shown.WindowHandle);
+        }
+        return refused;
     }
 
     private static string Serialize(OperationResult result) =>

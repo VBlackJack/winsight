@@ -216,7 +216,8 @@ public static class InvokeActionTool
 
             OperationResult result = invoker.ClickPoint(
                 pid, x, y, style, windowTitle, windowRelative, allowOutOfWindow,
-                expectedWindow: captured, focusWindow: focusWindow, settleMs: settleMs);
+                expectedWindow: captured, focusWindow: focusWindow, settleMs: settleMs,
+                raisedCheck: ToolAccessPolicy.RaisedWindowRefusal);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
     }
@@ -277,7 +278,7 @@ public static class InvokeActionTool
             }
             return Serialize(invoker.ScrollPoint(
                 pid, x, y, delta, horizontal, windowTitle, windowRelative, allowOutOfWindow, focusWindow, settleMs,
-                captured));
+                captured, ToolAccessPolicy.RaisedWindowRefusal));
         });
     }
 
@@ -334,7 +335,8 @@ public static class InvokeActionTool
                 return Serialize(gated);
             }
             return Serialize(invoker.HoverPoint(
-                pid, x, y, holdMs, windowTitle, windowRelative, allowOutOfWindow, focusWindow, settleMs, captured));
+                pid, x, y, holdMs, windowTitle, windowRelative, allowOutOfWindow, focusWindow, settleMs, captured,
+                ToolAccessPolicy.RaisedWindowRefusal));
         });
     }
 
@@ -550,7 +552,8 @@ public static class InvokeActionTool
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
             }
 
-            OperationResult result = invoker.SendKeyChord(pid, chord, windowTitle, allowWebView2Input);
+            OperationResult result = invoker.SendKeyChord(
+                pid, chord, windowTitle, allowWebView2Input, ToolAccessPolicy.RaisedWindowRefusal);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
     }

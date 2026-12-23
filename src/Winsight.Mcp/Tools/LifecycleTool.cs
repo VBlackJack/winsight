@@ -165,6 +165,10 @@ public static class LifecycleTool
                 return Serialize(AgentFailure.Repairable(
                     ToolAccessPolicy.SharedHostCode, shared, suggestedTool: CloseAction, retryable: false));
             }
+            if (force && ToolAccessPolicy.DeniedDescendantRefusal(pid) is { } denied)
+            {
+                return Serialize(AgentFailure.TargetRefused(denied));
+            }
             if (ToolAccessPolicy.GuardMutation(
                     CloseAction, new { processId = pid, force, timeoutMs, windowHandle }) is { } gated)
             {

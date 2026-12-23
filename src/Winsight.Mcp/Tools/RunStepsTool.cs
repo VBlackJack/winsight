@@ -315,6 +315,7 @@ public static class RunStepsTool
                     effectiveDryRun,
                     stopOnForegroundChange,
                     journal,
+                    ToolAccessPolicy.BatchGuard,
                     cancellationToken);
                 journal?.Record(run);
                 return run;

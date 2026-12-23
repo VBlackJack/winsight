@@ -310,21 +310,34 @@ public static partial class AgentExperienceTool
             }
 
             bool effectiveDryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled;
+            BatchStep[] steps = [step with { ProcessId = pid }];
             if (!effectiveDryRun)
             {
-                TypedSteps.Remember(memory, [step], pid);
+                TypedSteps.Remember(memory, steps, pid);
             }
             UiSnapshot before = snapshotter.Capture(pid, windowTitle);
             BatchResult result = runner.Run(
-                new[] { step with { ProcessId = pid } },
+                steps,
                 pid,
                 stopOnError: true,
                 maxDurationMs: null,
-                dryRun: effectiveDryRun)
+                dryRun: effectiveDryRun,
+                stopOnForegroundChange: true,
+                observer: null,
+                ToolAccessPolicy.BatchGuard,
+                CancellationToken.None)
                 with
             {
                 DryRun = effectiveDryRun,
             };
+            // The step may have brought a denied application into the frame: nothing of it is read.
+            if (!ToolAccessPolicy.TryAuthorizeProcess(pid, out _))
+            {
+                return JsonSerializer.Serialize(
+                    AgentMacroResult.FromBatch(
+                        "act_and_observe", result, new { processId = pid, dryRun = effectiveDryRun, action = result }),
+                    JsonOptions.Default);
+            }
             UiSnapshot after = snapshotter.Capture(pid, windowTitle);
             UiChange change = UiDiffer.Diff(before, after);
             IReadOnlyList<UiInteractable> elements = scanner.Describe(pid, windowTitle, 100);

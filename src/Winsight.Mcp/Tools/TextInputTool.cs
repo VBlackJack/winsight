@@ -87,7 +87,9 @@ public static class TextInputTool
             {
                 memory?.RememberTypedText(pid, text);
             }
-            return Serialize(invoker.TypeKeys(pid, text!, windowTitle, paste, allowWebView2Input, restoreDelayMs));
+            return Serialize(invoker.TypeKeys(
+                pid, text!, windowTitle, paste, allowWebView2Input, restoreDelayMs,
+                ToolAccessPolicy.RaisedWindowRefusal));
         });
     }
 

@@ -15,13 +15,21 @@
 using System.Diagnostics;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Orchestration;
 using Winsight.Core.Modules.Processes;
 using Winsight.Core.Modules.UserActivity;
+using Winsight.Core.Modules.WebView2;
 
 namespace Winsight.Mcp.Tools;
 
 /// <summary>Whether a process runs, and its name when that can be read.</summary>
 internal readonly record struct ProcessNameReading(bool Running, string? Name);
+
+/// <summary>
+/// The application showing a WebView2 process. <paramref name="Read"/> is false
+/// when the process list could not be read; a null id means none is running.
+/// </summary>
+internal readonly record struct WebViewOwner(bool Read, int? ProcessId);
 
 internal static class ToolAccessPolicy
 {
@@ -38,6 +46,11 @@ internal static class ToolAccessPolicy
     public const string DryRunVariable = "WINSIGHT_DRY_RUN";
     public const string PolicyDeniedCode = "policy_denied";
     public const string SharedHostCode = "shared_host_process";
+    public const string FrameContentUnknownCode = "frame_content_unknown";
+
+    // A raised packaged application needs a moment to be attached to its frame again.
+    private const int FrameContentTimeoutMs = 1000;
+    private const int FrameContentPollMs = 50;
 
     private const string ShellProcessName = "explorer";
     public const string OwnHostProtectedCode = "own_host_protected";
@@ -55,6 +68,17 @@ internal static class ToolAccessPolicy
     internal static Func<int, bool> IsOwnHost { get; set; } =
         processId => OwnHostProcesses.Current.IsProtected(processId);
 
+    internal static Func<long, IReadOnlyList<int>> HostedInWindow { get; set; } = FrameHostProcesses.HostedIn;
+
+    internal static Action<int> Wait { get; set; } = Thread.Sleep;
+
+    internal static Func<int, WebViewOwner> ReadWebViewOwner { get; set; } = ReadRunningWebViewOwner;
+
+    internal static Func<int, IReadOnlyList<int>?> ListDescendants { get; set; } = ProcessDescendants.TryList;
+
+    /// <summary>The gates of a batch: each step's process, then the window a step brings forward.</summary>
+    public static BatchGuard BatchGuard { get; } = new(StepRefusal, RaisedWindowRefusal);
+
     /// <summary>True when any list of allowed ids, allowed names or denied names is set.</summary>
     public static bool HasProcessLists =>
         IsListSet(AllowedProcessIdsVariable) ||
@@ -70,7 +94,12 @@ internal static class ToolAccessPolicy
     public static bool IsDryRunEnabled =>
         IsTruthy(Environment.GetEnvironmentVariable(DryRunVariable));
 
-    public static bool TryAuthorizeProcess(int processId, out string error)
+    /// <summary>A WebView2 process is judged by its own name and by the application showing it.</summary>
+    public static bool TryAuthorizeProcess(int processId, out string error) =>
+        TryAuthorizeItself(processId, out error) &&
+        (!HasProcessLists || TryAuthorizeShowingApplication(processId, out error));
+
+    private static bool TryAuthorizeItself(int processId, out string error)
     {
         error = string.Empty;
 
@@ -113,6 +142,28 @@ internal static class ToolAccessPolicy
         return true;
     }
 
+    private static bool TryAuthorizeShowingApplication(int processId, out string error)
+    {
+        error = string.Empty;
+        if (!IsProcessNamed(processId, WebView2Detector.WebView2ProcessName))
+        {
+            return true;
+        }
+        WebViewOwner owner = ReadWebViewOwner(processId);
+        if (!owner.Read && IsListSet(DeniedProcessNamesVariable))
+        {
+            error = $"{PolicyDeniedCode}: the application showing WebView2 process {processId} cannot be read " +
+                    $"while {DeniedProcessNamesVariable} is set.";
+            return false;
+        }
+        if (owner.ProcessId is not int shownBy || TryAuthorizeItself(shownBy, out string refusal))
+        {
+            return true;
+        }
+        error = $"{refusal} WebView2 process {processId} shows content of that application.";
+        return false;
+    }
+
     /// <summary>The gate of an action on a process: access to it, and it does not host this server.</summary>
     public static bool TryAuthorizeInput(int processId, out string error)
     {
@@ -120,14 +171,102 @@ internal static class ToolAccessPolicy
         {
             return false;
         }
-        if (IsOwnHostAllowed || !IsOwnHost(processId))
+        if (IsOwnHostAllowed || HostBehind(processId) is not int host)
         {
             return true;
         }
 
-        string name = ReadProcessName(processId).Name ?? UnreadableName;
-        error = $"{OwnHostProtectedCode}: process {processId} ({name}) hosts this server; input to it is blocked.";
+        string name = ReadProcessName(host).Name ?? UnreadableName;
+        error = $"{OwnHostProtectedCode}: process {host} ({name}) hosts this server; input to it is blocked.";
         return false;
+    }
+
+    // The host of this server that input to this process would reach, or null.
+    private static int? HostBehind(int processId)
+    {
+        if (IsOwnHost(processId))
+        {
+            return processId;
+        }
+        return IsProcessNamed(processId, WebView2Detector.WebView2ProcessName) &&
+               ReadWebViewOwner(processId).ProcessId is int shownBy && IsOwnHost(shownBy)
+            ? shownBy
+            : null;
+    }
+
+    /// <summary>
+    /// The second gate of a packaged application, asked once its frame was brought
+    /// forward: a minimized one is detached from the frame until then. Null when the
+    /// action may go on. Only a set deny list and the frame host cost a wait.
+    /// </summary>
+    public static OperationResult? RaisedWindowRefusal(int processId, long windowHandle)
+    {
+        if (!IsListSet(DeniedProcessNamesVariable) ||
+            !IsProcessNamed(processId, FrameHostProcesses.HostProcessName))
+        {
+            return null;
+        }
+
+        IReadOnlyList<int> shown = HostedInWindow(windowHandle);
+        for (int waitedMs = 0; shown.Count == 0 && waitedMs < FrameContentTimeoutMs; waitedMs += FrameContentPollMs)
+        {
+            Wait(FrameContentPollMs);
+            shown = HostedInWindow(windowHandle);
+        }
+        if (shown.Count == 0)
+        {
+            return AgentFailure.Repairable(
+                FrameContentUnknownCode,
+                $"{FrameContentUnknownCode}: the application shown by this window of process {processId} " +
+                $"could not be read after {FrameContentTimeoutMs} ms, so nothing was sent. Observe, then retry.",
+                cause: "frame_content",
+                suggestedTool: "observe_scene");
+        }
+        foreach (int hosted in shown)
+        {
+            if (DeniedNameOf(hosted) is { } name)
+            {
+                return AgentFailure.TargetRefused(
+                    $"{PolicyDeniedCode}: Process {hosted} ({name}), shown by the window of process {processId}, " +
+                    $"is denied by {DeniedProcessNamesVariable}.");
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Why the tree of this process may not be killed while a deny list is set, or
+    /// null. Allow lists are not applied: helper processes are rarely listed.
+    /// </summary>
+    public static string? DeniedDescendantRefusal(int processId)
+    {
+        if (!IsListSet(DeniedProcessNamesVariable))
+        {
+            return null;
+        }
+        if (ListDescendants(processId) is not { } descendants)
+        {
+            return $"{PolicyDeniedCode}: the processes started by process {processId} cannot be listed while " +
+                   $"{DeniedProcessNamesVariable} is set. Nothing was closed.";
+        }
+        foreach (int descendant in descendants)
+        {
+            if (DeniedNameOf(descendant) is { } name)
+            {
+                return $"{PolicyDeniedCode}: Process {processId} started process {descendant} ({name}), which is " +
+                       $"denied by {DeniedProcessNamesVariable}. Nothing was closed.";
+            }
+        }
+        return null;
+    }
+
+    // Only an owner's refusal ends a batch here: any other one is left to the step itself.
+    private static OperationResult? StepRefusal(int processId, bool acts)
+    {
+        bool allowed = acts
+            ? TryAuthorizeInput(processId, out string error)
+            : TryAuthorizeProcess(processId, out error);
+        return allowed || AgentFailure.OwnerRefusalCode(error) is null ? null : AgentFailure.TargetRefused(error);
     }
 
     /// <summary>
@@ -179,11 +318,26 @@ internal static class ToolAccessPolicy
         }
         // A packaged application shows inside the shared frame host.
         bool frameShowsDenied =
-            string.Equals(name, FrameHostProcesses.HostProcessName, StringComparison.OrdinalIgnoreCase) &&
+            IsNamed([FrameHostProcesses.HostProcessName], name) &&
             HostedByFrame(processId)
                 .Select(ReadProcessName)
                 .Any(hosted => hosted.Running && (hosted.Name is null || IsNamed(denied, hosted.Name)));
         return frameShowsDenied ? name : null;
+    }
+
+    private static bool IsProcessNamed(int processId, string expected) =>
+        ReadProcessName(processId).Name is { } name && IsNamed([expected], name);
+
+    private static WebViewOwner ReadRunningWebViewOwner(int processId)
+    {
+        try
+        {
+            return new WebViewOwner(true, new WebView2Detector().OwnerProcessId(processId));
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return new WebViewOwner(false, null);
+        }
     }
 
     private static bool IsNamed(string[] names, string processName) =>
