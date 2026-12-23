@@ -56,6 +56,19 @@ atomiques de l'application.
 Un noeud DOM modifié depuis l'observation n'est détecté que dans la page, après la
 marque d'envoi: il donne `dispatched_unconfirmed`, pas `stale`.
 
+Une action `backgroundOnly` qu'aucun pattern ne peut faire (`focus`, `key_chord`,
+`right_click`, `double_click`, `drag_to`, cibles OCR et vision, pattern absent)
+est refusée avec `data.code="background_unsupported"`, `retryable: false` et sans
+observation de reprise. Avec une liste de refus, une action qui relève une
+application empaquetée réduite redemande la politique une fois la fenêtre à
+l'écran : `policy_denied` ou `frame_content_unknown`, statut `blocked`, rien
+envoyé, pas de reprise. Pour une fenêtre réduite, le message ajoute qu'il avait
+été demandé à la cible de prendre le focus clavier.
+
+Pour lire une fenêtre entière en une réponse, appeler
+`observe_scene(format="compact")` : les références sont valables dans les deux
+formats. Voir la [référence des outils](tools-reference.md#format-compact).
+
 La vérification prouve le prédicat fourni, pas l'intention complète de
 l'utilisateur ni la causalité. Choisir un prédicat discriminant: vérifier qu'un
 bouton existant existe toujours ne prouve pas qu'un document a été enregistré.
@@ -109,8 +122,8 @@ valeurs booléennes attendues sont `"true"` ou `"false"`.
 - **`window_closed`** réussit quand toutes les fenêtres qui portaient le titre à
   l'observation ont disparu. Une fenêtre renommée n'est pas fermée.
 - **Fenêtre inconnue.** `window_closed` pour un titre qu'aucune fenêtre observée
-  ne porte, et `absent` avec un `windowTitle` qu'aucun titre observé ne contient
-  (casse ignorée), répondent `blocked` avec `data: { code:
+  ne porte, et `absent` ou `any_change` avec un `windowTitle` qu'aucun titre
+  observé ne contient (casse ignorée), répondent `blocked` avec `data: { code:
   "expect_window_not_observed", windows }`. Rien n'est envoyé et l'observation
   n'est pas consommée, y compris en `dryRun`.
 - Un `kind` inconnu est refusé avec la liste des valeurs acceptées.
@@ -232,25 +245,32 @@ fenêtre rend faux le titre enregistré.
 `save_verified_history_as_profile` enregistre `set_value` comme `textParameter`
 `text_N`, `N` étant la position de l'étape vérifiée (les étapes écartées laissent
 des trous). Une attente égale au texte saisi devient `expectedParameter`. Une
-étape est écartée, et listée dans `data.skippedSteps` sous la forme `{ index,
+étape `set_value` dont la vérification `value` ou `value_contains` lit son propre
+champ est écartée, sauf si elle est devenue `expectedParameter`. Les textes
+attendus sont aussi comparés sur les seuls lettres et chiffres, sans tenir compte
+de la casse ; un fragment reformaté d'un texte saisi compte quand il en fait au
+moins la moitié. Une étape est écartée, et listée dans `data.skippedSteps` sous la forme `{ index,
 reason: "expected_contains_typed_text" }` (à partir de 0), quand sa valeur
 attendue contient un texte saisi ou en fait partie (quatre caractères ou plus ;
 pas pour `selected`, `toggle`, `focused`, `visible`), ou quand le nom de la cible,
 le nom du localisateur attendu, le titre de fenêtre attendu ou le nom d'élément
 égale un texte saisi ou en contient un de quatre caractères ou plus. Un titre de
-fenêtre observé qui porte un texte saisi est omis. Les textes saisis sont ceux de
-`set_value` dans `act_verified` et les lots vérifiés (200 au plus par processus,
-en mémoire, oubliés par `clear_session_memory`) : un texte saisi avec `type_text`
-ou `type_keys` n'est pas connu et n'est pas filtré, et les fragments plus courts
-ne sont pas détectés. Vérifiez un profil enregistré avant de le partager.
+fenêtre observé qui porte un texte saisi est omis. Les textes saisis sont ceux que le
+serveur a envoyés : `set_value`, `type_text`, `type_keys`, `type_into_webview`,
+les étapes de saisie de `run_steps` et les valeurs fournies pour
+`expectedParameter` (200 au plus par processus, pour 16 processus au plus, en
+mémoire, oubliés par `close_app` et `clear_session_memory`). Les fragments plus
+courts ne sont pas détectés. Vérifiez un profil enregistré avant de le partager.
 
 `run_app_profile(name, parameters, processId, dryRun)` s'exécute par défaut en
 `preview`. Il vérifie le chemin, la version et le SHA256 de l'exécutable,
 prévalide toutes les étapes et tous les paramètres, puis observe et vérifie
 chaque action (avec notifications de progression MCP par étape). Toute modification
 des octets de l'exécutable invalide le
-profil. Une cible absente ou ambiguë arrête l'exécution avec une capture `recovery`.
-Un résultat non vérifié l'arrête aussi, sans capture : appelez `observe_scene`.
+profil. Une cible absente ou ambiguë arrête l'exécution avec une capture `recovery`, de
+même qu'un résultat non vérifié, sauf après `policy_denied` ou
+`frame_content_unknown`. `recovery` peut être absent quand la capture échoue ou
+que le processus s'est terminé : appelez `observe_scene`.
 Les profils acceptent les mêmes actions que `run_verified_steps`. Les profils ne
 sont ni réparés silencieusement ni certifiés
 automatiquement. `verified` s'applique uniquement à l'exécution terminée; cela
@@ -285,10 +305,20 @@ tronqué), `scene_incomplete` (avec `truncationReason`) ou
 - **Set-of-Mark inline (`capture_scene`)** : `windowHandle` est optionnel (fenêtre
   au premier plan ou principale par défaut) et `includeImage=true` (par défaut)
   renvoie le PNG annoté inline en tant qu'image MCP.
+- **Réponses compactes** : sur une observation `compact`, `diff` et la preuve
+  d'`any_change` sont limités chacun à 4000 caractères, les noms coupés à 80, avec
+  `omitted` (`windowsAdded`, `windowsRemoved`, `elementsAdded`, `elementsRemoved`,
+  `elementsChanged`) quand quelque chose a été laissé de côté. À côté d'un `diff`,
+  la preuve se réduit aux cinq comptes et à `hasChanges`. Les réponses `json` sont
+  inchangées.
 - **`act_verified` en un aller-retour et prédicats exploratoires** : définir
   `observeAfter=true` pour obtenir `nextObservation` et le `diff` structurel dès
   `verified` (sauf pour les cibles DOM), en réutilisant les filtres de l'observation source (`windowTitle`,
-  `maxResults`, `actionableOnly`, `filterText`, `includeOcr`). En plus des
+  `maxResults`, `actionableOnly`, `filterText`, `includeOcr`). Pour une
+  observation de `locate_scene_target`, le filtre de fenêtre est la fenêtre
+  localisée et `includeOcr` ne s'applique pas ; `any_change` et `observeAfter`
+  comparent alors à une capture lue juste avant la saisie, et `v1` n'est jamais
+  signalé comme supprimé. En plus des
   prédicats stricts, `value_contains`, `name_contains`, `any_change` (qui
   réutilise aussi les filtres source) et `visual_change` facilitent
   l'exploration autonome. Pour `activate` sur un `MenuItem`, `any_change` exige
@@ -298,7 +328,10 @@ tronqué), `scene_incomplete` (avec `truncationReason`) ou
   centré sur les bornes de l'élément (utile sur les barres de menus Win32
   personnalisées comme `wui.unibar` qui ignorent UIA `Invoke`). Pour les autres
   contrôles, `any_change` conserve sa sémantique exploratoire et vérifie sur
-  tout changement structurel, mais renvoie un `hint`
+  un changement structurel (`expect.windowTitle` restreint les éléments comparés,
+  des deux côtés ; un parcours coupé ne prouve aucun élément ajouté ni supprimé,
+  pas plus qu'une page coupée à `maxResults` quand l'ordre des fenêtres a changé),
+  mais renvoie un `hint`
   (`code="any_change_unrelated"`) recommandant un prédicat strict (`window_open`,
   `selected`, `value`, `toggle`, ...) lorsque la vérification ne repose que sur
   des éléments sans lien avec la cible (ni la cible, ni ses descendants, ni une
@@ -308,7 +341,8 @@ tronqué), `scene_incomplete` (avec `truncationReason`) ou
   sémantiques en un seul appel avec `observe_scene` + `act_verified` à chaque
   étape, s'arrête au premier échec avec une observation `recovery` fraîche, et
   émet la progression MCP entre étapes. N'accepte pas `key_chord`, `scroll`,
-  `select_many` ni `drag_to`. L'arrêt de Winsight termine le lot à
+  `select_many` ni `drag_to`. Les étapes de `results` ne portent pas leur propre
+  reprise. L'arrêt de Winsight termine le lot à
   l'étape suivante. Quand le client annule l'appel, il ne reçoit aucun
   résultat: lire `memory.lastBatch` dans `get_agent_state` pour connaître les étapes
   exécutées.
@@ -321,6 +355,7 @@ tronqué), `scene_incomplete` (avec `truncationReason`) ou
   `SetValue`, `Select`, `Expand`, `Collapse`, `Scroll`). Ces actions s'exécutent
   même quand une personne est active: elles ne sont pas soumises à
   `WINSIGHT_YIELD_TO_USER_MS`. Une session verrouillée les refuse toujours.
+  `click_element`, `type_text` et `select_item` acceptent aussi `backgroundOnly`.
   L'application peut encore réagir d'elle-même, par exemple en ouvrant une boîte de
   dialogue ou, quand `select_item` ouvre une liste déroulante WPF ou qu'un onglet
   WinForms change, en déplaçant le focus dans sa fenêtre: éviter celle dans laquelle la personne travaille.

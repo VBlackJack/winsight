@@ -242,6 +242,21 @@ Le processus hôte **doit** correspondre à l'architecture de la cible (x64 par
 défaut dans ce dépôt). L'inspection entre architectures différentes n'est pas
 prise en charge.
 
+### Winsight.Core/Modules/Desktop
+
+Derrière `observe_desktop` : `DesktopObserver` lit les écrans et les fenêtres de
+premier niveau et construit l'image d'un écran. L'image est composée :
+`DesktopComposer` n'imprime que les fenêtres qui peuvent être montrées, une par
+une, et dessine les autres unies. Une fenêtre refusée n'est jamais lue, au lieu
+d'être copiée à l'écran puis masquée. Une copie d'écran n'est prise que si
+l'appel demande les autres fenêtres et qu'aucune liste de processus n'est
+définie.
+
+Le catalogue d'applications derrière `launch_app(app=...)` est dans
+`Modules/Lifecycle` : `ShellApplicationCatalog` liste les applications installées
+du dossier d'applications du shell, et les applications empaquetées sont activées
+au lieu d'être démarrées comme des exécutables.
+
 ### Winsight.Core/Modules/Capture
 
 Capture d'écran de fenêtre via l'API Win32 `PrintWindow` avec l'indicateur
@@ -649,7 +664,7 @@ réparables de haut niveau partagent la même forme de données: `code`, `cause`
 | Situation                                 | Comportement                                          |
 | ----------------------------------------- | ----------------------------------------------------- |
 | La fenêtre n'a pas de nom                 | Ignorée par `list_windows` sur tout le bureau; incluse dans une liste par processus |
-| `list_windows` sur tout le bureau, processus hors cible | Titre masqué: `title` vaut `""` et `titleWithheld` vaut `true`, sauf avec `includeTitles=true` |
+| `list_windows` sur tout le bureau, processus hors cible | Titre masqué: `title` vaut `""` et `titleWithheld` vaut `true`, sauf avec `includeTitles=true`; sur un hôte de fenêtres partagé retenu par `launch_app`, les autres cadres aussi |
 | Exception COM sur une seule fenêtre       | Interceptée localement, cette fenêtre est ignorée     |
 | Élément introuvable                       | `OperationResult.Failure(...)` (success = false)      |
 | Le processus n'a pas de runtime managé    | `OperationResult.Failure(...)`                        |

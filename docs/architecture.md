@@ -211,6 +211,20 @@ Wraps Microsoft.Diagnostics.Runtime (CLRMD).
 The host process **must** match the target architecture (x64 by default in
 this repo). Cross-bitness inspection is not supported.
 
+### Winsight.Core/Modules/Desktop
+
+Behind `observe_desktop`: `DesktopObserver` reads the monitors and the
+top-level windows and builds the picture of one monitor. The picture is composed:
+`DesktopComposer` prints only the windows that may be shown, one by one, and
+draws the others flat. A refused window is never read, rather than copied from
+the screen and masked afterwards. A screen copy is taken only when the call asks
+for the other windows and no process list is set.
+
+The application catalogue behind `launch_app(app=...)` is in
+`Modules/Lifecycle`: `ShellApplicationCatalog` lists the installed applications
+of the shell application folder, and packaged ones are activated rather than
+started as executables.
+
 ### Winsight.Core/Modules/Capture
 
 Window screenshot capture via the Win32 `PrintWindow` API with the
@@ -571,7 +585,7 @@ persisted to disk. Repairable high-level failures share the same data shape:
 | Situation                                 | Behavior                                              |
 | ----------------------------------------- | ----------------------------------------------------- |
 | Window has no name                        | Skipped from desktop-wide `list_windows`; included in a per-process listing |
-| Desktop-wide `list_windows` of a non-target process | Title withheld: `title` is `""` and `titleWithheld` is `true`, unless `includeTitles=true` |
+| Desktop-wide `list_windows` of a non-target process | Title withheld: `title` is `""` and `titleWithheld` is `true`, unless `includeTitles=true`; on a shared frame host kept by `launch_app`, the other frames too |
 | COM exception on a single window          | Caught locally, that window is skipped                |
 | Element not found                         | `OperationResult.Failure(...)` (success = false)      |
 | Process has no managed runtime            | `OperationResult.Failure(...)`                        |

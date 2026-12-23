@@ -9,8 +9,14 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `WINSIGHT_DENIED_PROCESS_NAMES`, a list of applications that may not be read, driven or launched. It wins over the allow lists. Refusals start with `policy_denied:`.
-- A stop switch: `winsight-mcp --stop` and `--resume`, and "Stop Winsight" and "Resume Winsight" in the Start menu. While stopped, every action answers `stopped_by_user`, typing stops between two characters and batches end at the next step; reads and waits keep working.
+- `observe_desktop` shows every monitor and the windows on them, with their state and whether they are covered. It can add a picture of one monitor, in which only the session target's windows are drawn unless other windows are asked for, and whose `captureId` works with `click_point`, `hover_point` and `scroll_point`. `WINSIGHT_DESKTOP_CAPTURE` set to `masked` or `off` limits it.
+- `launch_app` starts an installed application by name (`app`), packaged ones included, and takes environment variables (`environment`) and a target `alias`. It says when the window belongs to a process that was already running (`reusedRunningProcess`).
+- `manage_window` can bring a window to the foreground (`activate`) and act on a `windowHandle`.
+- `close_app` can close one window (`windowHandle`) and leave the rest of the application running.
+- `click_element`, `type_text` and `select_item` accept `backgroundOnly=true`: UI Automation only, no focus, mouse or keyboard, also while a person is active. What no pattern can do answers `background_unsupported`.
+- `observe_scene` has `format="compact"`, one short row per element, to read a whole window: up to 1000 elements in one reply of at most 40000 characters. The diffs of a compact observation are bounded too.
+- `WINSIGHT_DENIED_PROCESS_NAMES`, a list of applications that may not be read, driven or launched. It wins over the allow lists. It also covers packaged applications in their shared frame, processes started by a process being force-closed, and Start menu entries whose arguments name a denied program. Refusals start with `policy_denied:`.
+- A stop switch: `winsight-mcp --stop` and `--resume`, and "Stop Winsight" and "Resume Winsight" in the Start menu. While stopped, every action answers `stopped_by_user`, typing stops between two characters, a drag in progress is cancelled before the drop, and batches end at the next step; reads and waits keep working.
 - `run_steps` returns the pictures of its `screenshot` steps as image blocks, at most four; `includeImages=false` turns this off. Before, only the file paths came back.
 - Scene elements cut at 512 characters give their full length in `nameLength` and `valueLength`, and `read_text_visually` says which window it captured (`window`).
 - Profile steps accept `expectedParameter`, an expected value supplied at run time. `save_verified_history_as_profile` lists the steps it left out in `data.skippedSteps`.
@@ -18,15 +24,21 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `ApplicationFrameHost` and `explorer` are no longer closed or killed as a whole: they show windows of other applications. `close_app` answers `shared_host_process` unless it closes one window, the launched one or `windowHandle`.
+- After launching a packaged application that shows in `ApplicationFrameHost`, only its window counts as the target: the titles of the other frames are withheld until `set_target` is called on that process.
+- `act_verified` with `backgroundOnly=true` refuses what it cannot do with `status: blocked` and `background_unsupported`, without a recovery observation, instead of `stale`.
+- With a deny or allow list set, `run_steps`, `replay_steps` and `act_and_observe` ask the policy before every step, reads and waits included, and `act_and_observe` says why it returns no observation (`notObserved`).
+- With a deny list set, frames that show no application (usually minimized packaged applications, permitted ones too) have their titles withheld and must be restored before they can be closed.
+- A `capture_stale` refusal caused only by the `processId` of the call names the right one in `data.processId`.
 - Actions on the application that hosts the server (the IDE, terminal or chat client that started it) are now refused by default with `own_host_protected`. An unattended run that drives its own IDE or terminal stops until `WINSIGHT_ALLOW_OWN_HOST=1` is set.
 - `launch_app` is announced as destructive, so a client may now ask before running it.
 - `compare_visual_baseline` is announced as writing and destructive, so a client may now ask before running it, and it refuses unknown arguments instead of ignoring them.
 - A control with the same name in two MDI children is now ambiguous, because the scene and locator lookups see both.
 - The WebView2 tools also check the application that owns the WebView2: with an allow list set, that application must be listed too, and actions on the application that hosts the server are refused.
 - When an application raises an error after an action was sent, `act_verified` reads the postcondition once and answers `verified` if it holds, instead of always `dispatched_unconfirmed`.
-- Refusals of the process lists start with `policy_denied:`, and policy refusals carry `data` saying not to retry. With a deny list set, `allowOccluded=true` with a screen capture is refused.
-- `close_app` forgets only the targets bound to the process it closed, not every target.
-- `window_closed` passes only when the windows that had the title are gone; a renamed window is not closed. `window_closed` and `absent` naming a window that was not observed are refused with `expect_window_not_observed` before anything is sent.
+- Refusals of the process lists start with `policy_denied:`, and policy refusals carry `data` saying not to retry. With any process list set, `allowOccluded=true` with a screen capture is refused.
+- `close_app` forgets only the targets bound to the process it closed, not every target, and also drops the step history and typed texts of that process.
+- `window_closed` passes only when the windows that had the title are gone; a renamed window is not closed. `window_closed`, `absent` and `any_change` naming a window that was not observed are refused with `expect_window_not_observed` before anything is sent.
 - `exists` passes with several matches. `toggle` accepts `on`, `off` and `indeterminate` in any case, and an unknown expected value or `kind` is refused with the accepted list. Most element predicates may omit `locator` to read the acted element.
 - Tool answers, resources, traces and replay files keep accents, quotes and apostrophes readable instead of `\u` escapes.
 - The advice on `wait_for_user_idle`: call it after `user_active` or `foreground_changed`, and, without `WINSIGHT_YIELD_TO_USER_MS`, once before the first action on a shared screen.
@@ -37,10 +49,14 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - OCR targets (`tN`) could be placed in another window than the one that was read.
 - `act_verified` could report `verified` when the application had crashed, or when a window had only been renamed. A process that ends now answers `process_exited` with its exit code, except `window_closed` with exit code 0, which is `verified`.
 - `absent` could be verified from a partial search.
-- `save_verified_history_as_profile` could write typed text into a profile through an expectation, a name or a window title.
+- `save_verified_history_as_profile` could write typed text into a profile through an expectation, a name or a window title, including text typed with `type_text` or `type_keys`, supplied for a parameter, or reformatted by the application.
 - Verified batch and profile steps could not find a control beyond the first 200 elements.
 - Dragging with `allowOutOfWindow=true` could drop on an application that may not receive input.
 - A disabled target was not told apart from a changed one: it now answers `target_disabled`.
+- `any_change` could answer `verified` when nothing had changed: after a partial reading of the window, when only the page of a large window had moved, or for any action on an observation made by `locate_scene_target`.
+- A session target whose process had ended could be applied to another process that received the same id. It now answers `target_process_replaced`.
+- A batch or profile could lose the results of its steps when the capture or search that followed them failed.
+- A refusal raised while waiting for the desktop (`user_active`, `session_locked`) could reach `act_verified` without its code.
 
 
 ## [0.8.3] - 2026-12-23
