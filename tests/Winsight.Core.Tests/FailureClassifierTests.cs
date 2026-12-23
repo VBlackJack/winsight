@@ -38,6 +38,8 @@ public sealed class FailureClassifierTests
             { new ElementNotEnabledException(), "element_disabled" },
             { new NoClickablePointException(), "no_clickable_point" },
             { new TimeoutException("too slow"), "timeout" },
+            { new COMException("no answer", unchecked((int)0x80131505)), "timeout" },
+            { new TargetNotRespondingException(0x2a, 7, "it cannot be read"), "target_not_responding" },
             { new UnauthorizedAccessException("no"), "access_denied" },
             { new COMException("denied", unchecked((int)0x80070005)), "access_denied" },
             { new Win32Exception(5), "access_denied" },
