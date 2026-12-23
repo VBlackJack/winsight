@@ -75,13 +75,11 @@ public sealed class MonitorCaptureStoreTests
     [Theory]
     [InlineData("resized", "window_resized")]
     [InlineData("closed", "window_closed")]
-    [InlineData("other_process", "process_changed")]
     [InlineData("restarted", "process_changed")]
     public void A_window_that_is_no_longer_the_one_pictured_is_refused(string change, string reason)
     {
         CaptureStore store = new(_probe);
         string id = Remember(store);
-        int processId = TopProcess;
         switch (change)
         {
             case "resized":
@@ -90,17 +88,63 @@ public sealed class MonitorCaptureStoreTests
             case "closed":
                 _probe.States.Remove(TopHandle);
                 break;
-            case "restarted":
-                _probe.States[TopHandle] = _probe.States[TopHandle] with { ProcessStartTimeUtc = Started.AddHours(1) };
-                break;
             default:
-                processId = BottomProcess;
+                _probe.States[TopHandle] = _probe.States[TopHandle] with { ProcessStartTimeUtc = Started.AddHours(1) };
                 break;
         }
 
-        store.TryResolvePoint(id, processId, 110, 100, null, out _, out OperationResult? refusal).Should().BeFalse();
+        store.TryResolvePoint(id, TopProcess, 110, 100, null, out _, out OperationResult? refusal).Should().BeFalse();
 
         Data(refusal!).GetProperty("reason").GetString().Should().Be(reason);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_pixel_of_another_process_than_the_call_names_its_owner(bool ownerRestarted)
+    {
+        CaptureStore store = new(_probe);
+        string id = Remember(store);
+        if (ownerRestarted)
+        {
+            // Asked before any staleness check: the call with the owner will run them.
+            _probe.States[TopHandle] = _probe.States[TopHandle] with { ProcessStartTimeUtc = Started.AddHours(1) };
+        }
+
+        store.TryResolvePoint(id, BottomProcess, 110, 100, null, out _, out OperationResult? refusal)
+            .Should().BeFalse();
+
+        refusal!.Error.Should().Be(
+            "capture_point_unowned: the pixel is on a window of process 11, not of process 22: pass " +
+            "processId=11 with the same captureId. Nothing was sent.");
+        Data(refusal).GetProperty("processId").GetInt32().Should().Be(TopProcess);
+    }
+
+    [Fact]
+    public void A_window_of_the_call_that_gave_no_pixels_is_not_to_be_targeted_again()
+    {
+        CaptureStore store = new(_probe);
+        string id = Remember(store, topIsFlat: true);
+
+        store.TryResolvePoint(id, TopProcess, 110, 100, null, out _, out OperationResult? refusal).Should().BeFalse();
+
+        refusal!.Error.Should().StartWith("capture_point_unowned: this window of process 11 gave no pixels")
+            .And.Contain("call observe_desktop again")
+            .And.Contain("captureSource=\"screen\"")
+            .And.NotContain("set_target");
+        Data(refusal).GetProperty("retryable").GetBoolean().Should().BeTrue();
+        Data(refusal).GetProperty("processId").GetInt32().Should().Be(TopProcess);
+    }
+
+    [Fact]
+    public void A_masked_window_of_the_call_still_has_to_be_targeted()
+    {
+        CaptureStore store = new(_probe);
+        string id = Remember(store, topIsFlat: true, topIsMasked: true);
+
+        store.TryResolvePoint(id, TopProcess, 110, 100, null, out _, out OperationResult? refusal).Should().BeFalse();
+
+        refusal!.Error.Should().Contain("masked window").And.Contain("set_target");
     }
 
     [Fact]
@@ -141,10 +185,10 @@ public sealed class MonitorCaptureStoreTests
         refusal!.Error.Should().StartWith("point_out_of_bounds:");
     }
 
-    private static string Remember(CaptureStore store, bool topIsFlat = false) =>
+    private static string Remember(CaptureStore store, bool topIsFlat = false, bool topIsMasked = false) =>
         store.AddMonitor(new MonitorCapture(Monitor, 960, 540,
         [
-            new CapturedWindow(new WindowIdentity(TopProcess, TopHandle, Top), Top, topIsFlat),
+            new CapturedWindow(new WindowIdentity(TopProcess, TopHandle, Top), Top, topIsFlat, topIsMasked),
             new CapturedWindow(new WindowIdentity(BottomProcess, BottomHandle, Bottom), Bottom, Flat: false),
         ]));
 

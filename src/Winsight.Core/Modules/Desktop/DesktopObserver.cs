@@ -133,7 +133,8 @@ public sealed class DesktopObserver
             .Select((window, index) => new CapturedWindow(
                 new WindowIdentity(window.ProcessId, window.Handle, window.Bounds),
                 DesktopLayout.VisibleArea(window),
-                pictures[index] != WindowPicture.Drawn))
+                pictures[index] != WindowPicture.Drawn,
+                pictures[index] == WindowPicture.Masked))
             .ToList();
         return new DesktopImage(
             png.ToArray(),
