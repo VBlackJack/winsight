@@ -54,7 +54,7 @@ public sealed partial class ActionInvoker
         {
             return refused;
         }
-        return RunInBackground(processId, locator, windowTitle, (_, element) => DispatchInBackground(
+        return RunInBackground(processId, locator, windowTitle, (_, element, _) => DispatchInBackground(
             ChooseBackgroundClick(ClickPatternsOf(element)),
             ClickToolName,
             "the element exposes no Invoke, Toggle, SelectionItem or ExpandCollapse pattern.",
@@ -69,7 +69,7 @@ public sealed partial class ActionInvoker
         string? windowTitle = null)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return RunInBackground(processId, locator, windowTitle, (automation, element) =>
+        return RunInBackground(processId, locator, windowTitle, (automation, element, _) =>
         {
             if (FocusedElementReader.WebView2EvidenceFor(automation, element) is { Count: > 0 } evidence)
             {
@@ -91,7 +91,7 @@ public sealed partial class ActionInvoker
         string? windowTitle = null)
     {
         ArgumentNullException.ThrowIfNull(matcher);
-        return RunInBackground(processId, locator, windowTitle, (_, container) =>
+        return RunInBackground(processId, locator, windowTitle, (_, container, window) =>
         {
             // Read before the selection: it may close the window that holds the container.
             string controlType = container.Properties.ControlType.ValueOrDefault.ToString();
@@ -99,7 +99,8 @@ public sealed partial class ActionInvoker
                 ClosesByClick(container),
                 $"Selection of the item {matcher.Description} failed in {controlType}",
                 () => ScrollIntoViewIfOffscreen(container),
-                () => SelectIn(container, matcher, static _ => { }));
+                () => SelectIn(
+                    container, matcher, static _ => { }, () => SelectionGuard(window, processId)));
         });
     }
 
@@ -172,7 +173,7 @@ public sealed partial class ActionInvoker
         int processId,
         ElementLocator locator,
         string? windowTitle,
-        Func<UIA3Automation, AutomationElement, OperationResult> act,
+        Func<UIA3Automation, AutomationElement, IntPtr, OperationResult> act,
         RaisedWindowCheck? raisedCheck = null)
     {
         if (CheckInputIntegrity(processId, out _) is { } blocked)
@@ -186,7 +187,8 @@ public sealed partial class ActionInvoker
             ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
             return search.Found
                 ? AfterRaisedCheck(
-                    raisedCheck, processId, search.Match!.WindowHandle, () => act(automation, search.Element!))
+                    raisedCheck, processId, search.Match!.WindowHandle,
+                    () => act(automation, search.Element!, search.Match.WindowHandle))
                 : OperationResult.FailureWith(search.Error!, search.Candidates);
         }
     }

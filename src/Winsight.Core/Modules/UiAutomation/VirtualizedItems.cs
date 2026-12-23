@@ -16,6 +16,7 @@ using System.Diagnostics;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Patterns;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -39,7 +40,7 @@ internal static class VirtualizedItems
         {
             IItemContainerPattern pattern = container.Patterns.ItemContainer.Pattern;
             AutomationElement? item = null;
-            while ((item = pattern.FindItemByProperty(item, null, null)) is not null)
+            while ((item = WindowReadGuard.Watch(() => pattern.FindItemByProperty(item, null, null))) is not null)
             {
                 if (!budget.TryStep())
                 {
@@ -72,8 +73,8 @@ internal static class VirtualizedItems
     }
 
     public static AutomationElement? FindByName(AutomationElement container, string name) =>
-        container.Patterns.ItemContainer.Pattern.FindItemByProperty(
-            null, container.Automation.PropertyLibrary.Element.Name, name);
+        WindowReadGuard.Watch(() => container.Patterns.ItemContainer.Pattern.FindItemByProperty(
+            null, container.Automation.PropertyLibrary.Element.Name, name));
 
     // WPF offers the pattern for an item as long as it does not display it, even when the application created
     // the container itself and the item answers. An unreadable item counts as hidden.
@@ -95,8 +96,19 @@ internal static class VirtualizedItems
             return true;
         }
 
-        // WPF may have created the item since the check, which removes the pattern.
-        item.Patterns.VirtualizedItem.PatternOrDefault?.Realize();
+        // Kept here: the filter below runs while the guard is still suspended.
+        WindowReadGuard? open = WindowReadGuard.Current;
+        try
+        {
+            // WPF may have created the item since the check, which removes the pattern.
+            WindowReadGuard.Suspend(() => item.Patterns.VirtualizedItem.PatternOrDefault?.Realize());
+        }
+        catch (Exception ex) when (open is not null && UiaFailures.IsTimeout(ex))
+        {
+            // A silent window leaves as such; taken as an ignorable failure, the item would pass for missing.
+            open.After(open.Now, ex);
+            throw;
+        }
         // WPF can realize the item after the call has returned.
         Stopwatch waited = Stopwatch.StartNew();
         while (IsHidden(item))

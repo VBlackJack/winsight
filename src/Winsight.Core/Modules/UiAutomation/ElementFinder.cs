@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Diagnostics;
@@ -34,7 +35,8 @@ internal sealed record ElementMatch(
 internal sealed record WindowRoot(
     AutomationElement Element,
     IntPtr Handle,
-    string Title);
+    string Title,
+    int ProcessId);
 
 /// <summary>
 /// Outcome of a strict single-element lookup. Exactly one of
@@ -72,6 +74,10 @@ internal sealed record ElementSearchResult(
 /// </summary>
 internal static class ElementFinder
 {
+    internal const string IndexWhileSilent =
+        "An index is not reliable while a window of the process does not answer; " +
+        "give windowTitle to search another window.";
+
     /// <summary>
     /// Top-level windows of the process, optionally narrowed to those whose
     /// title contains <paramref name="windowTitle"/> (case-insensitive).
@@ -83,7 +89,7 @@ internal static class ElementFinder
         UIA3Automation automation,
         int processId,
         string? windowTitle,
-        WalkHealth? health = null)
+        WalkHealth health)
     {
         List<WindowRoot> windows = new();
         foreach ((IntPtr handle, string title) in NativeWindowEnumerator.VisibleTopLevelWindows(processId))
@@ -93,17 +99,42 @@ internal static class ElementFinder
             {
                 continue;
             }
+            if (health.IsOnSilentThread(handle, WindowProbes.Native)) continue;
             try
             {
-                windows.Add(new WindowRoot(automation.FromHandle(handle), handle, title));
+                using WindowReadGuard guard = new(handle, processId, health);
+                windows.Add(new WindowRoot(guard.Read(() => automation.FromHandle(handle)), handle, title, processId));
+            }
+            catch (TargetNotRespondingException ex)
+            {
+                health.DropSilent(ex, handle, WindowProbes.Native);
             }
             catch (Exception ex) when (UiaFailures.IsTransient(ex))
             {
                 // The window closed between enumeration and attachment.
-                health?.Drop(ex);
+                health.Drop(ex);
             }
         }
         return windows;
+    }
+
+    /// <summary>
+    /// True when the window that a reader of a single window would take is not among
+    /// those that answered: another one, such as a helper window of a second thread,
+    /// must not be read in its place.
+    /// </summary>
+    internal static bool LacksPreferredWindow(
+        int processId, string? windowTitle, IReadOnlyList<WindowRoot> answered, bool mainWindow = false)
+    {
+        List<(IntPtr Handle, string Title)> listed = NativeWindowEnumerator.VisibleTopLevelWindows(processId)
+            .Where(w => string.IsNullOrEmpty(windowTitle) ||
+                w.Title.Contains(windowTitle, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (listed.Count == 0) return answered.Count == 0;
+        IntPtr preferred = (mainWindow && string.IsNullOrEmpty(windowTitle)
+            ? NativeWindowEnumerator.PreferMainWindow(processId, listed)
+            : NativeWindowEnumerator.PreferPrimary(listed))[0].Handle;
+        return answered.All(w => w.Handle != preferred);
     }
 
     /// <summary>
@@ -113,77 +144,89 @@ internal static class ElementFinder
     internal static List<ElementMatch> CollectMatches(
         IReadOnlyList<WindowRoot> windows,
         ElementLocator locator,
-        WalkHealth? health = null)
+        WalkHealth? health = null,
+        WindowProbes? probes = null)
     {
         health ??= new WalkHealth();
+        probes ??= WindowProbes.Native;
         List<ElementMatch> matches = new();
         foreach (WindowRoot window in windows)
         {
+            if (health.IsOnSilentThread(window.Handle, probes)) continue;
             string title = window.Title;
-            Queue<AutomationElement> queue = new();
-            queue.Enqueue(window.Element);
-            var visited = 0;
-            while (queue.Count > 0)
+            try
             {
-                if (++visited > UiaDefaults.MaxTraversalNodes)
+                using WindowReadGuard guard = new(window.Handle, window.ProcessId, health, probes);
+                Queue<AutomationElement> queue = new();
+                queue.Enqueue(window.Element);
+                var visited = 0;
+                while (queue.Count > 0)
                 {
-                    throw new InvalidOperationException(
-                        $"UI Automation traversal exceeded {UiaDefaults.MaxTraversalNodes} nodes while locating {locator}. " +
-                        "Narrow the locator or windowTitle.");
-                }
+                    if (++visited > UiaDefaults.MaxTraversalNodes)
+                    {
+                        throw new InvalidOperationException(
+                            $"UI Automation traversal exceeded {UiaDefaults.MaxTraversalNodes} nodes while locating {locator}. " +
+                            "Narrow the locator or windowTitle.");
+                    }
 
-                AutomationElement current = queue.Dequeue();
-                // An element that vanished mid-walk (closing popup) takes its branch with it.
-                // Owned dialogs can also appear below their owner's UIA root. Search
-                // them through their own HWND only, preserving identity and uniqueness.
-                if (!health.TryRead(() => IsForeignWindow(current, window.Handle), out bool foreign) || foreign ||
-                    !health.TryRead(() => ReadSnapshot(current), out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
-                {
-                    continue;
-                }
-                (string automationId, string name, string className, string controlType) = snapshot;
-                // The subtree is searched only for an element the other criteria accept.
-                string[]? descendantTexts = null;
-                if (!string.IsNullOrEmpty(locator.DescendantText) &&
-                    LocatorMatcher.Matches(
-                        locator with { DescendantText = null }, automationId, name, className, controlType))
-                {
-                    descendantTexts = FindDescendantText(current, locator.DescendantText, health) is { } found
-                        ? [found]
-                        : [];
-                }
-                if (LocatorMatcher.Matches(
-                    locator,
-                    automationId,
-                    name,
-                    className,
-                    controlType,
-                    descendantTexts))
-                {
-                    LocatorScore score = LocatorMatcher.Score(
+                    AutomationElement current = queue.Dequeue();
+                    // An element that vanished mid-walk (closing popup) takes its branch with it.
+                    // Owned dialogs can also appear below their owner's UIA root. Search
+                    // them through their own HWND only, preserving identity and uniqueness.
+                    if (!TryIsForeignWindow(current, window.Handle, health, out bool foreign) || foreign ||
+                        !TryReadSnapshot(current, health, out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
+                    {
+                        continue;
+                    }
+                    (string automationId, string name, string className, string controlType) = snapshot;
+                    // The subtree is searched only for an element the other criteria accept.
+                    string[]? descendantTexts = null;
+                    if (!string.IsNullOrEmpty(locator.DescendantText) &&
+                        LocatorMatcher.Matches(
+                            locator with { DescendantText = null }, automationId, name, className, controlType))
+                    {
+                        descendantTexts = FindDescendantText(current, locator.DescendantText, health) is { } found
+                            ? [found]
+                            : [];
+                    }
+                    if (LocatorMatcher.Matches(
                         locator,
                         automationId,
                         name,
                         className,
                         controlType,
-                        descendantTexts);
-                    matches.Add(new ElementMatch(
-                        current,
-                        new ElementCandidate(
-                            matches.Count,
+                        descendantTexts))
+                    {
+                        LocatorScore score = LocatorMatcher.Score(
+                            locator,
                             automationId,
                             name,
-                            controlType,
                             className,
-                            title,
-                            score.Score,
-                            score.Reason),
-                        window.Handle));
+                            controlType,
+                            descendantTexts);
+                        matches.Add(new ElementMatch(
+                            current,
+                            new ElementCandidate(
+                                matches.Count,
+                                automationId,
+                                name,
+                                controlType,
+                                className,
+                                title,
+                                score.Score,
+                                score.Reason),
+                            window.Handle));
+                    }
+                    foreach (AutomationElement child in SafeChildren(current, health))
+                    {
+                        queue.Enqueue(child);
+                    }
                 }
-                foreach (AutomationElement child in SafeChildren(current, health))
-                {
-                    queue.Enqueue(child);
-                }
+            }
+            catch (TargetNotRespondingException ex)
+            {
+                // What was read before the window fell silent stays.
+                health.DropSilent(ex, window.Handle, probes);
             }
         }
         return matches;
@@ -207,6 +250,28 @@ internal static class ElementFinder
 
         WalkHealth health = new();
         IReadOnlyList<WindowRoot> windows = ResolveWindows(automation, processId, windowTitle, health);
+        List<ElementMatch> matches = CollectMatches(windows, locator, health);
+        return Conclude(processId, locator, windowTitle, windows, matches, health, WindowProbes.Native);
+    }
+
+    /// <summary>What the matches of a finished walk answer to a strict lookup.</summary>
+    internal static ElementSearchResult Conclude(
+        int processId,
+        ElementLocator locator,
+        string? windowTitle,
+        IReadOnlyList<WindowRoot> windows,
+        List<ElementMatch> matches,
+        WalkHealth health,
+        WindowProbes probes)
+    {
+        // Before any other answer: a silent window was neither missing nor searched, and is not read again.
+        if (IsAnsweredBySilence(
+            matches, locator.Index, matches.Count == 1 ? 0 : null, health, probes, WindowReadGuard.BusyProbeTimeoutMs))
+        {
+            string advice = locator.Index is null ? string.Empty : $" {IndexWhileSilent}";
+            return ElementSearchResult.Failure(
+                health.NotResponding!.Message + advice, status: ElementLookupStatus.WindowNotFound);
+        }
         if (windows.Count == 0)
         {
             return ElementSearchResult.Failure(
@@ -214,8 +279,6 @@ internal static class ElementFinder
                 status: ElementLookupStatus.WindowNotFound,
                 complete: health.Complete);
         }
-
-        List<ElementMatch> matches = CollectMatches(windows, locator, health);
 
         ElementLookupStatus status = ElementProbe.Classify(windows.Count, matches.Count, locator.Index);
         if (status == ElementLookupStatus.None)
@@ -254,6 +317,25 @@ internal static class ElementFinder
         return ElementSearchResult.Success(matches[locator.Index ?? 0], health.Complete);
     }
 
+    /// <summary>
+    /// True when a silent window leaves a walk without an element it may read: nothing
+    /// matched, an index was asked for (the missing matches would shift it), or the picked
+    /// match is on a silent thread and its own window does not answer either.
+    /// </summary>
+    internal static bool IsAnsweredBySilence(
+        IReadOnlyList<ElementMatch> matches,
+        int? index,
+        int? picked,
+        WalkHealth health,
+        WindowProbes probes,
+        int probeTimeoutMs) =>
+        health.NotResponding is not null &&
+        (index is not null ||
+            matches.Count == 0 ||
+            (picked is int only &&
+                health.IsOnSilentThread(matches[only].WindowHandle, probes) &&
+                !probes.IsResponding(matches[only].WindowHandle, probeTimeoutMs)));
+
     private static string BuildNoWindowError(int processId, string? windowTitle)
     {
         List<(IntPtr Handle, string Title)> allWindows =
@@ -278,61 +360,93 @@ internal static class ElementFinder
         foreach (WindowRoot window in windows)
         {
             string title = window.Title;
-            Queue<AutomationElement> queue = new();
-            queue.Enqueue(window.Element);
-            var visited = 0;
-            while (queue.Count > 0 && nearMisses.Count < UiaDefaults.MaxReportedCandidates)
+            if (health.IsOnSilentThread(window.Handle, WindowProbes.Native)) continue;
+            try
             {
-                if (++visited > UiaDefaults.MaxTraversalNodes)
+                using WindowReadGuard guard = new(window.Handle, window.ProcessId, health);
+                Queue<AutomationElement> queue = new();
+                queue.Enqueue(window.Element);
+                var visited = 0;
+                while (queue.Count > 0 && nearMisses.Count < UiaDefaults.MaxReportedCandidates)
                 {
-                    break;
-                }
+                    if (++visited > UiaDefaults.MaxTraversalNodes)
+                    {
+                        break;
+                    }
 
-                AutomationElement current = queue.Dequeue();
-                if (!health.TryRead(() => IsForeignWindow(current, window.Handle), out bool foreign) || foreign ||
-                    !health.TryRead(() => ReadSnapshot(current), out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
-                {
-                    continue;
+                    AutomationElement current = queue.Dequeue();
+                    if (!TryIsForeignWindow(current, window.Handle, health, out bool foreign) || foreign ||
+                        !TryReadSnapshot(current, health, out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
+                    {
+                        continue;
+                    }
+                    (string automationId, string name, string className, string controlType) = snapshot;
+                    if (LocatorMatcher.IsNearMiss(locator, automationId, name))
+                    {
+                        LocatorScore score = LocatorMatcher.Score(
+                            locator,
+                            automationId,
+                            name,
+                            className,
+                            controlType);
+                        nearMisses.Add(new ElementCandidate(
+                            nearMisses.Count,
+                            automationId,
+                            name,
+                            controlType,
+                            className,
+                            title,
+                            score.Score,
+                            score.Reason));
+                    }
+                    foreach (AutomationElement child in SafeChildren(current, health))
+                    {
+                        queue.Enqueue(child);
+                    }
                 }
-                (string automationId, string name, string className, string controlType) = snapshot;
-                if (LocatorMatcher.IsNearMiss(locator, automationId, name))
-                {
-                    LocatorScore score = LocatorMatcher.Score(
-                        locator,
-                        automationId,
-                        name,
-                        className,
-                        controlType);
-                    nearMisses.Add(new ElementCandidate(
-                        nearMisses.Count,
-                        automationId,
-                        name,
-                        controlType,
-                        className,
-                        title,
-                        score.Score,
-                        score.Reason));
-                }
-                foreach (AutomationElement child in SafeChildren(current, health))
-                {
-                    queue.Enqueue(child);
-                }
+            }
+            catch (TargetNotRespondingException ex)
+            {
+                health.DropSilent(ex, window.Handle, WindowProbes.Native);
             }
         }
         return nearMisses;
     }
 
-    private static bool IsForeignWindow(AutomationElement element, IntPtr windowHandle) =>
-        element.Properties.ControlType.ValueOrDefault == FlaUI.Core.Definitions.ControlType.Window &&
-        NestedWindowRule.IsSeparateRoot(
-            element.Properties.NativeWindowHandle.ValueOrDefault.ToInt64(), windowHandle.ToInt64(), WindowGeometry.RootOf);
+    // One provider call per timed read: the slow-read limit is for one call, not for their sum.
+    private static bool TryIsForeignWindow(
+        AutomationElement element, IntPtr windowHandle, WalkHealth health, out bool foreign)
+    {
+        foreign = false;
+        if (!health.TryRead(() => element.Properties.ControlType.ValueOrDefault, out ControlType controlType))
+        {
+            return false;
+        }
+        if (controlType != ControlType.Window) return true;
+        if (!health.TryRead(() => element.Properties.NativeWindowHandle.ValueOrDefault, out IntPtr handle))
+        {
+            return false;
+        }
+        foreign = NestedWindowRule.IsSeparateRoot(handle.ToInt64(), windowHandle.ToInt64(), WindowGeometry.RootOf);
+        return true;
+    }
 
-    private static (string AutomationId, string Name, string ClassName, string ControlType) ReadSnapshot(
-        AutomationElement element) =>
-        (element.Properties.AutomationId.ValueOrDefault ?? string.Empty,
-            element.Properties.Name.ValueOrDefault ?? string.Empty,
-            element.Properties.ClassName.ValueOrDefault ?? string.Empty,
-            element.Properties.ControlType.ValueOrDefault.ToString());
+    private static bool TryReadSnapshot(
+        AutomationElement element,
+        WalkHealth health,
+        out (string AutomationId, string Name, string ClassName, string ControlType) snapshot)
+    {
+        snapshot = default;
+        if (!health.TryRead(() => element.Properties.AutomationId.ValueOrDefault, out string? automationId) ||
+            !health.TryRead(() => element.Properties.Name.ValueOrDefault, out string? name) ||
+            !health.TryRead(() => element.Properties.ClassName.ValueOrDefault, out string? className) ||
+            !health.TryRead(() => element.Properties.ControlType.ValueOrDefault, out ControlType controlType))
+        {
+            return false;
+        }
+        snapshot = (automationId ?? string.Empty, name ?? string.Empty, className ?? string.Empty, controlType.ToString());
+        return true;
+    }
 
     internal static string? FindDescendantText(AutomationElement element, string wanted, WalkHealth health) =>
         DescendantTextSearch.Find(

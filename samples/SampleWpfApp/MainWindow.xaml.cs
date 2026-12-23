@@ -26,6 +26,7 @@ namespace Winsight.Samples.SimpleCounter;
 public partial class MainWindow : Window
 {
     private const string RefuseCloseArgument = "--refuse-close";
+    private const string FreezeOnReadArgument = "--freeze-on-read";
     private const string FileDialogArgumentPrefix = "--file-dialog=";
     private const string ChosenPathLabelId = "ChosenPathLabel";
     private const string NoPathText = "No path chosen";
@@ -47,6 +48,11 @@ public partial class MainWindow : Window
         {
             // A deterministic unsaved-work fixture for the lifecycle safety tests.
             Closing += (_, args) => args.Cancel = true;
+        }
+        if (Environment.GetCommandLineArgs().Contains(FreezeOnReadArgument, StringComparer.Ordinal))
+        {
+            // Unowned, so it is a second top-level window of the same UI thread.
+            ContentRendered += (_, _) => new FreezeOnReadWindow().Show();
         }
         if (Environment.GetCommandLineArgs().FirstOrDefault(
                 a => a.StartsWith(FileDialogArgumentPrefix, StringComparison.Ordinal)) is { } argument)

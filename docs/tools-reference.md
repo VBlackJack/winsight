@@ -73,6 +73,31 @@ requestedMs, retryable: true, retryWith?, last? }`. This is not `timed_out`: the
 requested time has not elapsed. `run_steps` and `replay_steps` use the cap as
 their budget when `maxDurationMs` is omitted, so they report `timedOut`.
 
+## A window that does not answer
+
+An application can freeze, or be busy for too long to answer. What Winsight could
+not read is then never reported as a fact:
+
+| Call | Answer |
+| ---- | ------ |
+| Lookups (`get_element_state`, `click_element`, `type_text`, `select_item`...) and `inspect_ui_tree` | Fail with `target_not_responding`. An absence is never proved. An `index` is refused while one window of the process does not answer, because its matches are missing: give `windowTitle` to search another window. |
+| `observe_scene`, `describe_ui`, `snapshot_ui`, `observe`, `plan_steps`, `repair_locator`, `act_and_observe` | Keep what was read before, with `truncated=true` and `truncationReason="com_error"`. The `surfaceHint` of `observe_scene` starts with `target_not_responding`. |
+| Pictures of the window (`capture_screenshot`, `capture_scene`, `read_text_visually`, `compare_visual_baseline`) | Wait up to 5 seconds for the window, then fail with `target_not_responding`. In `observe` and `act_and_observe`, `screenshotError` says so and the rest of the answer is kept. |
+| `wait_for_element`, `wait_for_visual_change`, `wait_for_visual_stable`, `wait_any` | Keep waiting until their own timeout: a window that is only busy is not a failure. If it is still silent at the end, the two visual waits fail with `target_not_responding` instead of `timed_out`, and the error of the other two names `target_not_responding` after their usual text. In `wait_any` the other conditions are still tried, a `visual_change` starts from the first picture that could be taken, and `timed_out` names the conditions that were never evaluated. |
+| `run_steps`, step before a `wait_visual_change` | The picture before the action is tried for as long as that wait allows. Without it the action is not sent. |
+| `diff_ui`, `act_and_observe`, `click_and_wait` | An element missing from a partial side is reported neither as added nor as removed, unless its whole window opened or closed. Elements that share a key are not compared. |
+| `watch_ui_events` | Watches the windows that answer; `unwatched` names one that did not. Fails when none answers. |
+
+Try again later. When the window is visible and not covered, `capture_screenshot` with
+`captureSource="screen"` copies the screen and does not need its answer.
+
+A window that was already frozen is reported in a few seconds. One that freezes
+while it is being read costs one limit of UI Automation, up to about 35 seconds,
+which Winsight does not shorten because the actions share it. `select_file_dialog`,
+`get_focused_element`, the reading of tooltips, and `select_item` in drop-down
+lists, tabs and lists are not covered, except a WPF list that loads its items on
+demand, searched by exact name (`itemName`).
+
 ## Owner guardrails: deny list, own host, stop switch
 
 The person who runs the server controls what it may act on. These are safety
@@ -134,8 +159,11 @@ first needs it, the protection is off and the server says so on stderr.
 account, and `winsight-mcp --resume` lifts the stop; the installer adds "Stop
 Winsight" and "Resume Winsight" to the Start menu. `winsight-mcp.exe` is not on
 the PATH: run these commands with its full path. While stopped, actions are
-refused and reads and waits keep working. No tool, restart or
-`WINSIGHT_YIELD_OVERRIDE` clears it. The refusal is
+refused and reads and waits keep working. What is already saved is kept too:
+`compare_visual_baseline` creates or replaces no baseline, `capture_screenshot`
+writes neither over an existing file nor in the baseline directory, and no
+application profile is saved. Comparing with a baseline and capturing to a new
+file still work. No tool, restart or `WINSIGHT_YIELD_OVERRIDE` clears it. The refusal is
 `stopped_by_user: the person stopped Winsight at <time>. Nothing was sent. Do not
 retry; tell the user and wait.` with `data: { code, source: "stop_file",
 retryable: false, stoppedSinceUtc }`. Text being typed stops between two
@@ -1057,7 +1085,10 @@ with duplicate occurrences matched in order); persisting elements are compared o
 name, value, toggle, selection, enabled, and visible.
 
 `data.truncated` and `data.truncationReason` report a partial capture on either
-side; the verdict is then `inconclusive` instead of `no_change`.
+side; the verdict is then `inconclusive` instead of `no_change`, and an element
+missing from the partial side is not listed as added or removed, unless its whole
+window opened or closed. Elements that share a key are then not compared, because
+their order may have shifted. The `baseline_captured` answer has both fields too.
 
 ## `click_element`
 
@@ -1319,7 +1350,8 @@ then send a keyboard chord through `SendInput`. This tool does not use
 Raising a window (here and in every tool that does it) restores it only when it
 is minimized: a maximized window stays maximized. A busy window is waited for up
 to 5 seconds; one that still does not answer messages is refused with
-`target_not_responding`, and one that stays minimized
+`target_not_responding` (see
+[A window that does not answer](#a-window-that-does-not-answer)), and one that stays minimized
 with `window_not_restored`. When that wait happened, the session lock and
 `WINSIGHT_YIELD_TO_USER_MS` are checked again before the foreground is taken:
 input from a person that arrived meanwhile refuses the call with `user_active` and its usual
@@ -2038,7 +2070,9 @@ coordinates: pass `captureId` with `x`,`y` to `click_point`, `hover_point` or
 
 **Output path** - `outputPath` must end in `.png` (`output_path_not_png`), and an
 existing non-empty file that is not a PNG image is never overwritten
-(`output_path_not_overwritten`). A failed write leaves an existing file as it
+(`output_path_not_overwritten`). While Winsight is stopped, no existing file is
+overwritten (`stopped_by_user`), also when the stop comes during the capture, and
+no old automatic capture is deleted. A failed write leaves an existing file as it
 was. The same holds for a `run_steps` `screenshot` step.
 
 With `captureSource="screen"`, only the DWM extended frame of the window is
@@ -2231,7 +2265,9 @@ anti-aliased-edge detection. No ML model, GPU, or Python runtime is used.
 
 It can write files (a new baseline, a diff heatmap), so it is announced as
 writing, destructive and not idempotent: a client may ask before it runs, and an
-unknown argument is refused with `unknown_argument` and nothing runs.
+unknown argument is refused with `unknown_argument` and nothing runs. While
+Winsight is stopped, a comparison still works and a write of the baseline is
+refused with `stopped_by_user`.
 
 With `WINSIGHT_DRY_RUN=1`, this tool returns a preview without capturing, pruning
 artifacts, creating a baseline, or replacing an existing baseline, including
@@ -2755,14 +2791,15 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `warning` (`region_uniform`) | `capture_screenshot`, `capture_scene`, `read_text_visually` | Present when the captured or read area is a single color (sampled): check the application (stale or disconnected session) before concluding nothing is displayed. A legitimately blank window also triggers it. Joined with `" | "` when another warning applies. |
 | `warning` (`ocr_language_fallback`), `requestedLanguage` | `read_text_visually` | The requested OCR language was not installed and a recognizer of the same script was used; `language` is the one used. |
 | `titleWithheld` | `list_windows`, `get_focused_element`, `winsight://windows` | `true` when the window title is replaced by `""` because the window does not belong to the session target (desktop-wide listing, or focus outside the target). |
-| `truncationReason` | `observe_scene`, `inspect_ui_tree`, `snapshot_ui` | Explains early traversal stop when `truncated=true`: `time_budget` (`WINSIGHT_SCENE_TRAVERSAL_BUDGET_MS`, default `5000` ms, range `100..120000`), `node_limit`, `max_results`, or `com_error`. |
+| `truncationReason` | `observe_scene`, `inspect_ui_tree`, `snapshot_ui`, `describe_ui`, `observe`, `plan_steps`, `repair_locator`, `act_and_observe` | Explains early traversal stop when `truncated=true`: `time_budget` (`WINSIGHT_SCENE_TRAVERSAL_BUDGET_MS`, default `5000` ms, range `100..120000`), `node_limit`, `max_results`, or `com_error`. |
 | `any_change_unrelated` (`hint`) | `act_verified` | Non-blocking `hint` returned on `verified` when `expect.kind=any_change` matched only elements unrelated to the target (not the target, not its descendants, not a new window), recommending strict kinds (`window_open`, `selected`, `value`, `toggle`, ...). |
 | `sessionLockSource` | `get_user_activity` | Reports which method produced `sessionLocked`: `wts`, `input_desktop`, or `unknown`. |
 | `inputHookWarning` | `get_user_activity` (`diagnostics`) | Present when `WINSIGHT_INPUT_HOOK=1` failed to install, stalled, or was silently removed by Windows (`LowLevelHooksTimeout`), paired with `inputHookActive=false`. |
 | `periodic_micro_move` | `get_user_activity` (`lastInputSource`, `diagnostics`) | Opt-in jiggler filter (`WINSIGHT_IGNORE_PERIODIC_MICRO_MOVES=1`, `WINSIGHT_PERIODIC_MICRO_MOVE_MAX_PX`, default `15` px, `WINSIGHT_PERIODIC_MICRO_MOVE_TOLERANCE_PCT`, default `25`%): regular small mouse-only moves do not reset `humanIdleMs`, and the learned period persists across Winsight and human interruptions. A lightweight background sampler (`WINSIGHT_ACTIVITY_SAMPLE_MS`, default `250` ms, `0` disables) feeds the detector and `recentInputs` between tool calls. |
 | `policy_denied` | Every process-scoped tool, `launch_app` | The deny list or an allow list refuses the process or executable, or `allowOccluded=true` with `captureSource="screen"` while a process list is set. Do not work around it. |
 | `own_host_protected` | Every tool that acts on a process | The target hosts this server. `WINSIGHT_ALLOW_OWN_HOST` lifts it. |
-| `stopped_by_user` | Every action | The person stopped Winsight. When the action is refused before it starts, `data` is `{ code, source, retryable, stoppedSinceUtc? }`. Do not retry. |
+| `target_not_responding` | Lookups, captures, actions that raise a window | The window did not answer in time. Try again later. See [A window that does not answer](#a-window-that-does-not-answer). |
+| `stopped_by_user` | Every action, and what would create or replace a baseline or a profile, overwrite a saved capture, or capture into the baseline directory | The person stopped Winsight. When the action is refused before it starts, `data` is `{ code, source, retryable, stoppedSinceUtc? }`. Do not retry. |
 | `target_disabled` | `act_verified`, verified batches | The target is disabled and otherwise unchanged; status `stale`, nothing sent. |
 | `process_exited` | `act_verified`, verified batches | The process ended after the action: `dispatched_unconfirmed` with `evidence: { processExited, exitCode?, exception? }`, except `window_closed` with exit code `0`, which is `verified`. |
 | `window_renamed` | `act_verified` `absent`, verified batches | The window named by the expectation still exists under another title: the absence is not proved. |

@@ -16,6 +16,7 @@ using System.Runtime.InteropServices;
 using FlaUI.Core.AutomationElements;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -56,9 +57,16 @@ public sealed class UiTreeInspector
         }
 
         using UIA3Automation automation = UiaClient.Create();
+        WalkHealth health = new();
         IReadOnlyList<WindowRoot> windows =
-            ElementFinder.ResolveWindows(automation, processId, windowTitle);
+            ElementFinder.ResolveWindows(automation, processId, windowTitle, health);
 
+        // The window is there: it did not answer.
+        if (health.NotResponding is { } silent &&
+            ElementFinder.LacksPreferredWindow(processId, windowTitle, windows, mainWindow))
+        {
+            throw silent;
+        }
         if (windows.Count == 0)
         {
             string scope = string.IsNullOrEmpty(windowTitle)
@@ -75,17 +83,20 @@ public sealed class UiTreeInspector
         TraversalBudget budget = timeBudget is TimeSpan explicitBudget
             ? new TraversalBudget(explicitBudget, UiaDefaults.MaxTraversalNodes, timeProvider)
             : TraversalBudget.FromEnvironment(UiaDefaults.MaxTraversalNodes, timeProvider);
-        UiElementNode root = BuildNode(
-            windows.First(w => w.Handle == chosen).Element, depth: 0, maxDepth, budget);
+        WalkHealth reads = new();
+        UiElementNode root;
+        using (new WindowReadGuard(chosen, processId, reads))
+        {
+            root = BuildNode(windows.First(w => w.Handle == chosen).Element, depth: 0, maxDepth, budget);
+        }
 
         bool hasFilter = !string.IsNullOrEmpty(controlTypeFilter)
             || !string.IsNullOrEmpty(nameContainsFilter);
         UiElementNode result = hasFilter
             ? Prune(root, controlTypeFilter, nameContainsFilter) ?? root with { Children = Array.Empty<UiElementNode>() }
             : root;
-        return budget.IsTruncated
-            ? result with { Truncated = true, TruncationReason = budget.TruncationReason }
-            : result;
+        string? reason = budget.TruncationReason ?? (reads.Complete ? null : TraversalTruncationReasons.ComError);
+        return reason is null ? result : result with { Truncated = true, TruncationReason = reason };
     }
 
     private static UiElementNode BuildNode(

@@ -182,6 +182,37 @@ public sealed class StepRunner
                     break;
                 }
 
+                // A visual-change wait must compare against the screen before the
+                // action that precedes it, or a fast change happens before its reference.
+                // A window that does not answer gives no such picture: the action is not sent.
+                // Taken ahead of the foreground check, because waiting for it can take long.
+                OperationResult? unpictured = null;
+                if (screenStep && !dryRun && i + 1 < steps.Count &&
+                    Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
+                {
+                    reference?.Dispose();
+                    reference = null;
+                    int? remainingMs = maxDurationMs is int total
+                        ? (int)Math.Max(0, total - stopwatch.ElapsedMilliseconds)
+                        : null;
+                    try
+                    {
+                        reference = TryCaptureReference(
+                            steps[i + 1], defaultProcessId, new StepContext(remainingMs, cancellationToken));
+                    }
+                    catch (TargetNotRespondingException ex)
+                    {
+                        unpictured = ReferenceRefusal(step, ex);
+                    }
+                    // The picture can take long: the caller may have given up and the budget run out since.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (unpictured is null && maxDurationMs is int end && stopwatch.ElapsedMilliseconds >= end)
+                    {
+                        timedOut = true;
+                        break;
+                    }
+                }
+
                 if (guardForeground && screenStep)
                 {
                     ForegroundSample current = _foreground.Read();
@@ -197,15 +228,6 @@ public sealed class StepRunner
                     }
                 }
 
-                // A visual-change wait must compare against the screen before the
-                // action that precedes it, or a fast change happens before its reference.
-                if (screenStep && !dryRun && i + 1 < steps.Count &&
-                    Normalize(steps[i + 1].Action) == WaitVisualChangeAction)
-                {
-                    reference?.Dispose();
-                    reference = TryCaptureReference(steps[i + 1], defaultProcessId, cancellationToken);
-                }
-
                 StepContext context = new(
                     maxDurationMs is int limit
                         ? (int)Math.Max(1, limit - stopwatch.ElapsedMilliseconds)
@@ -216,7 +238,8 @@ public sealed class StepRunner
                 };
                 inProgress = i;
                 Notify(observer, listener => listener.Starting(i));
-                OperationResult outcome = ExecuteSafely(step, defaultProcessId, dryRun, reference, context);
+                OperationResult outcome =
+                    unpictured ?? ExecuteSafely(step, defaultProcessId, dryRun, reference, context);
                 inProgress = null;
                 if (context.Cut is { } cut && ReportCut(cut, outcome) is { } reported)
                 {
@@ -282,22 +305,40 @@ public sealed class StepRunner
         }
     }
 
-    private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId, CancellationToken cancellationToken)
+    private Bitmap? TryCaptureReference(BatchStep wait, int? defaultProcessId, StepContext context)
     {
         if ((wait.ProcessId ?? defaultProcessId) is not int processId)
         {
             return null;
         }
+        // The picture has the patience of the wait it serves. Invalid options are refused
+        // by the wait itself and earn no patience here.
+        VisualWaitOptions options = VisualOptions(wait);
+        options = options.Validate() is null ? FitToBudget(options, context) : new VisualWaitOptions(TimeoutMs: 0);
         try
         {
-            return _waits.CaptureReference(processId, wait);
+            return VisualWaiter.Grab(
+                () => _waits.CaptureReference(processId, wait),
+                options,
+                new StopwatchClock(context.Token),
+                context.Token);
         }
-        catch (Exception ex) when (!IsFatal(ex) && !IsAbandoned(ex, cancellationToken))
+        catch (Exception ex) when (ex is not TargetNotRespondingException &&
+            !IsFatal(ex) && !IsAbandoned(ex, context.Token))
         {
             // GDI+ fails with several exception types, none of which may cost the
             // journal. The wait captures its own reference when it runs.
             return null;
         }
+    }
+
+    private static OperationResult ReferenceRefusal(BatchStep step, TargetNotRespondingException exception)
+    {
+        ClassifiedFailure failure = FailureClassifier.Classify(exception);
+        return OperationResult.FailureWith(
+            $"{step.Action} step not sent: the wait_visual_change that follows needs a picture of the window " +
+            $"taken before it. {FailureClassifier.Describe(exception)}",
+            new { code = failure.Code, cause = failure.Cause });
     }
 
     /// <summary>The failure to report for a step the budget shortened, or null when that did not matter.</summary>
@@ -763,8 +804,18 @@ public sealed class StepRunner
         }
         ScreenshotResult result = _capture.Capture(
             processId, step.OutputPath, step.WindowTitle,
-            region: step.Region, scale: step.Scale ?? CaptureImage.FullScale);
+            region: step.Region, scale: step.Scale ?? CaptureImage.FullScale,
+            beforeWrite: () => RefuseReplacementWhenStopped(step.OutputPath));
         return OperationResult.OkWith(CaptureStore.Remember(result, _captures));
+    }
+
+    // Asked right before the write: the person may have stopped Winsight during the capture.
+    private static void RefuseReplacementWhenStopped(string path)
+    {
+        if (File.Exists(path) && UserActivityPolicy.EvaluateStop() is { } stopped)
+        {
+            throw new InvalidOperationException(stopped.Message);
+        }
     }
 
     private static ElementLocator Locator(BatchStep step) => new(

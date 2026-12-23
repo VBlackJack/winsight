@@ -25,6 +25,13 @@ namespace Winsight.Core.Modules.Diagnostics;
 /// </summary>
 public static class UiaFailures
 {
+    // UIA_E_TIMEOUT. FlaUI turns it into a TimeoutException, of the same value, for some calls only.
+    private const int UiaTimeout = unchecked((int)0x80131505);
+
     public static bool IsTransient(Exception exception) => exception is
         FlaUIException or COMException or TimeoutException or Win32Exception or UnauthorizedAccessException;
+
+    /// <summary>The provider did not answer within the limit of UI Automation.</summary>
+    public static bool IsTimeout(Exception exception) =>
+        exception is TimeoutException or COMException { HResult: UiaTimeout };
 }

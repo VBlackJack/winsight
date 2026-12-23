@@ -127,6 +127,37 @@ public class AgentExperienceScenarioTests
         }
     }
 
+    [Fact]
+    public void An_observation_cut_at_its_maximum_says_so()
+    {
+        using Process process = Process.Start(
+            new ProcessStartInfo(SampleAppLocator.ResolveExecutablePath()) { UseShellExecute = false })
+            ?? throw new InvalidOperationException("Failed to start sample app.");
+
+        try
+        {
+            OperationResult appeared = new ElementWaiter().Wait(
+                process.Id, new ElementLocator(AutomationId: CountLabelId), WaitCondition.Exists,
+                cancellationToken: TestContext.Current.CancellationToken);
+            appeared.Success.Should().BeTrue(appeared.Error);
+
+            using JsonDocument observed = Parse(AgentExperienceTool.Observe(
+                new WindowDiscovery(), new AffordanceScanner(), new WindowCapture(), new SessionTarget(),
+                new SessionMemory(), maxResults: 1, processId: process.Id));
+
+            JsonElement data = observed.RootElement.GetProperty("data");
+            data.GetProperty("truncated").GetBoolean().Should().BeTrue(observed.RootElement.ToString());
+            data.GetProperty("truncationReason").GetString().Should().Be(TraversalTruncationReasons.MaxResults);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
     private static JsonDocument Parse(string json) => JsonDocument.Parse(json);
 
     private static string? AutomationIdOf(JsonElement element) =>

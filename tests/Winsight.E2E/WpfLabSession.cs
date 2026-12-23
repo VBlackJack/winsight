@@ -38,7 +38,10 @@ internal sealed class WpfLabSession : IDisposable
     public int ProcessId => _process.Id;
 
     /// <summary>Launch the lab; <paramref name="arguments"/> opt into extra surfaces such as the pointer probe.</summary>
-    public static WpfLabSession Start(params string[] arguments)
+    public static WpfLabSession Start(params string[] arguments) => Start(readyTimeoutMs: null, arguments);
+
+    /// <summary><see cref="Start(string[])"/> with its own ready limit; null keeps the default wait limit.</summary>
+    internal static WpfLabSession Start(int? readyTimeoutMs, string[] arguments)
     {
         string executablePath = SampleAppLocator.ResolveLabExecutablePath();
         File.Exists(executablePath).Should().BeTrue(
@@ -48,17 +51,30 @@ internal sealed class WpfLabSession : IDisposable
         {
             startInfo.ArgumentList.Add(argument);
         }
+        Stopwatch sinceStart = Stopwatch.StartNew();
         Process process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start the WPF lab.");
         WpfLabSession session = new(process);
         OperationResult ready = new ElementWaiter().Wait(
-            process.Id, new ElementLocator(AutomationId: ReadyElementId), WaitCondition.Exists, windowTitle: MainWindowTitle);
+            process.Id, new ElementLocator(AutomationId: ReadyElementId), WaitCondition.Exists,
+            timeoutMs: readyTimeoutMs, windowTitle: MainWindowTitle);
+        string failure = string.Empty;
         if (!ready.Success)
         {
+            // Read before Dispose, which kills the process.
+            failure = $"{ready.Error} {DescribeProcess(process, sinceStart.ElapsedMilliseconds)}";
             session.Dispose();
         }
-        ready.Success.Should().BeTrue(ready.Error);
+        ready.Success.Should().BeTrue("{0}", failure);
         return session;
+    }
+
+    private static string DescribeProcess(Process process, long elapsedMs)
+    {
+        process.Refresh();
+        string exit = process.HasExited ? $"exited with code {process.ExitCode}" : "still running";
+        bool noMainWindow = process.HasExited || process.MainWindowHandle == IntPtr.Zero;
+        return $"Process {exit}; MainWindowHandle is zero: {noMainWindow}; {elapsedMs} ms since the start.";
     }
 
     /// <summary>Current Name of a lab element, or the lookup error.</summary>

@@ -141,18 +141,38 @@ public static class CaptureScreenshotTool
                     },
                 };
             }
+            if (StopRefusalFor(outputPath) is { } stopRefusal)
+            {
+                return stopRefusal;
+            }
             var resolvedPath = string.IsNullOrWhiteSpace(outputPath)
                 ? ScreenshotOutput.BuildTimestampedPath(ScreenshotPrefix)
                 : outputPath;
-            ScreenshotResult screenshot = capture.Capture(
-                pid,
-                resolvedPath,
-                windowTitle,
-                mainWindow,
-                parsedSource,
-                allowOccluded,
-                region,
-                scale);
+            ScreenshotResult screenshot;
+            try
+            {
+                screenshot = capture.Capture(
+                    pid,
+                    resolvedPath,
+                    windowTitle,
+                    mainWindow,
+                    parsedSource,
+                    allowOccluded,
+                    region,
+                    scale,
+                    // Asked again: the person may have stopped Winsight during the capture.
+                    beforeWrite: () =>
+                    {
+                        if (StopRefusalFor(outputPath) is { } late)
+                        {
+                            throw new StoppedBeforeWriteException(late);
+                        }
+                    });
+            }
+            catch (StoppedBeforeWriteException stopped)
+            {
+                return stopped.Refusal;
+            }
             screenshot = Remember(screenshot, captures);
             string json = JsonSerializer.Serialize(OperationResult.OkWith(screenshot), JsonOptions.Default);
 
@@ -167,6 +187,20 @@ public static class CaptureScreenshotTool
             }
             return result;
         });
+    }
+
+    // A saved image, a visual baseline for one, is not replaced while the person has stopped Winsight.
+    // Under the baseline directory even a new file is refused: a later comparison would trust it.
+    private static CallToolResult? StopRefusalFor(string? outputPath) =>
+        !string.IsNullOrWhiteSpace(outputPath) &&
+        (File.Exists(outputPath) || CompareVisualBaselineTool.IsUnderBaselineDirectory(outputPath))
+            ? CompareVisualBaselineTool.RefuseWhenStopped()
+            : null;
+
+    // Carries the refusal out of the capture, past its write.
+    private sealed class StoppedBeforeWriteException(CallToolResult refusal) : Exception
+    {
+        public CallToolResult Refusal { get; } = refusal;
     }
 
     internal static ScreenshotResult Remember(ScreenshotResult screenshot, CaptureStore? captures) =>

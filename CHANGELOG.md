@@ -7,6 +7,28 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-23
+
+### Changed
+
+- While Winsight is stopped, what is already saved is kept: `compare_visual_baseline` creates or replaces no baseline, `capture_screenshot` writes neither over an existing file nor in the baseline directory, and no application profile is saved. All answer `stopped_by_user`. Comparing with a baseline and capturing to a new file still work.
+- A lookup in a window that does not answer, and `inspect_ui_tree`, fail with `target_not_responding` instead of "No top-level window found" or "No window of process ... has a title containing ...". While one window of the process does not answer, a locator with an `index` is refused: the index could name another element.
+- `diff_ui`, `act_and_observe` and `click_and_wait` no longer list an element as added or removed when it is only missing from a side that was read in part (a window that does not answer, or more than 200 actionable elements), and then no longer compare elements that share a key. The verdict can be `inconclusive` where it was `changed`.
+- `observe` and `act_and_observe` with `includeScreenshot=true` answer without `screenshot` when the window does not answer: the new field `screenshotError` says why, and the rest of the answer is kept.
+- In `run_steps`, the action before a `wait_visual_change` is not sent when the window does not answer in time for the picture before it.
+
+### Fixed
+
+- `capture_screenshot`, `capture_scene`, `read_text_visually`, `compare_visual_baseline` and `observe_scene(includeOcr=true)` never came back when the application was frozen. They now wait up to 5 seconds, then fail with `target_not_responding`; `observe_scene` keeps the elements it read.
+- `select_item` in a tree or a grid answered that the item does not exist when the application froze during the search. It now fails with `target_not_responding`.
+- `run_steps` no longer sends an action when the batch was cancelled, or its time was over, while the picture before that action was being taken.
+- While Winsight is stopped, old automatic captures are no longer deleted.
+- The first `diff_ui` answer says when the window was read in part (`truncated`, `truncationReason`).
+- Reading an application that froze during the reading could take minutes. It now ends after one limit of UI Automation, up to about 35 seconds.
+- `describe_ui`, `snapshot_ui`, `observe`, `plan_steps`, `repair_locator` and `act_and_observe` presented a frozen window as an empty one. They now say that the answer is partial (`truncated`, `truncationReason`).
+- `watch_ui_events` says when a window did not answer and is not watched (`unwatched`).
+- `compare_visual_baseline`, and the other tools that take the main window of a process, no longer pick a small overlay of the system in its place.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

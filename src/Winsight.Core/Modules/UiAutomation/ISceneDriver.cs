@@ -49,6 +49,8 @@ public interface ISceneDriver
     /// <summary>
     /// The current state of an observed element, found again by its identity in
     /// its window, with its text uncut. Null when it is gone or the driver cannot tell.
+    /// Throws <see cref="Diagnostics.TargetNotRespondingException"/> when its window
+    /// does not answer, so that silence is not taken for an element that left.
     /// </summary>
     ElementState? ReadPinned(int processId, SceneElement element) => null;
 }

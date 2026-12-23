@@ -27,9 +27,12 @@ public sealed class ProfileRunPrivacyTests : IDisposable
 
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "winsight-tests", Guid.NewGuid().ToString("N"));
     private readonly TruthHarness _harness = new();
+    // The stop switch of the person must not decide these tests.
+    private readonly GuardrailScope _scope = new();
 
     public void Dispose()
     {
+        _scope.Dispose();
         if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
     }
 

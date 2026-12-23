@@ -15,6 +15,7 @@
 using FlaUI.Core.AutomationElements;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -36,10 +37,21 @@ public sealed class ElementStateReader
     {
         using UIA3Automation automation = UiaClient.Create();
         ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
-        OperationResult result = search.Found
-            ? OperationResult.OkWith(BuildState(search.Match!))
-            : OperationResult.FailureWith(search.Error!, search.Candidates);
-        return new ElementProbe(result, search.Status, search.Complete);
+        if (!search.Found)
+        {
+            return new ElementProbe(
+                OperationResult.FailureWith(search.Error!, search.Candidates), search.Status, search.Complete);
+        }
+        try
+        {
+            using WindowReadGuard guard = new(search.Match!.WindowHandle, processId);
+            return new ElementProbe(
+                OperationResult.OkWith(BuildState(search.Match)), search.Status, search.Complete);
+        }
+        catch (TargetNotRespondingException ex)
+        {
+            return new ElementProbe(OperationResult.Failure(ex.Message), search.Status, Complete: false);
+        }
     }
 
     /// <summary>

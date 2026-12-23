@@ -14,6 +14,7 @@
 
 using System.Diagnostics;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -46,7 +47,6 @@ internal static class WindowFocus
     private const int TargetProbeTimeoutMs = 5000;
     // Past this the target made us wait, long enough for a person to have come back.
     private const int ProbeWaitRecheckMs = 50;
-    private const string TargetNotRespondingCode = "target_not_responding";
     private const string WindowNotRestoredCode = "window_not_restored";
 
     internal static WindowFocusResult FocusProcessWindow(int processId, string? windowTitle)
@@ -183,7 +183,7 @@ internal static class WindowFocus
         if (!backend.IsResponding(windowHandle, TargetProbeTimeoutMs))
         {
             return WindowFocusResult.Failure(
-                $"{TargetNotRespondingCode}: window 0x{windowHandle.ToInt64():x} (\"{windowTitle}\", process " +
+                $"{TargetNotRespondingException.Code}: window 0x{windowHandle.ToInt64():x} (\"{windowTitle}\", process " +
                 $"{processId}) does not answer messages, so it was not brought to the foreground.",
                 windowHandle,
                 windowTitle);

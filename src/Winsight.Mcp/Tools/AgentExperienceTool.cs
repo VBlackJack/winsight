@@ -17,6 +17,7 @@ using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.Orchestration;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Mcp.Serialization;
@@ -111,19 +112,29 @@ public static partial class AgentExperienceTool
             }
 
             IReadOnlyList<WindowDescriptor> windows = discovery.List(pid);
-            IReadOnlyList<UiInteractable> elements = scanner.Describe(pid, windowTitle, maxResults);
+            UiScan scan = Scan(scanner, pid, windowTitle, maxResults);
+            IReadOnlyList<UiInteractable> elements = scan.Elements;
             memory.RecordObservation(pid, windowTitle, elements);
 
             ScreenshotResult? screenshot = null;
+            string? screenshotError = null;
             if (includeScreenshot)
             {
-                screenshot = capture.Capture(
-                    pid,
-                    ScreenshotOutput.BuildTimestampedPath(ObservePrefix),
-                    windowTitle,
-                    mainWindow: false,
-                    captureSource: parsedSource,
-                    allowOccluded: allowOccluded);
+                try
+                {
+                    screenshot = capture.Capture(
+                        pid,
+                        ScreenshotOutput.BuildTimestampedPath(ObservePrefix),
+                        windowTitle,
+                        mainWindow: false,
+                        captureSource: parsedSource,
+                        allowOccluded: allowOccluded);
+                }
+                catch (TargetNotRespondingException ex)
+                {
+                    // What was read stands without its picture.
+                    screenshotError = ex.Message;
+                }
             }
 
             var response = new
@@ -133,8 +144,11 @@ public static partial class AgentExperienceTool
                 windowTitle,
                 windows,
                 elements,
+                truncated = scan.Truncated,
+                truncationReason = scan.TruncationReason,
                 nextActions = SuggestActions(elements, pid, windowTitle),
                 screenshot,
+                screenshotError,
                 memory = memory.Snapshot(target.ProcessId),
             };
             return JsonSerializer.Serialize(OperationResult.OkWith(response), JsonOptions.Default);
@@ -175,7 +189,8 @@ public static partial class AgentExperienceTool
                     JsonOptions.Default);
             }
 
-            IReadOnlyList<UiInteractable> elements = scanner.Describe(pid, windowTitle, 100);
+            UiScan scan = Scan(scanner, pid, windowTitle, 100);
+            IReadOnlyList<UiInteractable> elements = scan.Elements;
             memory.RecordObservation(pid, windowTitle, elements);
             List<RankedInteractable> ranked = RankElements(goal, elements, maxResults: 5);
             RankedInteractable? first = ranked.Count > 0 ? ranked[0] : null;
@@ -200,6 +215,8 @@ public static partial class AgentExperienceTool
                 suggestedTool = "run_steps",
                 suggestedRun = new { dryRun = true, processId = pid, steps },
                 candidates = ranked,
+                truncated = scan.Truncated,
+                truncationReason = scan.TruncationReason,
                 memoryMatches = memory.Find(goal, pid, windowTitle, maxResults: 5),
             };
             return JsonSerializer.Serialize(OperationResult.OkWith(response), JsonOptions.Default);
@@ -236,7 +253,8 @@ public static partial class AgentExperienceTool
                     JsonOptions.Default);
             }
 
-            IReadOnlyList<UiInteractable> elements = scanner.Describe(pid, windowTitle, 100);
+            UiScan scan = Scan(scanner, pid, windowTitle, 100);
+            IReadOnlyList<UiInteractable> elements = scan.Elements;
             memory.RecordObservation(pid, windowTitle, elements);
             var response = new
             {
@@ -249,6 +267,8 @@ public static partial class AgentExperienceTool
                         match.Element,
                         locatorArgs = LocatorArgs(match.Element),
                     }),
+                truncated = scan.Truncated,
+                truncationReason = scan.TruncationReason,
                 memory = memory.Find(query, pid, windowTitle, maxResults: 10),
                 suggestedTool = "run_steps",
                 suggestedArgs = new
@@ -346,12 +366,24 @@ public static partial class AgentExperienceTool
             }
             UiSnapshot after = snapshotter.Capture(pid, windowTitle);
             UiChange change = UiDiffer.Diff(before, after);
-            IReadOnlyList<UiInteractable> elements = scanner.Describe(pid, windowTitle, 100);
+            UiScan scan = Scan(scanner, pid, windowTitle, 100);
+            IReadOnlyList<UiInteractable> elements = scan.Elements;
             memory.RecordObservation(pid, windowTitle, elements);
 
-            ScreenshotResult? screenshot = includeScreenshot
-                ? capture.Capture(pid, ScreenshotOutput.BuildTimestampedPath(ObservePrefix), windowTitle)
-                : null;
+            ScreenshotResult? screenshot = null;
+            string? screenshotError = null;
+            if (includeScreenshot)
+            {
+                try
+                {
+                    screenshot = capture.Capture(pid, ScreenshotOutput.BuildTimestampedPath(ObservePrefix), windowTitle);
+                }
+                catch (TargetNotRespondingException ex)
+                {
+                    // The step was already run: its journal outweighs the picture of its result.
+                    screenshotError = ex.Message;
+                }
+            }
             var data = new
             {
                 processId = pid,
@@ -359,10 +391,31 @@ public static partial class AgentExperienceTool
                 action = result,
                 change,
                 elements,
+                truncated = scan.Truncated,
+                truncationReason = scan.TruncationReason,
                 screenshot,
+                // Omitted from the JSON when null.
+                screenshotError,
             };
             return JsonSerializer.Serialize(AgentMacroResult.FromBatch("act_and_observe", result, data), JsonOptions.Default);
         });
     }
 
+    private static UiScan Scan(AffordanceScanner scanner, int processId, string? windowTitle, int maxResults)
+    {
+        IReadOnlyList<UiInteractable> elements = scanner.DescribeWithBudget(
+            processId, windowTitle, maxResults, out bool truncated, out string? truncationReason);
+        return UiScan.Of(elements, truncated, truncationReason);
+    }
+
+    /// <summary>
+    /// What a scan read. The two truncation members are null, so absent from the
+    /// answer, unless the scan was cut: an empty list alone would pass for a fact.
+    /// </summary>
+    internal readonly record struct UiScan(
+        IReadOnlyList<UiInteractable> Elements, bool? Truncated, string? TruncationReason)
+    {
+        public static UiScan Of(IReadOnlyList<UiInteractable> elements, bool truncated, string? truncationReason) =>
+            truncated ? new(elements, true, truncationReason) : new(elements, null, null);
+    }
 }

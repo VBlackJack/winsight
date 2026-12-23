@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using System.Globalization;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Mcp.Tools;
 
@@ -55,7 +56,8 @@ internal static class ScreenshotOutput
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePrefix);
         string directory = ResolveDirectory();
-        if (pruneOldCaptures)
+        // Nothing already saved is deleted while the person has stopped Winsight.
+        if (pruneOldCaptures && UserActivityPolicy.EvaluateStop() is null)
         {
             PruneOldCaptures(directory, filePrefix);
         }

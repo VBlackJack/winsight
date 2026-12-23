@@ -79,7 +79,7 @@ public static partial class FailureClassifier
             ElementNotAvailableException or COMException { HResult: UiaElementNotAvailable } => ElementGoneCode,
             ElementNotEnabledException or COMException { HResult: UiaElementNotEnabled } => ElementDisabledCode,
             NoClickablePointException or COMException { HResult: UiaNoClickablePoint } => NoClickablePointCode,
-            TimeoutException => TimeoutCode,
+            _ when UiaFailures.IsTimeout(exception) => TimeoutCode,
             UnauthorizedAccessException or { HResult: AccessDeniedHResult }
                 or Win32Exception { NativeErrorCode: Win32AccessDenied } => AccessDeniedCode,
             ArgumentException => InvalidArgumentsCode,

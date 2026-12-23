@@ -203,7 +203,7 @@ public sealed class ElementWaiter
         string Health = "",
         bool Complete = true);
 
-    private sealed record WaitExpectation(
+    internal sealed record WaitExpectation(
         string? Text,
         Regex? NamePattern,
         int? Count,
@@ -233,6 +233,64 @@ public sealed class ElementWaiter
             // Treat as an unmet condition and let the next poll retry.
             health.Drop(ex);
             return new PollResult(ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe(), Complete: false);
+        }
+        return Conclude(
+            processId, locator, condition, expectation, matches, status, health, WindowProbes.Native);
+    }
+
+    /// <summary><see cref="Judge"/> under the guard of the window of the match it reads.</summary>
+    internal static PollResult Conclude(
+        int processId,
+        ElementLocator locator,
+        WaitCondition condition,
+        WaitExpectation expectation,
+        List<ElementMatch> matches,
+        ElementLookupStatus status,
+        WalkHealth health,
+        WindowProbes probes)
+    {
+        // Exists reads the first of several matches; the other conditions need a unique one.
+        int? picked = locator.Index ?? (matches.Count == 1 || condition == WaitCondition.Exists ? 0 : null);
+        // No second limit is paid on a window already known to be silent.
+        // A short probe: the next poll asks again.
+        if (ElementFinder.IsAnsweredBySilence(
+            matches, locator.Index, picked, health, probes, WindowReadGuard.ProbeTimeoutMs))
+        {
+            string advice = locator.Index is null ? string.Empty : $" {ElementFinder.IndexWhileSilent}";
+            return new PollResult(
+                ConditionMet: false, matches.Count, State: null, Health: health.Describe() + advice,
+                Complete: false);
+        }
+        try
+        {
+            using WindowReadGuard? guard = picked is int index && index >= 0 && index < matches.Count
+                ? new WindowReadGuard(matches[index].WindowHandle, processId, health, probes)
+                : null;
+            return Judge(processId, locator, condition, expectation, matches, status, health);
+        }
+        catch (TargetNotRespondingException ex)
+        {
+            health.Drop(ex);
+            return new PollResult(
+                ConditionMet: false, matches.Count, State: null, Health: health.Describe(), Complete: false);
+        }
+    }
+
+    /// <summary>What one walk says about the condition.</summary>
+    internal static PollResult Judge(
+        int processId,
+        ElementLocator locator,
+        WaitCondition condition,
+        WaitExpectation expectation,
+        List<ElementMatch> matches,
+        ElementLookupStatus status,
+        WalkHealth health)
+    {
+        // Nothing found while a window was silent: neither present nor absent.
+        if (matches.Count == 0 && health.NotResponding is not null)
+        {
+            return new PollResult(
+                ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe(), Complete: false);
         }
         int totalMatches = matches.Count;
 
@@ -286,10 +344,25 @@ public sealed class ElementWaiter
                     state = ElementStateReader.BuildState(matches[0]);
                     if (condition == WaitCondition.ChildCount)
                     {
-                        childCount = WaitConditionEvaluator.CountChildren(
-                            matches[0].Element.FindAllChildren()
-                                .Select(c => c.Properties.ControlType.ValueOrDefault.ToString()),
-                            expectation.ChildControlType);
+                        // A slow and empty list is not a count of zero.
+                        WalkHealth childHealth = new();
+                        if (!childHealth.TryRead(matches[0].Element.FindAllChildren, out AutomationElement[] children) ||
+                            !childHealth.Complete)
+                        {
+                            return new PollResult(false, 1, null, Health: childHealth.Describe(), Complete: false);
+                        }
+                        // One provider call per timed read.
+                        List<string> types = new(children.Length);
+                        foreach (AutomationElement child in children)
+                        {
+                            if (!childHealth.TryRead(
+                                () => child.Properties.ControlType.ValueOrDefault.ToString(), out string type))
+                            {
+                                return new PollResult(false, 1, null, Health: childHealth.Describe(), Complete: false);
+                            }
+                            types.Add(type);
+                        }
+                        childCount = WaitConditionEvaluator.CountChildren(types, expectation.ChildControlType);
                     }
                 }
                 catch (Exception ex) when (UiaFailures.IsTransient(ex))

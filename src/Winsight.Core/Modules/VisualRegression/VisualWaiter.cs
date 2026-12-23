@@ -17,6 +17,7 @@ using System.Drawing;
 using System.Globalization;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.VisualRegression;
 
@@ -99,14 +100,24 @@ public sealed class VisualWaiter
     public const string ConditionChange = "change";
     public const string ConditionStable = "stable";
     private const string TimedOutCode = "timed_out";
+    // A first picture later than this is why a wait may have run out of time.
+    private const int LateFirstPictureMs = 1000;
 
     private readonly WindowCapture _capture;
     private readonly VisualDiffer _differ;
+    private readonly Func<CancellationToken, IWaitClock> _startClock;
 
     public VisualWaiter(WindowCapture capture, VisualDiffer differ)
+        : this(capture, differ, token => new StopwatchClock(token))
+    {
+    }
+
+    internal VisualWaiter(
+        WindowCapture capture, VisualDiffer differ, Func<CancellationToken, IWaitClock> startClock)
     {
         _capture = capture;
         _differ = differ;
+        _startClock = startClock;
     }
 
     /// <summary>
@@ -126,7 +137,12 @@ public sealed class VisualWaiter
             return OperationResult.Failure(invalid);
         }
         VisualDiffOptions diff = DiffOptions(options);
-        using CapturedFrame? initial = reference is null ? _capture.CaptureFrame(processId, windowTitle, region) : null;
+        // Started before the first capture: the time limit bounds the whole call.
+        IWaitClock clock = _startClock(cancellationToken);
+        using CapturedFrame? initial = reference is null
+            ? Grab(() => _capture.CaptureFrame(processId, windowTitle, region), options, clock, cancellationToken)
+            : null;
+        long? firstPictureMs = initial is null ? null : clock.ElapsedMs;
         WindowRegion used = initial?.Region ?? region ?? new WindowRegion(0, 0, reference!.Width, reference.Height);
         return RunChange(
             reference ?? initial!.Bitmap,
@@ -134,7 +150,8 @@ public sealed class VisualWaiter
             (a, b) => _differ.Compare(a, b, diff),
             options,
             used,
-            new StopwatchClock(cancellationToken),
+            clock,
+            firstPictureMs,
             cancellationToken);
     }
 
@@ -151,14 +168,16 @@ public sealed class VisualWaiter
             return OperationResult.Failure(invalid);
         }
         VisualDiffOptions diff = DiffOptions(options);
-        using CapturedFrame first = _capture.CaptureFrame(processId, windowTitle, region);
+        IWaitClock clock = _startClock(cancellationToken);
+        using CapturedFrame first = Grab(
+            () => _capture.CaptureFrame(processId, windowTitle, region), options, clock, cancellationToken);
         return RunStable(
             first.Bitmap,
             () => _capture.CaptureFrame(processId, windowTitle, region).Detach(),
             (a, b) => _differ.Compare(a, b, diff),
             options,
             first.Region,
-            new StopwatchClock(cancellationToken),
+            clock,
             cancellationToken);
     }
 
@@ -169,7 +188,19 @@ public sealed class VisualWaiter
         VisualWaitOptions options,
         WindowRegion region,
         IWaitClock clock,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunChange(reference, grab, compare, options, region, clock, firstPictureMs: null, cancellationToken);
+
+    // firstPictureMs is when a reference taken on this clock arrived, or null when it came from elsewhere.
+    private static OperationResult RunChange(
+        Bitmap reference,
+        Func<Bitmap> grab,
+        Func<Bitmap, Bitmap, VisualDiffResult> compare,
+        VisualWaitOptions options,
+        WindowRegion region,
+        IWaitClock clock,
+        long? firstPictureMs,
+        CancellationToken cancellationToken)
     {
         int frames = 0;
         while (true)
@@ -177,8 +208,10 @@ public sealed class VisualWaiter
             cancellationToken.ThrowIfCancellationRequested();
             VisualDiffResult last;
             WindowRegion? changed = null;
-            using (Bitmap current = grab())
+            using (Bitmap current = Grab(grab, options, clock, cancellationToken))
             {
+                // With a reference from elsewhere, the first grab is the first picture of the window.
+                firstPictureMs ??= clock.ElapsedMs;
                 frames++;
                 last = compare(reference, current);
                 if (!last.Passed)
@@ -197,7 +230,8 @@ public sealed class VisualWaiter
                     string.Create(
                         CultureInfo.InvariantCulture,
                         $"{TimedOutCode}: no visible change within {options.TimeoutMs} ms ({frames} captures; " +
-                        $"last SSIM {last.Ssim:F4}, local SSIM {last.LocalSsimMin:F4})."),
+                        $"last SSIM {last.Ssim:F4}, local SSIM {last.LocalSsimMin:F4}).") +
+                    LateAnswerNote(firstPictureMs.Value),
                     Result(ConditionChange, false, clock, frames, last, region));
             }
             clock.Sleep(options.PollMs);
@@ -213,6 +247,7 @@ public sealed class VisualWaiter
         IWaitClock clock,
         CancellationToken cancellationToken = default)
     {
+        long firstPictureMs = clock.ElapsedMs;
         Bitmap previous = (Bitmap)first.Clone();
         int frames = 1;
         int unchanged = 0;
@@ -222,7 +257,7 @@ public sealed class VisualWaiter
             {
                 clock.Sleep(options.PollMs);
                 cancellationToken.ThrowIfCancellationRequested();
-                Bitmap current = grab();
+                Bitmap current = Grab(grab, options, clock, cancellationToken);
                 frames++;
                 VisualDiffResult last = compare(previous, current);
                 unchanged = last.Passed ? unchanged + 1 : 0;
@@ -242,7 +277,7 @@ public sealed class VisualWaiter
                             CultureInfo.InvariantCulture,
                             $"{TimedOutCode}: the window was still changing after {options.TimeoutMs} ms " +
                             $"({frames} captures; needed {options.StableComparisons} unchanged comparisons in a row).") +
-                        ChangingAdvice(changing, region),
+                        ChangingAdvice(changing, region) + LateAnswerNote(firstPictureMs),
                         Result(ConditionStable, false, clock, frames, last, region) with { ChangingRegion = changing });
                 }
             }
@@ -252,6 +287,31 @@ public sealed class VisualWaiter
             previous.Dispose();
         }
     }
+
+    // A wait outlasts a busy window: it asks again for as long as the wait has time left.
+    internal static T Grab<T>(
+        Func<T> capture, VisualWaitOptions options, IWaitClock clock, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            try
+            {
+                return capture();
+            }
+            catch (TargetNotRespondingException) when (clock.ElapsedMs < options.TimeoutMs)
+            {
+                clock.Sleep(options.PollMs);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    private static string LateAnswerNote(long firstPictureMs) =>
+        firstPictureMs <= LateFirstPictureMs
+            ? string.Empty
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $" The window answered only after {firstPictureMs} ms; the call can be repeated.");
 
     // Nothing can be left out when the whole waited area moves.
     private static string ChangingAdvice(WindowRegion? changing, WindowRegion waited) =>

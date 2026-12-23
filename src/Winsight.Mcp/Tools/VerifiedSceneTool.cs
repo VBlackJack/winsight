@@ -18,6 +18,7 @@ using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.ManagedState;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.UserActivity;
@@ -132,21 +133,38 @@ public static class VerifiedSceneTool
         List<SceneElement> elements = capture.Elements.ToList();
         int uiaActionableCount = elements.Count(SceneActionability.IsActionable);
         string source = capture.Source;
+        // The driver's hint does not say which window was silent: the one OCR reads may answer.
+        string? surfaceHint = capture.SurfaceHint;
+        bool driverSilent =
+            surfaceHint?.StartsWith(TargetNotRespondingException.Code, StringComparison.Ordinal) == true;
+        bool textRead = false;
+        bool textRefused = false;
 
         if (includeOcr && capture.Windows.Count > 0)
         {
             WindowDescriptor primary = capture.Windows.FirstOrDefault(w => w.IsForeground)
                 ?? capture.Windows.FirstOrDefault(w => w.Kind == WindowClassifier.KindMain)
                 ?? capture.Windows[0];
-            OperationResult ocr = services.Ocr.Read(pid, title ?? primary.Title);
-            if (ocr.Success && ocr.Data is VisualTextResult textResult && textResult.Lines.Count > 0)
+            try
             {
-                IReadOnlyList<SceneElement> targets = OcrTargets.From(textResult, capture.Windows);
-                elements.AddRange(targets);
-                if (targets.Count > 0) source = source == "uia" ? "uia+ocr" : source + "+ocr";
+                OperationResult ocr = services.Ocr.Read(pid, title ?? primary.Title);
+                textRead = ocr.Success;
+                if (ocr.Success && ocr.Data is VisualTextResult textResult && textResult.Lines.Count > 0)
+                {
+                    IReadOnlyList<SceneElement> targets = OcrTargets.From(textResult, capture.Windows);
+                    elements.AddRange(targets);
+                    if (targets.Count > 0) source = source == "uia" ? "uia+ocr" : source + "+ocr";
+                }
+            }
+            catch (TargetNotRespondingException)
+            {
+                textRefused = true;
+                surfaceHint ??= TargetNotRespondingException.SceneHint;
             }
         }
 
+        // The text that was asked for is missing, so what this capture lacks proves nothing.
+        bool textUnread = includeOcr && (textRefused || (driverSilent && !textRead));
         List<SceneElement> allElements = elements;
         (List<SceneElement> strictElements, bool strictCapped) = ApplyElementFilters(
             allElements, actionableOnly ? SceneActionability.IsActionable : null, filterText, maxResults);
@@ -155,12 +173,15 @@ public static class VerifiedSceneTool
             : (strictElements, strictCapped);
         elements = strictElements;
         bool truncatedByCap = strictCapped;
-        bool truncated = capture.Truncated || truncatedByCap;
-        string? truncationReason = capture.TruncationReason
+        bool truncated = capture.Truncated || textUnread || truncatedByCap;
+        string? walkReason = capture.TruncationReason
+            ?? (textUnread ? TraversalTruncationReasons.ComError : null);
+        // Stopped rather than FailedReads: two sides that are both FailedReads still count additions.
+        SceneGaps walkGaps = capture.Gaps | (textUnread ? SceneGaps.Stopped : SceneGaps.None);
+        string? truncationReason = walkReason
             ?? (truncatedByCap ? TraversalTruncationReasons.MaxResults : null);
 
-        string? surfaceHint = null;
-        if (capture.Windows.Count > 0 && uiaActionableCount <= 2)
+        if (surfaceHint is null && capture.Windows.Count > 0 && uiaActionableCount <= 2)
         {
             try
             {
@@ -183,7 +204,7 @@ public static class VerifiedSceneTool
             Elements = elements,
             Truncated = truncated,
             TruncationReason = truncationReason,
-            Gaps = capture.Gaps | CapGap(strictCapped),
+            Gaps = walkGaps | CapGap(strictCapped),
             Source = source,
             SurfaceHint = surfaceHint,
             MatchingProfiles = matching.Count > 0 ? matching : null,
@@ -193,9 +214,9 @@ public static class VerifiedSceneTool
         SceneCapture loose = strict with
         {
             Elements = looseElements,
-            Truncated = capture.Truncated || looseCapped,
-            TruncationReason = capture.TruncationReason ?? (looseCapped ? TraversalTruncationReasons.MaxResults : null),
-            Gaps = capture.Gaps | CapGap(looseCapped),
+            Truncated = capture.Truncated || textUnread || looseCapped,
+            TruncationReason = walkReason ?? (looseCapped ? TraversalTruncationReasons.MaxResults : null),
+            Gaps = walkGaps | CapGap(looseCapped),
         };
         return (strict, loose);
     }
@@ -590,9 +611,17 @@ public static class VerifiedSceneTool
         if (expect.Kind == "visual_change")
         {
             if (beforeVisual is null) return (false, "No baseline visual frame captured.");
-            using CapturedFrame afterVisual = services.Capture.CaptureFrame(pid, expect.WindowTitle ?? entry.Title);
-            VisualDiffResult result = services.VisualDiffer.Compare(beforeVisual.Bitmap, afterVisual.Bitmap, VisualDiffOptions.FromEnvironment());
-            return (!result.Passed, new { result.Ssim, result.LocalSsimMin, result.PixelDiffRatio, result.Reasoning });
+            try
+            {
+                using CapturedFrame afterVisual = services.Capture.CaptureFrame(pid, expect.WindowTitle ?? entry.Title);
+                VisualDiffResult result = services.VisualDiffer.Compare(beforeVisual.Bitmap, afterVisual.Bitmap, VisualDiffOptions.FromEnvironment());
+                return (!result.Passed, new { result.Ssim, result.LocalSsimMin, result.PixelDiffRatio, result.Reasoning });
+            }
+            catch (TargetNotRespondingException ex)
+            {
+                // Not shown yet, not disproved: the caller keeps polling.
+                return (false, ex.Message);
+            }
         }
         if (expect.Kind is "window_open" or "window_closed")
         {

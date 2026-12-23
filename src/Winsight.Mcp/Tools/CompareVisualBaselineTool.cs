@@ -19,6 +19,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.VisualRegression;
 using Winsight.Mcp.Serialization;
 
@@ -113,13 +114,11 @@ public static class CompareVisualBaselineTool
 
             if (!File.Exists(baselinePath) || updateBaseline)
             {
-                var baselineDirectory = Path.GetDirectoryName(baselinePath);
-                if (!string.IsNullOrEmpty(baselineDirectory))
+                if (ReplaceBaseline(candidatePath, baselinePath) is { } stopRefusal)
                 {
-                    Directory.CreateDirectory(baselineDirectory);
+                    return stopRefusal;
                 }
 
-                File.Copy(candidatePath, baselinePath, overwrite: true);
                 string verdict = updateBaseline
                     ? VisualDiffVerdicts.BaselineUpdated
                     : VisualDiffVerdicts.BaselineCreated;
@@ -154,6 +153,40 @@ public static class CompareVisualBaselineTool
         });
     }
 
+    /// <summary>Makes the candidate the baseline, or returns the refusal when the person has stopped Winsight.</summary>
+    internal static CallToolResult? ReplaceBaseline(string candidatePath, string baselinePath)
+    {
+        if (RefuseWhenStopped() is { } refusal)
+        {
+            return refusal;
+        }
+
+        string? baselineDirectory = Path.GetDirectoryName(baselinePath);
+        if (!string.IsNullOrEmpty(baselineDirectory))
+        {
+            Directory.CreateDirectory(baselineDirectory);
+        }
+
+        File.Copy(candidatePath, baselinePath, overwrite: true);
+        return null;
+    }
+
+    /// <summary>The refusal to replace a saved file while the person has stopped Winsight, else null.</summary>
+    internal static CallToolResult? RefuseWhenStopped() =>
+        UserActivityPolicy.EvaluateStop() is { } stopped
+            ? new CallToolResult
+            {
+                IsError = true,
+                Content =
+                {
+                    new TextContentBlock
+                    {
+                        Text = JsonSerializer.Serialize(UserActivityRefusals.ToResult(stopped), JsonOptions.Default),
+                    },
+                },
+            }
+            : null;
+
     private static CallToolResult BuildResult(VisualDiffResult diff, bool includeImage)
     {
         string json = JsonSerializer.Serialize(OperationResult.OkWith(diff), JsonOptions.Default);
@@ -185,6 +218,14 @@ public static class CompareVisualBaselineTool
         return Path.Combine(localAppData, DefaultBaselineSubdirectory);
     }
 
+    /// <summary>Whether the path is inside the baseline directory, whether or not the file exists.</summary>
+    internal static bool IsUnderBaselineDirectory(string path) =>
+        IsInside(Path.GetFullPath(ResolveBaselineDirectory()), Path.GetFullPath(path));
+
+    private static bool IsInside(string directory, string path) => path.StartsWith(
+        directory.EndsWith(Path.DirectorySeparatorChar) ? directory : directory + Path.DirectorySeparatorChar,
+        StringComparison.OrdinalIgnoreCase);
+
     internal static string ResolveBaselinePath(string baselineKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baselineKey);
@@ -209,11 +250,7 @@ public static class CompareVisualBaselineTool
 
         string baselineDirectory = Path.GetFullPath(ResolveBaselineDirectory());
         string baselinePath = Path.GetFullPath(Path.Combine(baselineDirectory, normalizedKey));
-        string directoryWithSeparator = baselineDirectory.EndsWith(Path.DirectorySeparatorChar)
-            ? baselineDirectory
-            : baselineDirectory + Path.DirectorySeparatorChar;
-
-        if (!baselinePath.StartsWith(directoryWithSeparator, StringComparison.OrdinalIgnoreCase))
+        if (!IsInside(baselineDirectory, baselinePath))
         {
             throw new ArgumentException(
                 "baselineKey must stay inside WINSIGHT_VISUAL_BASELINE_DIR.",
