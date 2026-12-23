@@ -80,21 +80,23 @@ not read is then never reported as a fact:
 
 | Call | Answer |
 | ---- | ------ |
-| Lookups (`get_element_state`, `click_element`, `type_text`, `wait_for_element`...) and `inspect_ui_tree` | Fail with `target_not_responding`. An absence is never proved. An `index` is refused while one window of the process does not answer, because its matches are missing: give `windowTitle` to search another window. |
+| Lookups (`get_element_state`, `click_element`, `type_text`, `select_item`...) and `inspect_ui_tree` | Fail with `target_not_responding`. An absence is never proved. An `index` is refused while one window of the process does not answer, because its matches are missing: give `windowTitle` to search another window. |
 | `observe_scene`, `describe_ui`, `snapshot_ui`, `observe`, `plan_steps`, `repair_locator`, `act_and_observe` | Keep what was read before, with `truncated=true` and `truncationReason="com_error"`. The `surfaceHint` of `observe_scene` starts with `target_not_responding`. |
 | Pictures of the window (`capture_screenshot`, `capture_scene`, `read_text_visually`, `compare_visual_baseline`) | Wait up to 5 seconds for the window, then fail with `target_not_responding`. In `observe` and `act_and_observe`, `screenshotError` says so and the rest of the answer is kept. |
-| `wait_for_visual_change`, `wait_for_visual_stable`, `wait_any` | Keep waiting until their own timeout: a window that is only busy is not a failure. The failure then says that the window did not answer. |
+| `wait_for_element`, `wait_for_visual_change`, `wait_for_visual_stable`, `wait_any` | Keep waiting until their own timeout: a window that is only busy is not a failure. If it is still silent at the end, the two visual waits fail with `target_not_responding` instead of `timed_out`, and the error of the other two names `target_not_responding` after their usual text. In `wait_any` the other conditions are still tried, a `visual_change` starts from the first picture that could be taken, and `timed_out` names the conditions that were never evaluated. |
 | `run_steps`, step before a `wait_visual_change` | The picture before the action is tried for as long as that wait allows. Without it the action is not sent. |
-| `diff_ui`, `act_and_observe` | An element missing from a partial side is reported neither as added nor as removed. |
+| `diff_ui`, `act_and_observe`, `click_and_wait` | An element missing from a partial side is reported neither as added nor as removed, unless its whole window opened or closed. Elements that share a key are not compared. |
 | `watch_ui_events` | Watches the windows that answer; `unwatched` names one that did not. Fails when none answers. |
 
-Try again later. When the window is visible, `capture_screenshot` with
+Try again later. When the window is visible and not covered, `capture_screenshot` with
 `captureSource="screen"` copies the screen and does not need its answer.
 
 A window that was already frozen is reported in a few seconds. One that freezes
 while it is being read costs one limit of UI Automation, up to about 35 seconds,
 which Winsight does not shorten because the actions share it. `select_file_dialog`,
-`get_focused_element` and the reading of tooltips are not covered.
+`get_focused_element`, the reading of tooltips, and `select_item` in drop-down
+lists, tabs and lists are not covered, except a WPF list that loads its items on
+demand, searched by exact name (`itemName`).
 
 ## Owner guardrails: deny list, own host, stop switch
 
@@ -1084,7 +1086,9 @@ name, value, toggle, selection, enabled, and visible.
 
 `data.truncated` and `data.truncationReason` report a partial capture on either
 side; the verdict is then `inconclusive` instead of `no_change`, and an element
-missing from the partial side is not listed as added or removed.
+missing from the partial side is not listed as added or removed, unless its whole
+window opened or closed. Elements that share a key are then not compared, because
+their order may have shifted. The `baseline_captured` answer has both fields too.
 
 ## `click_element`
 
@@ -2067,7 +2071,8 @@ coordinates: pass `captureId` with `x`,`y` to `click_point`, `hover_point` or
 **Output path** - `outputPath` must end in `.png` (`output_path_not_png`), and an
 existing non-empty file that is not a PNG image is never overwritten
 (`output_path_not_overwritten`). While Winsight is stopped, no existing file is
-overwritten (`stopped_by_user`). A failed write leaves an existing file as it
+overwritten (`stopped_by_user`), also when the stop comes during the capture, and
+no old automatic capture is deleted. A failed write leaves an existing file as it
 was. The same holds for a `run_steps` `screenshot` step.
 
 With `captureSource="screen"`, only the DWM extended frame of the window is
@@ -2794,7 +2799,7 @@ Comma- or semicolon-separated list of process names (without `.exe`) whose foreg
 | `policy_denied` | Every process-scoped tool, `launch_app` | The deny list or an allow list refuses the process or executable, or `allowOccluded=true` with `captureSource="screen"` while a process list is set. Do not work around it. |
 | `own_host_protected` | Every tool that acts on a process | The target hosts this server. `WINSIGHT_ALLOW_OWN_HOST` lifts it. |
 | `target_not_responding` | Lookups, captures, actions that raise a window | The window did not answer in time. Try again later. See [A window that does not answer](#a-window-that-does-not-answer). |
-| `stopped_by_user` | Every action, and what would replace a saved baseline, capture or profile | The person stopped Winsight. When the action is refused before it starts, `data` is `{ code, source, retryable, stoppedSinceUtc? }`. Do not retry. |
+| `stopped_by_user` | Every action, and what would create or replace a baseline or a profile, overwrite a saved capture, or capture into the baseline directory | The person stopped Winsight. When the action is refused before it starts, `data` is `{ code, source, retryable, stoppedSinceUtc? }`. Do not retry. |
 | `target_disabled` | `act_verified`, verified batches | The target is disabled and otherwise unchanged; status `stale`, nothing sent. |
 | `process_exited` | `act_verified`, verified batches | The process ended after the action: `dispatched_unconfirmed` with `evidence: { processExited, exitCode?, exception? }`, except `window_closed` with exit code `0`, which is `verified`. |
 | `window_renamed` | `act_verified` `absent`, verified batches | The window named by the expectation still exists under another title: the absence is not proved. |

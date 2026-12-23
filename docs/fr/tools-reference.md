@@ -86,22 +86,24 @@ que Winsight n'a pas pu lire n'est alors jamais donné comme un fait :
 
 | Appel | Réponse |
 | ----- | ------- |
-| Recherches (`get_element_state`, `click_element`, `type_text`, `wait_for_element`...) et `inspect_ui_tree` | Échouent avec `target_not_responding`. Une absence n'est jamais prouvée. Un `index` est refusé tant qu'une fenêtre du processus ne répond pas, car ses correspondances manquent : donner `windowTitle` pour chercher dans une autre fenêtre. |
+| Recherches (`get_element_state`, `click_element`, `type_text`, `select_item`...) et `inspect_ui_tree` | Échouent avec `target_not_responding`. Une absence n'est jamais prouvée. Un `index` est refusé tant qu'une fenêtre du processus ne répond pas, car ses correspondances manquent : donner `windowTitle` pour chercher dans une autre fenêtre. |
 | `observe_scene`, `describe_ui`, `snapshot_ui`, `observe`, `plan_steps`, `repair_locator`, `act_and_observe` | Gardent ce qui a été lu avant, avec `truncated=true` et `truncationReason="com_error"`. Le `surfaceHint` de `observe_scene` commence par `target_not_responding`. |
 | Images de la fenêtre (`capture_screenshot`, `capture_scene`, `read_text_visually`, `compare_visual_baseline`) | Attendent la fenêtre 5 secondes au plus, puis échouent avec `target_not_responding`. Dans `observe` et `act_and_observe`, `screenshotError` le dit et le reste de la réponse est gardé. |
-| `wait_for_visual_change`, `wait_for_visual_stable`, `wait_any` | Continuent d'attendre jusqu'à leur propre délai : une fenêtre seulement occupée n'est pas un échec. L'échec dit ensuite que la fenêtre n'a pas répondu. |
+| `wait_for_element`, `wait_for_visual_change`, `wait_for_visual_stable`, `wait_any` | Continuent d'attendre jusqu'à leur propre délai : une fenêtre seulement occupée n'est pas un échec. Si elle ne répond toujours pas à la fin, les deux attentes visuelles échouent avec `target_not_responding` au lieu de `timed_out`, et l'erreur des deux autres nomme `target_not_responding` après leur texte habituel. Dans `wait_any`, les autres conditions sont quand même essayées, un `visual_change` part de la première image qui a pu être prise, et `timed_out` nomme les conditions jamais évaluées. |
 | `run_steps`, étape avant un `wait_visual_change` | L'image d'avant l'action est retentée aussi longtemps que cette attente le permet. Sans elle, l'action n'est pas envoyée. |
-| `diff_ui`, `act_and_observe` | Un élément absent d'un côté partiel n'est donné ni comme ajouté ni comme supprimé. |
+| `diff_ui`, `act_and_observe`, `click_and_wait` | Un élément absent d'un côté partiel n'est donné ni comme ajouté ni comme supprimé, sauf si toute sa fenêtre s'est ouverte ou fermée. Les éléments qui partagent une clé ne sont pas comparés. |
 | `watch_ui_events` | Surveille les fenêtres qui répondent ; `unwatched` en nomme une qui n'a pas répondu. Échoue quand aucune ne répond. |
 
-Réessayer plus tard. Quand la fenêtre est visible, `capture_screenshot` avec
+Réessayer plus tard. Quand la fenêtre est visible et non recouverte, `capture_screenshot` avec
 `captureSource="screen"` copie l'écran et n'a pas besoin de sa réponse.
 
 Une fenêtre déjà figée est signalée en quelques secondes. Une fenêtre qui se fige
 pendant sa lecture coûte un délai de UI Automation, environ 35 secondes au plus,
 que Winsight ne raccourcit pas parce que les actions le partagent.
-`select_file_dialog`, `get_focused_element` et la lecture des info-bulles ne sont
-pas couverts.
+`select_file_dialog`, `get_focused_element`, la lecture des info-bulles, et
+`select_item` dans les listes déroulantes, les onglets et les listes ne sont pas
+couverts, sauf une liste WPF qui charge ses éléments à la demande, cherchée par
+nom exact (`itemName`).
 
 ## Garde-fous du propriétaire : liste de refus, hôte du serveur, interrupteur d'arrêt
 
@@ -1163,8 +1165,10 @@ l'état de bascule, la sélection, l'état activé et la visibilité.
 
 `data.truncated` et `data.truncationReason` signalent une capture partielle d'un
 côté ou de l'autre ; le verdict vaut alors `inconclusive` au lieu de
-`no_change`, et un élément
-absent du côté partiel n'est donné ni comme ajouté ni comme supprimé.
+`no_change`, et un élément absent du côté partiel n'est donné ni comme ajouté ni
+comme supprimé, sauf si toute sa fenêtre s'est ouverte ou fermée. Les éléments
+qui partagent une clé ne sont alors pas comparés, car leur ordre a pu changer. La
+réponse `baseline_captured` porte aussi ces deux champs.
 
 ## `click_element`
 
@@ -2214,9 +2218,10 @@ aucun de ces champs.
 **Chemin de sortie**: `outputPath` doit se terminer par `.png`
 (`output_path_not_png`), et un fichier existant non vide qui n'est pas une image
 PNG n'est jamais écrasé (`output_path_not_overwritten`). Pendant l'arrêt de
-Winsight, aucun fichier existant n'est écrasé (`stopped_by_user`). Une écriture qui échoue
-laisse le fichier existant tel quel. Il en va de même pour une étape
-`screenshot` de `run_steps`.
+Winsight, aucun fichier existant n'est écrasé (`stopped_by_user`), même quand
+l'arrêt survient pendant la capture, et aucune ancienne capture automatique n'est
+supprimée. Une écriture qui échoue laisse le fichier existant tel quel. Il en va
+de même pour une étape `screenshot` de `run_steps`.
 
 Avec `captureSource="screen"`, seul le cadre étendu DWM de la fenêtre est
 copié: les bandes invisibles de la bordure de redimensionnement restent
@@ -2986,7 +2991,7 @@ Liste de noms de processus séparés par des virgules ou points-virgules (sans `
 | `policy_denied` | Tout outil lié à un processus, `launch_app` | La liste de refus ou une liste d'autorisation refuse le processus ou l'exécutable, ou `allowOccluded=true` avec `captureSource="screen"` alors qu'une liste de processus est définie. Ne pas contourner. |
 | `own_host_protected` | Tout outil qui agit sur un processus | La cible héberge ce serveur. `WINSIGHT_ALLOW_OWN_HOST` lève le refus. |
 | `target_not_responding` | Recherches, captures, actions qui amènent une fenêtre devant | La fenêtre n'a pas répondu à temps. Réessayer plus tard. Voir [Une fenêtre qui ne répond pas](#une-fenêtre-qui-ne-répond-pas). |
-| `stopped_by_user` | Toute action, et ce qui remplacerait une référence, une capture ou un profil enregistrés | La personne a arrêté Winsight. Quand l'action est refusée avant de commencer, `data` vaut `{ code, source, retryable, stoppedSinceUtc? }`. Ne pas réessayer. |
+| `stopped_by_user` | Toute action, et ce qui créerait ou remplacerait une référence ou un profil, écraserait une capture enregistrée, ou capturerait dans le dossier des références | La personne a arrêté Winsight. Quand l'action est refusée avant de commencer, `data` vaut `{ code, source, retryable, stoppedSinceUtc? }`. Ne pas réessayer. |
 | `target_disabled` | `act_verified`, lots vérifiés | La cible est désactivée et par ailleurs inchangée ; statut `stale`, rien d'envoyé. |
 | `process_exited` | `act_verified`, lots vérifiés | Le processus s'est terminé après l'action : `dispatched_unconfirmed` avec `evidence: { processExited, exitCode?, exception? }`, sauf `window_closed` avec le code de sortie `0`, qui est `verified`. |
 | `window_renamed` | `act_verified` `absent`, lots vérifiés | La fenêtre désignée par l'attente existe encore sous un autre titre : l'absence n'est pas prouvée. |
