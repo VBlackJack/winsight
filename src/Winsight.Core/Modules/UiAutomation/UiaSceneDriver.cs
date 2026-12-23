@@ -162,17 +162,13 @@ public sealed class UiaSceneDriver : ISceneDriver
                 title, 0, string.Empty);
             return ReadLive(
                 () => ElementStateReader.BuildState(new ElementMatch(found, candidate, handle)),
-                () => found.Properties.IsOffscreen.ValueOrDefault,
-                () => found.Properties.HasKeyboardFocus.ValueOrDefault);
+                () => guard.Read(() => found.Properties.IsOffscreen.ValueOrDefault),
+                () => guard.Read(() => found.Properties.HasKeyboardFocus.ValueOrDefault));
         }
         catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
         {
-            // The window or the element closed while it was read.
-            return null;
-        }
-        catch (TargetNotRespondingException)
-        {
-            // Null as for any failed read: nothing here can tell an element that left from one that stays.
+            // The window or the element closed while it was read. A window that does not
+            // answer leaves by TargetNotRespondingException: its element has not left.
             return null;
         }
     }

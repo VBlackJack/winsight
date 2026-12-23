@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Diagnostics;
@@ -168,8 +169,8 @@ internal static class ElementFinder
                     // An element that vanished mid-walk (closing popup) takes its branch with it.
                     // Owned dialogs can also appear below their owner's UIA root. Search
                     // them through their own HWND only, preserving identity and uniqueness.
-                    if (!health.TryRead(() => IsForeignWindow(current, window.Handle), out bool foreign) || foreign ||
-                        !health.TryRead(() => ReadSnapshot(current), out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
+                    if (!TryIsForeignWindow(current, window.Handle, health, out bool foreign) || foreign ||
+                        !TryReadSnapshot(current, health, out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
                     {
                         continue;
                     }
@@ -246,10 +247,24 @@ internal static class ElementFinder
         WalkHealth health = new();
         IReadOnlyList<WindowRoot> windows = ResolveWindows(automation, processId, windowTitle, health);
         List<ElementMatch> matches = CollectMatches(windows, locator, health);
-        // Before any other answer: a silent window was neither missing nor searched.
-        if (matches.Count == 0 && health.NotResponding is { } silent)
+        return Conclude(processId, locator, windowTitle, windows, matches, health, WindowProbes.Native);
+    }
+
+    /// <summary>What the matches of a finished walk answer to a strict lookup.</summary>
+    internal static ElementSearchResult Conclude(
+        int processId,
+        ElementLocator locator,
+        string? windowTitle,
+        IReadOnlyList<WindowRoot> windows,
+        List<ElementMatch> matches,
+        WalkHealth health,
+        WindowProbes probes)
+    {
+        // Before any other answer: a silent window was neither missing nor searched, and is not read again.
+        if (IsAnsweredBySilence(matches, locator.Index ?? (matches.Count == 1 ? 0 : null), health, probes))
         {
-            return ElementSearchResult.Failure(silent.Message, status: ElementLookupStatus.WindowNotFound);
+            return ElementSearchResult.Failure(
+                health.NotResponding!.Message, status: ElementLookupStatus.WindowNotFound);
         }
         if (windows.Count == 0)
         {
@@ -296,6 +311,17 @@ internal static class ElementFinder
         return ElementSearchResult.Success(matches[locator.Index ?? 0], health.Complete);
     }
 
+    /// <summary>
+    /// True when a silent window leaves a walk without an element it may read: nothing
+    /// matched, the index is out of range, or the picked match is on a silent thread.
+    /// </summary>
+    internal static bool IsAnsweredBySilence(
+        IReadOnlyList<ElementMatch> matches, int? picked, WalkHealth health, WindowProbes probes) =>
+        health.NotResponding is not null &&
+        (matches.Count == 0 ||
+            (picked is int index &&
+                (index < 0 || index >= matches.Count || health.IsOnSilentThread(matches[index].WindowHandle, probes))));
+
     private static string BuildNoWindowError(int processId, string? windowTitle)
     {
         List<(IntPtr Handle, string Title)> allWindows =
@@ -335,8 +361,8 @@ internal static class ElementFinder
                     }
 
                     AutomationElement current = queue.Dequeue();
-                    if (!health.TryRead(() => IsForeignWindow(current, window.Handle), out bool foreign) || foreign ||
-                        !health.TryRead(() => ReadSnapshot(current), out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
+                    if (!TryIsForeignWindow(current, window.Handle, health, out bool foreign) || foreign ||
+                        !TryReadSnapshot(current, health, out (string AutomationId, string Name, string ClassName, string ControlType) snapshot))
                     {
                         continue;
                     }
@@ -373,17 +399,40 @@ internal static class ElementFinder
         return nearMisses;
     }
 
-    private static bool IsForeignWindow(AutomationElement element, IntPtr windowHandle) =>
-        element.Properties.ControlType.ValueOrDefault == FlaUI.Core.Definitions.ControlType.Window &&
-        NestedWindowRule.IsSeparateRoot(
-            element.Properties.NativeWindowHandle.ValueOrDefault.ToInt64(), windowHandle.ToInt64(), WindowGeometry.RootOf);
+    // One provider call per timed read: the slow-read limit is for one call, not for their sum.
+    private static bool TryIsForeignWindow(
+        AutomationElement element, IntPtr windowHandle, WalkHealth health, out bool foreign)
+    {
+        foreign = false;
+        if (!health.TryRead(() => element.Properties.ControlType.ValueOrDefault, out ControlType controlType))
+        {
+            return false;
+        }
+        if (controlType != ControlType.Window) return true;
+        if (!health.TryRead(() => element.Properties.NativeWindowHandle.ValueOrDefault, out IntPtr handle))
+        {
+            return false;
+        }
+        foreign = NestedWindowRule.IsSeparateRoot(handle.ToInt64(), windowHandle.ToInt64(), WindowGeometry.RootOf);
+        return true;
+    }
 
-    private static (string AutomationId, string Name, string ClassName, string ControlType) ReadSnapshot(
-        AutomationElement element) =>
-        (element.Properties.AutomationId.ValueOrDefault ?? string.Empty,
-            element.Properties.Name.ValueOrDefault ?? string.Empty,
-            element.Properties.ClassName.ValueOrDefault ?? string.Empty,
-            element.Properties.ControlType.ValueOrDefault.ToString());
+    private static bool TryReadSnapshot(
+        AutomationElement element,
+        WalkHealth health,
+        out (string AutomationId, string Name, string ClassName, string ControlType) snapshot)
+    {
+        snapshot = default;
+        if (!health.TryRead(() => element.Properties.AutomationId.ValueOrDefault, out string? automationId) ||
+            !health.TryRead(() => element.Properties.Name.ValueOrDefault, out string? name) ||
+            !health.TryRead(() => element.Properties.ClassName.ValueOrDefault, out string? className) ||
+            !health.TryRead(() => element.Properties.ControlType.ValueOrDefault, out ControlType controlType))
+        {
+            return false;
+        }
+        snapshot = (automationId ?? string.Empty, name ?? string.Empty, className ?? string.Empty, controlType.ToString());
+        return true;
+    }
 
     internal static string? FindDescendantText(AutomationElement element, string wanted, WalkHealth health) =>
         DescendantTextSearch.Find(

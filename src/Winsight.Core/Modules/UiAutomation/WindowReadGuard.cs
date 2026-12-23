@@ -34,6 +34,8 @@ internal sealed record WindowProbes(
 /// Watches the reads of one window on the current thread, and ends them by an
 /// exception once the window does not answer: a fallback value for such a window
 /// would pass for a fact. Never to be left open around code that acts.
+/// A timeout ends the walk without a probe, although the part that did not answer may belong to
+/// another thread than the window: else such a part costs one limit per element.
 /// </summary>
 internal sealed class WindowReadGuard : IDisposable
 {

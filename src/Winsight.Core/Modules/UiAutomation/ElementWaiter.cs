@@ -234,10 +234,33 @@ public sealed class ElementWaiter
             health.Drop(ex);
             return new PollResult(ConditionMet: false, MatchCount: 0, State: null, Health: health.Describe(), Complete: false);
         }
+        return Conclude(
+            processId, locator, condition, expectation, matches, status, health, WindowProbes.Native);
+    }
+
+    /// <summary><see cref="Judge"/> under the guard of the window of the match it reads.</summary>
+    internal static PollResult Conclude(
+        int processId,
+        ElementLocator locator,
+        WaitCondition condition,
+        WaitExpectation expectation,
+        List<ElementMatch> matches,
+        ElementLookupStatus status,
+        WalkHealth health,
+        WindowProbes probes)
+    {
+        // Exists reads the first of several matches; the other conditions need a unique one.
+        int? picked = locator.Index ?? (matches.Count == 1 || condition == WaitCondition.Exists ? 0 : null);
+        // No second limit is paid on a window already known to be silent.
+        if (ElementFinder.IsAnsweredBySilence(matches, picked, health, probes))
+        {
+            return new PollResult(
+                ConditionMet: false, matches.Count, State: null, Health: health.Describe(), Complete: false);
+        }
         try
         {
-            using WindowReadGuard? guard = matches.Count > 0
-                ? new WindowReadGuard(matches[0].WindowHandle, processId, health)
+            using WindowReadGuard? guard = picked is int index && index >= 0 && index < matches.Count
+                ? new WindowReadGuard(matches[index].WindowHandle, processId, health, probes)
                 : null;
             return Judge(processId, locator, condition, expectation, matches, status, health);
         }
@@ -324,11 +347,16 @@ public sealed class ElementWaiter
                         {
                             return new PollResult(false, 1, null, Health: childHealth.Describe(), Complete: false);
                         }
-                        if (!childHealth.TryRead(
-                            () => children.Select(c => c.Properties.ControlType.ValueOrDefault.ToString()).ToList(),
-                            out List<string> types))
+                        // One provider call per timed read.
+                        List<string> types = new(children.Length);
+                        foreach (AutomationElement child in children)
                         {
-                            return new PollResult(false, 1, null, Health: childHealth.Describe(), Complete: false);
+                            if (!childHealth.TryRead(
+                                () => child.Properties.ControlType.ValueOrDefault.ToString(), out string type))
+                            {
+                                return new PollResult(false, 1, null, Health: childHealth.Describe(), Complete: false);
+                            }
+                            types.Add(type);
                         }
                         childCount = WaitConditionEvaluator.CountChildren(types, expectation.ChildControlType);
                     }

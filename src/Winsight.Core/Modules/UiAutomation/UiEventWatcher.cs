@@ -33,7 +33,8 @@ public sealed record UiEventWatchResult(
     int ProcessId,
     int DurationMs,
     bool Truncated,
-    IReadOnlyList<UiAutomationEventRecord> Events);
+    IReadOnlyList<UiAutomationEventRecord> Events,
+    string? Unwatched = null);
 
 /// <summary>
 /// Subscribes to native UI Automation events (WindowOpened, MenuOpened,
@@ -66,15 +67,9 @@ public sealed class UiEventWatcher
         using UIA3Automation automation = UiaClient.Create();
         WalkHealth health = new();
         IReadOnlyList<WindowRoot> roots = ElementFinder.ResolveWindows(automation, processId, windowTitle, health);
-        // Watching the other windows only would report a silence that proves nothing.
-        if (health.NotResponding is { } silent &&
-            ElementFinder.LacksPreferredWindow(processId, windowTitle, roots))
+        if (Refusal(processId, roots.Count, health) is { } refusal)
         {
-            return OperationResult.Failure(silent.Message);
-        }
-        if (roots.Count == 0)
-        {
-            return OperationResult.Failure($"No visible windows found for process {processId}.");
+            return OperationResult.Failure(refusal);
         }
 
         object gate = new();
@@ -178,6 +173,14 @@ public sealed class UiEventWatcher
             wasTruncated = truncated;
         }
 
-        return OperationResult.OkWith(new UiEventWatchResult(processId, durationMs, wasTruncated, snapshot));
+        // The silence of a window that was not watched proves nothing, so the result names it.
+        return OperationResult.OkWith(new UiEventWatchResult(
+            processId, durationMs, wasTruncated, snapshot, health.NotResponding?.Message));
     }
+
+    /// <summary>Why nothing can be watched, or null when at least one window answered.</summary>
+    internal static string? Refusal(int processId, int watchable, WalkHealth health) =>
+        watchable > 0
+            ? null
+            : health.NotResponding?.Message ?? $"No visible windows found for process {processId}.";
 }
