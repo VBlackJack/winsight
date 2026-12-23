@@ -157,7 +157,8 @@ winsight/
 │   ├── provision-vision-model.ps1 Prepares the local vision model
 │   ├── release-preflight.ps1 Pre-release checks (clean tree, notes, tag, CI)
 │   ├── run-mcp.ps1         Runs a copy of the built server, so the build stays unlocked
-│   └── smoke-mcp.ps1       JSON-RPC smoke test for the stdio server
+│   ├── smoke-mcp.ps1       JSON-RPC smoke test for the stdio server
+│   └── test-setup-update.ps1 Updates a test installation while its servers are running
 └── docs/                   English documentation; docs/fr/ holds the French versions
     ├── architecture.md
     ├── installation.html   Installation guide, in French and English

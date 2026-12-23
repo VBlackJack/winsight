@@ -247,8 +247,8 @@ l'empaquetage, installez Inno Setup 6.3 ou plus récent et lancez `tools/build-s
 Windows PowerShell 5.1 ou ultérieur. Utilisez un `-OutputDirectory` neuf pour
 chaque build. La sortie comprend l'EXE d'installation, le ZIP portable,
 `BUILD-COMMIT.txt` et `SHA256SUMS.txt`. Ensuite,
-`tools/test-setup-update.ps1 -PayloadDirectory <dossier>` installe une copie de test
-depuis le dossier qui vient d'être construit, puis la met à jour pendant que des
+`tools/test-setup-update.ps1 -PayloadDirectory <OutputDirectory>\winsight-<version>-win-x64`
+installe une copie de test depuis le dossier qui vient d'être construit, puis la met à jour pendant que des
 serveurs tournent. Elle a sa propre identité et ne touche ni à l'installation réelle
 ni aux réglages des clients.
 
@@ -279,8 +279,10 @@ peut pas être fermé, par exemple parce qu'il a été lancé en tant qu'adminis
 l'installeur ne modifie aucun fichier et le dit; en mode silencieux, il renvoie le
 code de sortie 7. `/NOCLOSEAPPLICATIONS` ne ferme rien et donne le même refus tant
 qu'un serveur tourne. Pour une mise à jour sans surveillance, passez
-`/VERYSILENT /SUPPRESSMSGBOXES`. Si une mise à jour est interrompue pendant la copie
-des fichiers, `winsight-mcp.exe` manque: relancez l'installeur.
+`/VERYSILENT /SUPPRESSMSGBOXES`. Si un autre programme tient un fichier de
+Winsight pendant la copie, l'installeur demande de le fermer; avec `/SUPPRESSMSGBOXES`,
+il s'arrête avec le code de sortie 5. Après toute copie interrompue,
+`winsight-mcp.exe` manque: relancez l'installeur.
 
 Une désinstallation faite pendant que des serveurs tournent nettoie les réglages des
 clients mais laisse les fichiers utilisés, et les serveurs continuent: fermez
