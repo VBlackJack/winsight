@@ -81,7 +81,14 @@ public static class LifecycleTool
                     }
                 }
 
-                IReadOnlyList<string> matchingProfiles = profiles.FindMatchingNames(launched.ProcessId);
+                // A refused process is content too: no window title, no profile lookup.
+                bool readable = ToolAccessPolicy.TryAuthorizeProcess(launched.ProcessId, out _);
+                if (!readable)
+                {
+                    launched = launched with { Window = launched.Window with { Title = string.Empty } };
+                }
+                IReadOnlyList<string> matchingProfiles =
+                    readable ? profiles.FindMatchingNames(launched.ProcessId) : [];
                 result = OperationResult.OkWith(launched with
                 {
                     MatchingProfiles = matchingProfiles.Count > 0 ? matchingProfiles : null,

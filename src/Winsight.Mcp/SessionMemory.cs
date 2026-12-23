@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Models;
+using Winsight.Mcp.Tools;
 
 namespace Winsight.Mcp;
 
@@ -261,6 +263,8 @@ public sealed class SessionMemory
 
     private static string SuggestPivot(string code) => code switch
     {
+        ToolAccessPolicy.PolicyDeniedCode or ToolAccessPolicy.OwnHostProtectedCode or UserActivityPolicy.StoppedByUserCode
+            => "The owner set this limit: stop and tell the user, do not try another tool.",
         "stale" => "Target changed repeatedly; call capture_scene to inspect visual layout or broaden the postcondition (any_change / visual_change).",
         "dispatched_unconfirmed" => "Action dispatched without confirming expected state twice; call observe_scene or capture_scene to inspect actual UI state before acting again.",
         "user_active" => "Human input interrupted repeatedly; call wait_for_user_idle before retrying.",

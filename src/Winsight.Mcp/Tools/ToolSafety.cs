@@ -136,9 +136,11 @@ internal static class ToolSafety
     private static string FailureJson(Exception ex)
     {
         ClassifiedFailure failure = FailureClassifier.Classify(ex);
+        string message = FailureClassifier.Describe(ex);
         return JsonSerializer.Serialize(
-            OperationResult.FailureWith(
-                FailureClassifier.Describe(ex), new { code = failure.Code, cause = failure.Cause }),
+            AgentFailure.TargetRefused(
+                message,
+                () => OperationResult.FailureWith(message, new { code = failure.Code, cause = failure.Cause })),
             JsonOptions.Default);
     }
 

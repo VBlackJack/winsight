@@ -50,7 +50,7 @@ public static class ListCdpTargetsTool
             {
                 return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
-            if (CdpEndpointPolicy.DenyUnauthorizedPort(detector, pid, port) is { } denied)
+            if (CdpEndpointPolicy.DenyUnauthorizedPort(detector, pid, port, acts: false) is { } denied)
             {
                 return JsonSerializer.Serialize(denied, JsonOptions.Default);
             }

@@ -87,7 +87,7 @@ public static partial class AgentExperienceTool
                 },
                 memory = snapshot,
                 lastFailure,
-                recommendedNextStep = ResolveRecommendedNextStep(snapshot, target.ProcessId),
+                recommendedNextStep = ResolveRecommendedNextStep(snapshot, target.ProcessId, stop.Stopped),
                 recipes = AgentRecipeCatalog.All.Select(recipe => new { recipe.Id, recipe.Goal, recipe.WhenToUse }),
             };
             return JsonSerializer.Serialize(OperationResult.OkWith(data), JsonOptions.Default);
@@ -155,8 +155,25 @@ public static partial class AgentExperienceTool
     private static bool IsConfigured(string variableName) =>
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variableName));
 
-    private static string ResolveRecommendedNextStep(SessionMemorySnapshot snapshot, int? processId)
+    // An owner's refusal suggests no tool: another one would be a way around it.
+    private static void RecordTargetFailure(SessionMemory memory, string toolName, string error)
     {
+        string? ownerCode = AgentFailure.OwnerRefusalCode(error);
+        memory.RecordFailure(toolName, ownerCode ?? "missing_target", error, ownerCode is null ? "set_target" : null);
+    }
+
+    private static string ResolveRecommendedNextStep(SessionMemorySnapshot snapshot, int? processId, bool stopped)
+    {
+        if (stopped)
+        {
+            return "the person stopped Winsight: tell the user and wait";
+        }
+        // A past stop is not listed: the switch above tells whether it still holds.
+        if (snapshot.Failures.Count > 0 && snapshot.Failures[0].Code is
+                ToolAccessPolicy.PolicyDeniedCode or ToolAccessPolicy.OwnHostProtectedCode)
+        {
+            return "tell the user: the owner set this limit";
+        }
         if (processId is null)
         {
             return "call list_windows or launch_app, then set_target";

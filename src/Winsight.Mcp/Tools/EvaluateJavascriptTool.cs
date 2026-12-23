@@ -53,7 +53,7 @@ public static class EvaluateJavascriptTool
             {
                 return JsonSerializer.Serialize(AgentFailure.TargetRefused(targetError), JsonOptions.Default);
             }
-            if (CdpEndpointPolicy.DenyUnauthorizedPort(detector, pid, port) is { } denied)
+            if (CdpEndpointPolicy.DenyUnauthorizedPort(detector, pid, port, acts: true) is { } denied)
             {
                 return JsonSerializer.Serialize(denied, JsonOptions.Default);
             }

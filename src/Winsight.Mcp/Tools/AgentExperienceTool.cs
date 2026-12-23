@@ -86,8 +86,7 @@ public static partial class AgentExperienceTool
             }
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                memory.RecordFailure(
-                    nameof(Observe), AgentFailure.OwnerRefusalCode(targetError) ?? "missing_target", targetError, "set_target");
+                RecordTargetFailure(memory, nameof(Observe), targetError);
                 return JsonSerializer.Serialize(
                     AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
@@ -164,8 +163,7 @@ public static partial class AgentExperienceTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                memory.RecordFailure(
-                    nameof(PlanSteps), AgentFailure.OwnerRefusalCode(targetError) ?? "missing_target", targetError, "set_target");
+                RecordTargetFailure(memory, nameof(PlanSteps), targetError);
                 return JsonSerializer.Serialize(
                     AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
@@ -226,8 +224,7 @@ public static partial class AgentExperienceTool
         {
             if (!target.TryResolve(processId, out int pid, out string targetError))
             {
-                memory.RecordFailure(
-                    nameof(RepairLocator), AgentFailure.OwnerRefusalCode(targetError) ?? "missing_target", targetError, "set_target");
+                RecordTargetFailure(memory, nameof(RepairLocator), targetError);
                 return JsonSerializer.Serialize(
                     AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
@@ -301,8 +298,7 @@ public static partial class AgentExperienceTool
                 : target.TryResolve(requested, out pid, out targetError);
             if (!resolved)
             {
-                memory.RecordFailure(
-                    nameof(ActAndObserve), AgentFailure.OwnerRefusalCode(targetError) ?? "missing_target", targetError, "set_target");
+                RecordTargetFailure(memory, nameof(ActAndObserve), targetError);
                 return JsonSerializer.Serialize(
                     AgentFailure.TargetRefused(targetError, () => AgentFailure.Repairable(
                         "missing_target",
