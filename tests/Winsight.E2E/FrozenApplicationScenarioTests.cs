@@ -64,7 +64,7 @@ public class FrozenApplicationScenarioTests(FrozenApplicationFixture fixture)
     public void A_window_capture_fails_in_time()
     {
         Action capture = () => fixture.Run(() => new WindowCapture().Capture(
-            fixture.ProcessId, FrozenApplicationFixture.OutputPath("window")));
+            fixture.ProcessId, fixture.OutputPath("window")));
 
         capture.Should().Throw<TargetNotRespondingException>();
     }
@@ -72,7 +72,7 @@ public class FrozenApplicationScenarioTests(FrozenApplicationFixture fixture)
     [Fact]
     public void A_screen_capture_still_returns_an_image()
     {
-        string path = FrozenApplicationFixture.OutputPath("screen");
+        string path = fixture.OutputPath("screen");
 
         ScreenshotResult screenshot = fixture.Run(() => new WindowCapture().Capture(
             fixture.ProcessId, path, captureSource: CaptureSource.Screen, allowOccluded: true));
@@ -97,7 +97,7 @@ public class FrozenApplicationScenarioTests(FrozenApplicationFixture fixture)
     public void A_client_area_capture_fails_in_time()
     {
         Action capture = () => fixture.Run(() => new WindowCapture().CaptureClientArea(
-            fixture.ProcessId, FrozenApplicationFixture.OutputPath("client")));
+            fixture.ProcessId, fixture.OutputPath("client")));
 
         capture.Should().Throw<TargetNotRespondingException>();
     }
@@ -121,6 +121,7 @@ public class FrozenApplicationScenarioTests(FrozenApplicationFixture fixture)
             timeoutMs: AbsenceTimeoutMs));
 
         result.Success.Should().BeFalse();
+        result.Error.Should().Contain(TargetNotRespondingException.Code);
     }
 
     [Fact]
@@ -164,6 +165,8 @@ public sealed class FrozenApplicationFixture : IDisposable
     private static readonly TimeSpan FirstWalkBound = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan CallBound = TimeSpan.FromSeconds(20);
 
+    private readonly string _outputDirectory =
+        Path.Combine(AppContext.BaseDirectory, $"frozen-{Guid.NewGuid():N}");
     private readonly Process _process;
 
     public FrozenApplicationFixture()
@@ -183,7 +186,9 @@ public sealed class FrozenApplicationFixture : IDisposable
                 windowTitle: MainWindowTitle);
             ready.Success.Should().BeTrue(ready.Error);
             IntPtr freezing = WaitForFreezingWindow();
-            Answers(freezing).Should().BeTrue("nothing has read the name of its button yet");
+            Answers(freezing, (int)WindowBound.TotalMilliseconds)
+                .Should().BeTrue("nothing has read the name of its button yet");
+            Directory.CreateDirectory(_outputDirectory);
 
             Stopwatch elapsed = Stopwatch.StartNew();
             Task<SceneCapture> walk = Task.Run(
@@ -191,7 +196,8 @@ public sealed class FrozenApplicationFixture : IDisposable
             bool returned = Ends(walk, FirstWalkBound);
             FirstWalkDuration = elapsed.Elapsed;
             // Asked before the kill, which would make the answer meaningless.
-            WindowStoppedAnswering = !Answers(freezing);
+            // A process that has exited does not answer either; that is not a frozen window.
+            WindowStoppedAnswering = !Answers(freezing, ProbeTimeoutMs) && !_process.HasExited;
             if (returned)
             {
                 FirstWalk = walk.GetAwaiter().GetResult();
@@ -217,8 +223,8 @@ public sealed class FrozenApplicationFixture : IDisposable
 
     public bool WindowStoppedAnswering { get; }
 
-    public static string OutputPath(string kind) =>
-        Path.Combine(AppContext.BaseDirectory, $"frozen-{kind}-{Guid.NewGuid():N}.png");
+    /// <summary>The path of one image, in a directory deleted with the fixture.</summary>
+    public string OutputPath(string kind) => Path.Combine(_outputDirectory, $"{kind}.png");
 
     /// <summary>Run one call in a bounded time; a call that does not end kills the sample, then fails.</summary>
     public T Run<T>(Func<T> call)
@@ -238,6 +244,10 @@ public sealed class FrozenApplicationFixture : IDisposable
     {
         Kill();
         _process.Dispose();
+        if (Directory.Exists(_outputDirectory))
+        {
+            Directory.Delete(_outputDirectory, recursive: true);
+        }
     }
 
     // A faulted task has ended too: its exception is read by the caller.
@@ -269,10 +279,10 @@ public sealed class FrozenApplicationFixture : IDisposable
         }
     }
 
-    private static bool Answers(IntPtr window) =>
+    private static bool Answers(IntPtr window, int timeoutMs) =>
         NativeMethods.SendMessageTimeout(
             window, NativeMethods.WM_NULL, IntPtr.Zero, IntPtr.Zero,
-            NativeMethods.SMTO_ABORTIFHUNG, ProbeTimeoutMs, out _) != IntPtr.Zero;
+            NativeMethods.SMTO_ABORTIFHUNG, (uint)timeoutMs, out _) != IntPtr.Zero;
 
     private static class NativeMethods
     {

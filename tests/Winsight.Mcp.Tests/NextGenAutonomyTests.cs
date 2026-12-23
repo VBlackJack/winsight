@@ -146,6 +146,8 @@ public sealed class NextGenAutonomyTests
     [Fact]
     public void Save_verified_history_as_profile_promotes_recorded_steps()
     {
+        // The stop switch of the person must not decide this test.
+        using GuardrailScope scope = new();
         string tempDir = Path.Combine(Path.GetTempPath(), $"winsight-hist-{Guid.NewGuid():N}");
         try
         {

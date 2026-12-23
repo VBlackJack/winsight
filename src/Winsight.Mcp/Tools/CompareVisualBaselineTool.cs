@@ -161,7 +161,7 @@ public static class CompareVisualBaselineTool
             return refusal;
         }
 
-        var baselineDirectory = Path.GetDirectoryName(baselinePath);
+        string? baselineDirectory = Path.GetDirectoryName(baselinePath);
         if (!string.IsNullOrEmpty(baselineDirectory))
         {
             Directory.CreateDirectory(baselineDirectory);
