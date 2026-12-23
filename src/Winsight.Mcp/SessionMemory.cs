@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.ComponentModel;
+using System.Diagnostics;
 using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Models;
 using Winsight.Mcp.Tools;
@@ -105,21 +107,33 @@ public sealed class SessionMemory
     private const int MaxFailures = 50;
     private const int MaxVerifiedSteps = 20;
     private const int MaxTypedTexts = 200;
+    internal const int MaxProcesses = 16;
     private static readonly char[] TermSeparators = { ' ', '-', '_', '.', ':' };
 
     private readonly object _gate = new();
     private readonly Dictionary<string, LocatorMemoryEntry> _locators = new(StringComparer.Ordinal);
     private readonly List<SessionFailure> _failures = new();
-    private readonly Dictionary<int, List<ProfileStep>> _verifiedSteps = new();
-    // Held in memory only, never part of a snapshot or a file.
-    private readonly Dictionary<int, List<string>> _typedTexts = new();
-    private readonly Dictionary<int, List<SkippedStep>> _skippedSteps = new();
-    private readonly Dictionary<int, int> _stepOrdinals = new();
+    private readonly Dictionary<int, ProcessHistory> _histories = new();
+    private long _historyUse;
     private string? _lastWindowTitle;
     private DateTime? _lastObservationUtc;
     private LastBatch? _lastBatch;
     private long _batchSequence;
     private long _lastBatchId;
+
+    /// <summary>When a process started, null when that cannot be read; replaceable in tests.</summary>
+    internal Func<int, long?> ReadProcessStart { get; init; } = ReadStart;
+
+    /// <summary>What one process was asked to do. Never part of a snapshot or a file.</summary>
+    private sealed class ProcessHistory
+    {
+        public long? Started { get; set; }
+        public long LastUse { get; set; }
+        public List<ProfileStep> Steps { get; } = new();
+        public List<string> TypedTexts { get; } = new();
+        public List<SkippedStep> Skipped { get; } = new();
+        public int Ordinal { get; set; }
+    }
 
     /// <summary>Record that a batch is running and return the id that ends it.</summary>
     public long BeginBatch(string toolName, int? processId, int total)
@@ -330,28 +344,19 @@ public sealed class SessionMemory
     public void RecordVerifiedStep(int processId, ProfileStep step)
     {
         ArgumentNullException.ThrowIfNull(step);
+        long? started = ReadProcessStart(processId);
         lock (_gate)
         {
-            if (!_verifiedSteps.TryGetValue(processId, out List<ProfileStep>? steps))
-            {
-                steps = new List<ProfileStep>();
-                _verifiedSteps[processId] = steps;
-            }
-            steps.Add(step);
-            if (steps.Count > MaxVerifiedSteps)
-            {
-                steps.RemoveRange(0, steps.Count - MaxVerifiedSteps);
-            }
+            Append(OpenHistory(processId, started).Steps, step, MaxVerifiedSteps);
         }
     }
 
     public IReadOnlyList<ProfileStep> GetVerifiedSteps(int processId)
     {
+        long? started = ReadProcessStart(processId);
         lock (_gate)
         {
-            return _verifiedSteps.TryGetValue(processId, out List<ProfileStep>? steps)
-                ? steps.ToArray()
-                : [];
+            return FindHistory(processId, started)?.Steps.ToArray() ?? [];
         }
     }
 
@@ -359,54 +364,100 @@ public sealed class SessionMemory
     internal void RememberTypedText(int processId, string text)
     {
         if (text.Length == 0) return;
+        long? started = ReadProcessStart(processId);
         lock (_gate)
         {
-            Append(_typedTexts, processId, text, MaxTypedTexts);
+            Append(OpenHistory(processId, started).TypedTexts, text, MaxTypedTexts);
         }
     }
 
     internal IReadOnlyList<string> GetTypedTexts(int processId)
     {
+        long? started = ReadProcessStart(processId);
         lock (_gate)
         {
-            return _typedTexts.TryGetValue(processId, out List<string>? texts) ? texts.ToArray() : [];
+            return FindHistory(processId, started)?.TypedTexts.ToArray() ?? [];
         }
     }
 
     /// <summary>The position, counted from 1, of the next verified step, kept or not.</summary>
     internal int NextVerifiedStepOrdinal(int processId)
     {
+        long? started = ReadProcessStart(processId);
         lock (_gate)
         {
-            int next = _stepOrdinals.GetValueOrDefault(processId) + 1;
-            _stepOrdinals[processId] = next;
-            return next;
+            return ++OpenHistory(processId, started).Ordinal;
         }
     }
 
     internal void SkipVerifiedStep(int processId, SkippedStep step)
     {
+        long? started = ReadProcessStart(processId);
         lock (_gate)
         {
-            Append(_skippedSteps, processId, step, MaxVerifiedSteps);
+            Append(OpenHistory(processId, started).Skipped, step, MaxVerifiedSteps);
         }
     }
 
     internal IReadOnlyList<SkippedStep> GetSkippedSteps(int processId)
     {
+        long? started = ReadProcessStart(processId);
         lock (_gate)
         {
-            return _skippedSteps.TryGetValue(processId, out List<SkippedStep>? steps) ? steps.ToArray() : [];
+            return FindHistory(processId, started)?.Skipped.ToArray() ?? [];
         }
     }
 
-    private static void Append<T>(Dictionary<int, List<T>> lists, int processId, T item, int capacity)
+    /// <summary>Drop the history of a process that was closed.</summary>
+    internal void Forget(int processId)
     {
-        if (!lists.TryGetValue(processId, out List<T>? items))
+        lock (_gate)
         {
-            items = new List<T>();
-            lists[processId] = items;
+            _histories.Remove(processId);
         }
+    }
+
+    // A process that reuses the id of an ended one has another start time and no history.
+    private ProcessHistory? FindHistory(int processId, long? started)
+    {
+        if (!_histories.TryGetValue(processId, out ProcessHistory? history)) return null;
+        if (started is not null && history.Started is not null && history.Started != started)
+        {
+            _histories.Remove(processId);
+            return null;
+        }
+        history.Started ??= started;
+        history.LastUse = ++_historyUse;
+        return history;
+    }
+
+    private ProcessHistory OpenHistory(int processId, long? started)
+    {
+        if (FindHistory(processId, started) is { } known) return known;
+        if (_histories.Count >= MaxProcesses)
+        {
+            _histories.Remove(_histories.MinBy(pair => pair.Value.LastUse).Key);
+        }
+        ProcessHistory history = new() { Started = started, LastUse = ++_historyUse };
+        _histories.Add(processId, history);
+        return history;
+    }
+
+    private static long? ReadStart(int processId)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            return process.StartTime.ToUniversalTime().Ticks;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static void Append<T>(List<T> items, T item, int capacity)
+    {
         items.Add(item);
         if (items.Count > capacity)
         {
@@ -420,10 +471,7 @@ public sealed class SessionMemory
         {
             _locators.Clear();
             _failures.Clear();
-            _verifiedSteps.Clear();
-            _typedTexts.Clear();
-            _skippedSteps.Clear();
-            _stepOrdinals.Clear();
+            _histories.Clear();
             _lastWindowTitle = null;
             _lastObservationUtc = null;
             _lastBatch = null;

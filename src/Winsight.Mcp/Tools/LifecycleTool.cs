@@ -147,7 +147,8 @@ public static class LifecycleTool
         [Description("Milliseconds to wait for a graceful close. Default 5000; 1 to 30000.")]
         int timeoutMs = AppLauncher.DefaultCloseGraceMs,
         [Description("Close only this top-level window of the process (from list_windows). Not with force.")]
-        long? windowHandle = null)
+        long? windowHandle = null,
+        SessionMemory? memory = null)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -181,6 +182,7 @@ public static class LifecycleTool
             if (result.Success && result.Data is not WindowClosedResult { ProcessExited: false })
             {
                 target.Forget(pid);
+                memory?.Forget(pid);
             }
             return Serialize(result);
         });
