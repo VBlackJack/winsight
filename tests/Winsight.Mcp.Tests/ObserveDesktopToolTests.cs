@@ -41,7 +41,11 @@ public sealed class ObserveDesktopToolTests : IDisposable
     private static readonly Color FlatFill = Color.FromArgb(96, 96, 96);
 
     private static readonly string[] PolicyVariables =
-        [ToolAccessPolicy.AllowedProcessIdsVariable, ToolAccessPolicy.AllowedProcessNamesVariable];
+    [
+        ToolAccessPolicy.AllowedProcessIdsVariable,
+        ToolAccessPolicy.AllowedProcessNamesVariable,
+        ToolAccessPolicy.DeniedProcessNamesVariable,
+    ];
 
     private readonly Dictionary<string, string?> _saved = PolicyVariables.ToDictionary(
         name => name, Environment.GetEnvironmentVariable);
@@ -116,6 +120,50 @@ public sealed class ObserveDesktopToolTests : IDisposable
         Listed(result, OtherHandle).TryGetProperty("title", out _).Should().BeFalse();
         Listed(result, OtherHandle).GetProperty("titleWithheld").GetBoolean().Should().BeTrue();
         Text(result).Should().NotContain(OtherTitle);
+    }
+
+    [Fact]
+    public void A_deny_list_alone_composes_the_reveal_instead_of_copying_the_screen()
+    {
+        using System.Diagnostics.Process current = System.Diagnostics.Process.GetCurrentProcess();
+        Environment.SetEnvironmentVariable(ToolAccessPolicy.DeniedProcessNamesVariable, current.ProcessName);
+
+        CallToolResult result = Observe(includeImage: true, includeOtherWindows: true);
+
+        _painter.ScreenCopies.Should().Be(0);
+        _painter.Printed.Should().NotContain(TargetHandle);
+        JsonElement image = Data(result).GetProperty("image");
+        image.GetProperty("source").GetString().Should().Be("composed");
+        image.GetProperty("maskedWindows").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public void With_a_process_list_a_permitted_window_is_drawn_although_it_is_not_the_target()
+    {
+        PermitOnlyThisProcess();
+        _target.Clear();
+
+        CallToolResult result = Observe(includeImage: true, includeOtherWindows: true);
+
+        _painter.Printed.Should().Equal(TargetHandle);
+        _painter.ScreenCopies.Should().Be(0);
+        JsonElement image = Data(result).GetProperty("image");
+        image.GetProperty("source").GetString().Should().Be("composed");
+        image.GetProperty("maskedWindows").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public void With_a_process_list_a_window_with_an_unreadable_name_stays_flat()
+    {
+        PermitOnlyThisProcess();
+        _target.Clear();
+        _reader.Windows[1] = _reader.Windows[1] with { ProcessName = string.Empty };
+
+        CallToolResult result = Observe(includeImage: true, includeOtherWindows: true);
+
+        _painter.Printed.Should().BeEmpty();
+        _painter.ScreenCopies.Should().Be(0);
+        Data(result).GetProperty("image").GetProperty("maskedWindows").GetInt32().Should().Be(2);
     }
 
     [Fact]
@@ -345,6 +393,11 @@ public sealed class ObserveDesktopToolTests : IDisposable
             monitor, includeImage, includeOtherWindows, scale, captures);
 
     private DesktopObserver Desktop() => new(_reader, _painter);
+
+    private static void PermitOnlyThisProcess() =>
+        Environment.SetEnvironmentVariable(
+            ToolAccessPolicy.AllowedProcessIdsVariable,
+            TargetProcess.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     private static WindowReading Window(
         long handle, int processId, string processName, string title, WindowBounds bounds) =>

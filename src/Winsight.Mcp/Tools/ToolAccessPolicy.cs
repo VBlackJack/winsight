@@ -62,11 +62,6 @@ internal static class ToolAccessPolicy
     public static bool IsDryRunEnabled =>
         IsTruthy(Environment.GetEnvironmentVariable(DryRunVariable));
 
-    /// <summary>Whether a process list restricts what may be read, so no whole-screen copy is permitted.</summary>
-    public static bool HasProcessLists =>
-        SplitList(Environment.GetEnvironmentVariable(AllowedProcessIdsVariable)).Length > 0 ||
-        SplitList(Environment.GetEnvironmentVariable(AllowedProcessNamesVariable)).Length > 0;
-
     public static bool TryAuthorizeProcess(int processId, out string error)
     {
         error = string.Empty;
