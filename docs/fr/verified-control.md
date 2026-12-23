@@ -50,16 +50,17 @@ atomiques de l'application.
 | `preview` | Arguments acceptés; aucun envoi et aucune consommation de référence | Exécuter une fois autorisé; l'état courant sera revérifié |
 | `verified` | Le prédicat explicite a été observé après l'envoi | Observer avant l'action suivante |
 | `dispatched_unconfirmed` | L'envoi a eu lieu ou a pu avoir lieu; le résultat n'est pas prouvé | Observer et décider; ne jamais répéter à l'aveugle |
-| `stale` | Refus avant l'envoi: l'observation a expiré ou a déjà servi, le processus a été remplacé, la cible a changé, est hors écran ou est recouverte, une vérification en direct refuse l'action (par exemple `backgroundOnly` sur une cible sans Invoke ni Toggle), ou un sélecteur DOM est invalide | Lire `message`, puis utiliser l'observation de reprise renvoyée ou observer à nouveau |
+| `stale` | Refus avant l'envoi: l'observation a expiré ou a déjà servi, le processus a été remplacé, la cible a changé, est hors écran ou est recouverte, une vérification en direct refuse l'action (par exemple `backgroundOnly` sur une cible sans Invoke ni Toggle), ou un sélecteur DOM est invalide | Lire `message`, puis utiliser l'observation de reprise quand elle est renvoyée, ou observer à nouveau |
 | `blocked` | Entrée invalide, refus de la politique, annulation avant l'envoi ou cible indisponible | Résoudre la cause signalée |
 
 Un noeud DOM modifié depuis l'observation n'est détecté que dans la page, après la
 marque d'envoi: il donne `dispatched_unconfirmed`, pas `stale`.
 
-Une action `backgroundOnly` qu'aucun pattern ne peut faire (`focus`, `key_chord`,
-`right_click`, `double_click`, `drag_to`, cibles OCR et vision, pattern absent)
-est refusée avec `data.code="background_unsupported"`, `retryable: false` et sans
-observation de reprise. Avec une liste de refus, une action qui relève une
+Une action `backgroundOnly` qu'aucun pattern ne peut faire est refusée avec
+`data.code="background_unsupported"`, `retryable: false` et sans observation de
+reprise. Le statut est `blocked` pour `focus`, `key_chord`, `right_click`,
+`double_click`, `drag_to`, les cibles OCR et vision, et `stale` quand le pattern
+manque à la cible. Avec une liste de refus, une action qui relève une
 application empaquetée réduite redemande la politique une fois la fenêtre à
 l'écran : `policy_denied` ou `frame_content_unknown`, statut `blocked`, rien
 envoyé, pas de reprise. Pour une fenêtre réduite, le message ajoute qu'il avait
@@ -329,9 +330,10 @@ tronqué), `scene_incomplete` (avec `truncationReason`) ou
   personnalisées comme `wui.unibar` qui ignorent UIA `Invoke`). Pour les autres
   contrôles, `any_change` conserve sa sémantique exploratoire et vérifie sur
   un changement structurel (`expect.windowTitle` restreint les éléments comparés,
-  des deux côtés ; un parcours coupé ne prouve aucun élément ajouté ni supprimé,
-  pas plus qu'une page coupée à `maxResults` quand l'ordre des fenêtres a changé),
-  mais renvoie un `hint`
+  des deux côtés ; un parcours coupé avant l'action ne prouve aucun élément
+  ajouté, un parcours coupé après l'action aucun élément supprimé, et une page
+  coupée à `maxResults` ne prouve ni l'un ni l'autre quand l'ordre des fenêtres a
+  changé), mais renvoie un `hint`
   (`code="any_change_unrelated"`) recommandant un prédicat strict (`window_open`,
   `selected`, `value`, `toggle`, ...) lorsque la vérification ne repose que sur
   des éléments sans lien avec la cible (ni la cible, ni ses descendants, ni une

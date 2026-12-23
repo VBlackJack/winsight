@@ -45,16 +45,17 @@ UIA is sampled sequentially: observations are not atomic application snapshots.
 | `preview` | Arguments accepted; no dispatch and no reference consumption | Execute when authorized; live state will be checked again |
 | `verified` | The explicit predicate was observed after dispatch | Observe before the next action |
 | `dispatched_unconfirmed` | Dispatch occurred or may have occurred; outcome is unproved | Observe and decide; never repeat blindly |
-| `stale` | Refused before dispatch: the observation expired or was already used, the process was replaced, the target changed, is offscreen or is covered, a live check refuses the action (for example `backgroundOnly` on a target without Invoke or Toggle), or a DOM selector is invalid | Read `message`, then use the returned recovery observation or observe again |
+| `stale` | Refused before dispatch: the observation expired or was already used, the process was replaced, the target changed, is offscreen or is covered, a live check refuses the action (for example `backgroundOnly` on a target without Invoke or Toggle), or a DOM selector is invalid | Read `message`, then use the returned recovery observation when there is one, or observe again |
 | `blocked` | Invalid input, policy rejection, cancellation before dispatch or unavailable target | Resolve the reported cause |
 
 A DOM node that changed since the observation is only detected in the page, after
 the dispatch mark: it reports `dispatched_unconfirmed`, not `stale`.
 
-A `backgroundOnly` action that no pattern can do (`focus`, `key_chord`,
-`right_click`, `double_click`, `drag_to`, OCR and vision targets, a missing
-pattern) is refused with `data.code="background_unsupported"`, `retryable: false`
-and no recovery observation. With a deny list set, an action that raises a
+A `backgroundOnly` action that no pattern can do is refused with
+`data.code="background_unsupported"`, `retryable: false` and no recovery
+observation. The status is `blocked` for `focus`, `key_chord`, `right_click`,
+`double_click`, `drag_to`, OCR and vision targets, and `stale` when the target
+lacks the pattern. With a deny list set, an action that raises a
 minimized packaged application asks the policy again once the window is shown:
 `policy_denied` or `frame_content_unknown`, status `blocked`, nothing sent, no
 recovery. For a minimized window the message adds that the target had been asked
@@ -295,9 +296,9 @@ only to the completed run; it does not guarantee all future runs.
   bounds (handling Win32 custom menubars such as `wui.unibar` that ignore UIA
   `Invoke`). For non-menu controls, `any_change` keeps its exploratory semantics
   and verifies on a structural diff (`expect.windowTitle` narrows the elements
-  compared, on both sides; a walk that was cut proves no element added or removed,
-  and neither does a page cut at `maxResults` when the order of the windows
-  changed), but returns a `hint`
+  compared, on both sides; a walk cut before the action proves no element added,
+  a walk cut after it proves no element removed, and a page cut at `maxResults`
+  proves neither when the order of the windows changed), but returns a `hint`
   (`code="any_change_unrelated"`) suggesting strict kinds (`window_open`,
   `selected`, `value`, `toggle`, ...) whenever verification matched only
   elements unrelated to the target (not the target itself, not its descendants,

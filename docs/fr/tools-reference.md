@@ -102,10 +102,12 @@ en cours dont le nom est illisible est traité comme refusé. L'hôte de fenêtr
 partagé des applications empaquetées est refusé tant qu'un de ses cadres montre
 une application refusée. Une application empaquetée réduite est détachée de son
 cadre ; elle est donc jugée une fois la fenêtre ramenée à l'écran :
-`focusWindow`, `manage_window`, `drag` et `act_verified` redemandent alors, et
-n'envoient rien à une application refusée. Quand ce que montre le cadre reste
-illisible au bout de 1 s, la réponse est `frame_content_unknown:` (réessayable,
-rien envoyé). La liste couvre aussi :
+`focusWindow`, `send_key_chord`, `type_keys`, `manage_window`, `drag` et
+`act_verified` redemandent alors, et n'envoient aucune saisie à une application
+refusée. Quand ce que montre le cadre reste illisible au bout de 1 s, la réponse
+est `frame_content_unknown:` (réessayable) : rien n'a été envoyé, sauf par
+[`manage_window`](#manage_window), dont l'action est déjà appliquée. La liste
+couvre aussi :
 
 - les processus démarrés par un processus fermé avec `force=true` : la fermeture
   est refusée quand l'un d'eux est refusé, ou quand ils ne peuvent pas être
@@ -700,9 +702,9 @@ avant l'appel n'est jamais rendue : la réponse est `window_timeout` avec
 **Processus réutilisé.** `reusedRunningProcess: true` indique que la fenêtre
 rendue appartient à un processus qui tournait avant l'appel (pour un cadre, c'est
 l'application qu'il montre qui compte). Quand `environment` a été donné, `warning`
-dit que les variables ne l'ont peut-être pas atteint. Le champ est omis quand cela
-ne peut pas être établi.
-
+dit que les variables ne l'ont peut-être pas atteint. `reusedRunningProcess` ne
+vaut jamais `false` : il est omis pour un processus nouveau et quand cela ne peut
+pas être établi.
 
 **Renvoie**: `OperationResult` qui enveloppe un `LaunchResult`:
 
@@ -733,7 +735,8 @@ que rien n'agisse sur la mauvaise application. La liste des exécutables
 autorisés et la liste de refus sont vérifiées avant l'aperçu en dry-run : un
 aperçu ne réussit donc jamais pour un lancement qui serait refusé ; ce refus
 commence par `policy_denied:`. Quand le processus lancé ou relayé est refusé par
-les listes de processus, `window.title` vaut `""` et `matchingProfiles` est omis.
+les listes de processus, `matchingProfiles` est omis et `window.title` vaut `""` ;
+après un lancement par nom (`app`), `window` est omis en entier.
 L'outil est annoncé comme destructif : un client peut demander confirmation avant
 de l'exécuter.
 
@@ -811,8 +814,10 @@ l'appel attend qu'elle quitte l'écran. Un succès vaut `{processId, windowHandl
 closed: true, processExited}`, avec `hidden: true` quand l'application a masqué la
 fenêtre et tourne toujours sans elle. Une fenêtre qui reste donne `still_open`
 avec `blockingWindows`. Le handle est vérifié comme pour
-[`manage_window`](#manage_window). Les cibles ne sont abandonnées que si le
-processus s'est terminé.
+[`manage_window`](#manage_window). Les cibles sont abandonnées quand le processus
+s'est terminé. Fermer la fenêtre que `launch_app` a retenue comme cible (voir
+ci-dessous) efface aussi la cible par défaut ; les alias nommés sont alors
+conservés.
 
 **Hôtes partagés.** `ApplicationFrameHost` et `explorer` affichent les fenêtres de
 plusieurs applications ; ils ne sont donc jamais fermés en entier. Sans
@@ -822,8 +827,9 @@ cible ; sinon, et quel que soit `force`, il échoue avec `shared_host_process`
 retenue). Quand la fenêtre retenue a déjà disparu, ou montre maintenant une autre
 application, la réponse est un succès avec `alreadyClosed: true`, rien n'est
 envoyé et la cible par défaut est effacée. Tant qu'une liste de refus est définie,
-un cadre n'est fermé que si ce qu'il montre est lisible : sinon `policy_denied`,
-ou `frame_content_unknown` (restaurer d'abord une fenêtre réduite).
+un cadre n'est fermé que si ce qu'il montre est lisible et permis : une
+application refusée donne `policy_denied`, un contenu illisible
+`frame_content_unknown` (restaurer d'abord une fenêtre réduite).
 
 **Renvoie**: `OperationResult` dont `data` indique `processId` et si le
 processus a été tué de force; un processus déjà terminé est signalé comme un
@@ -1164,7 +1170,9 @@ repli. Un succès porte `data.background: true`.
   conteneur ou un élément sans le pattern nécessaire ; une liste déroulante a pu
   être ouverte puis refermée.
 
-`run_steps` et les autres outils de saisie ne l'acceptent pas.
+`act_verified` et `run_verified_steps` l'acceptent aussi (voir le
+[contrôle vérifié](verified-control.md)) ; `run_steps` et les autres outils de
+saisie, non.
 
 **Ordre de résolution** (`single`): motif Invoke → motif Toggle → clic de
 souris au centre. `double` et `right` sont toujours des actions physiques de la
@@ -1222,7 +1230,7 @@ masquée pour que le clic l'atteigne.
 | `allowOutOfWindow` | bool   | non    | Avec `coordinateSpace=screen`, autorise des points hors des limites de la fenêtre cible. Défaut false. |
 | `focusWindow`     | bool    | non    | Amène la fenêtre cible au premier plan et vérifie qu'elle détient le premier plan avant la validation du point. Défaut false. |
 | `settleMs`        | int?    | non    | Millisecondes pendant lesquelles le pointeur reste sur le point avant l'appui, de 0 à 2000. Défaut 150. |
-| `captureId`       | string? | non    | `captureId` d'une capture `capture_screenshot` réduite ou recadrée: `x,y` sont alors des pixels de cette image |
+| `captureId`       | string? | non    | `captureId` d'une capture `capture_screenshot` réduite ou recadrée, ou d'`observe_desktop` : `x,y` sont alors des pixels de cette image |
 
 **Pixels d'une capture allégée**: avec `captureId`, le serveur convertit `x,y`
 (le centre de ce pixel d'image) en coordonnées de fenêtre et envoie l'entrée à

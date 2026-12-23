@@ -135,7 +135,7 @@ absent de `registeredTools` signifie la même chose.
 | `app_ambiguous` | Rien n'a été démarré. Choisir un des `data.candidates` par son `appId`. Si la liste est vide, ne pas réessayer avec ce nom. |
 | `activation_unconfirmed` | L'application peut encore démarrer. Ne pas rappeler `launch_app` tout de suite ; vérifier avec `list_windows`. |
 | `desktop_changed` | Les fenêtres n'ont cessé de bouger pendant la copie d'écran. Rappeler `observe_desktop`. |
-| `capture_point_unowned` | Rien n'a été envoyé. Avec `data.processId`, suivre le message : passer ce `processId`, ou le cibler et capturer l'écran. Sinon, `set_target` sur le processus visé puis `observe_desktop` à nouveau. |
+| `capture_point_unowned` | Rien n'a été envoyé. Le message dit de quel cas il s'agit. Fenêtre dessinée d'un autre processus : passer `data.processId` avec le même `captureId`. Fenêtre qui n'a donné aucun pixel : attendre et rappeler `observe_desktop`, ou la cibler et utiliser `capture_screenshot` avec `captureSource="screen"`. Fenêtre masquée ou pixel vide : `set_target` sur le processus visé puis `observe_desktop` à nouveau. |
 | `background_unsupported` | Rien n'a été envoyé. Rappeler le même outil sans `backgroundOnly`, qui prend alors le focus, le pointeur ou le clavier. |
 | `shared_host_process` | Le processus (`ApplicationFrameHost`, `explorer`) affiche aussi d'autres applications. Fermer une fenêtre avec `close_app(windowHandle)`, pris dans `list_windows` ou `data.suggestedArgs`. |
 | `frame_content_unknown` | Avec une liste de refus, l'application empaquetée de la fenêtre est illisible. Restaurer la fenêtre si elle est réduite, observer, puis réessayer. |

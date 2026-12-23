@@ -93,9 +93,11 @@ process whose name cannot be read is treated as denied. The shared frame host of
 packaged applications is denied while one of its frames shows a denied
 application. A minimized packaged application is detached from its frame, so it
 is judged once the window is brought forward: `focusWindow`,
-`manage_window`, `drag` and `act_verified` ask again then, and send nothing to a
-denied one. When what the frame shows cannot be read within 1 s, the answer is
-`frame_content_unknown:` (retryable, nothing sent). The list also covers:
+`send_key_chord`, `type_keys`, `manage_window`, `drag` and `act_verified` ask
+again then, and send no input to a denied one. When what the frame shows cannot
+be read within 1 s, the answer is `frame_content_unknown:` (retryable): nothing
+was sent, except by [`manage_window`](#manage_window), whose action was already
+applied. The list also covers:
 
 - the processes started by a process that is closed with `force=true`: the close
   is refused when one of them is denied, or when they cannot be listed (the
@@ -152,7 +154,7 @@ still overrides the default. This is the ad-hoc counterpart to the batch-level
 
 | Tool           | Purpose                                                                    |
 | -------------- | -------------------------------------------------------------------------- |
-| `set_target`   | Set the session default process. Param `processId` (int). Returns `{ processId, windowCount }}`, where `windowCount` is how many top-level windows the process currently exposes (0 is allowed; it may still be starting). Call it after `list_windows`; `launch_app` already sets the target. |
+| `set_target`   | Set the session default process. Param `processId` (int). Returns `{ processId, windowCount }`, where `windowCount` is how many top-level windows the process currently exposes (0 is allowed; it may still be starting). Call it after `list_windows`; `launch_app` already sets the target. |
 | `get_target`   | Return `{ processId }`, or `{ processId: null }` when none is set.          |
 | `clear_target` | Clear the default; subsequent calls must pass `processId` again.            |
 
@@ -652,8 +654,8 @@ open before the call is never returned: the answer is `window_timeout` with
 **Reused process.** `reusedRunningProcess: true` says that the returned window
 belongs to a process that was running before the call (for a frame, the
 application it shows counts). When `environment` was given, `warning` says that
-the variables may not have reached it. It is omitted when this cannot be told.
-
+the variables may not have reached it. `reusedRunningProcess` is never `false`:
+it is omitted for a new process and when this cannot be told.
 
 **Returns**: `OperationResult` wrapping a `LaunchResult`:
 
@@ -683,8 +685,8 @@ cleared (named aliases are kept), so nothing acts on the wrong application.
 The executable allow-list and the deny list are checked before the dry-run
 preview, so a preview never succeeds for a launch that would be denied; that
 refusal starts with `policy_denied:`. When the launched or handed-off process is
-refused by the process lists, `window.title` is `""` and `matchingProfiles` is
-omitted. The tool is announced as destructive, so a client may ask before it.
+refused by the process lists, `matchingProfiles` is omitted and `window.title`
+is `""`; after a launch by name (`app`), the whole `window` is omitted. The tool is announced as destructive, so a client may ask before it.
 
 The call fails explicitly when the executable is missing, the process exits
 during startup with a non-zero code (the exit code is reported), or no matching
@@ -757,8 +759,9 @@ waits for it to leave the screen. A success is `{processId, windowHandle,
 closed: true, processExited}`, with `hidden: true` when the application hid the
 window and still runs without it. A window that stays answers `still_open` with
 `blockingWindows`. The handle is checked like that of
-[`manage_window`](#manage_window). The targets are dropped only when the process
-ended.
+[`manage_window`](#manage_window). The targets are dropped when the process
+ended. Closing the window that `launch_app` kept as the target (see below) also
+clears the default target; the named aliases are then kept.
 
 **Shared hosts.** `ApplicationFrameHost` and `explorer` show windows of more than
 one application, so they are never closed as a whole. Without `windowHandle`,
@@ -768,8 +771,9 @@ and whatever `force` says, it fails with `shared_host_process`
 When the kept window is already gone, or now shows another application, the
 answer is a success with `alreadyClosed: true`, nothing is sent and the default
 target is cleared. While a deny list is set, a frame is closed only when what it
-shows can be read: otherwise `policy_denied`, or `frame_content_unknown`
-(restore a minimized window first).
+shows can be read and is permitted: a denied application answers
+`policy_denied`, an unreadable one `frame_content_unknown` (restore a minimized
+window first).
 
 **Returns**: `OperationResult` whose `data` reports `processId` and whether the
 process was force-killed; a process that is already gone is reported as success
@@ -1087,7 +1091,9 @@ no pointer or keyboard input is sent, and there is no fallback. A success carrie
   real click (editable WinForms) is refused, as is a container or item that lacks
   the needed pattern; a combo box may have been opened and closed again.
 
-`run_steps` and the other input tools do not take it.
+`act_verified` and `run_verified_steps` take it too (see
+[verified control](verified-control.md)); `run_steps` and the other input tools
+do not.
 
 **Resolution order** (`single`): Invoke pattern → Toggle pattern → mouse
 click on center. `double` and `right` are always physical mouse actions.
@@ -1144,7 +1150,7 @@ on it.
 | `allowOutOfWindow` | bool   | no       | With `coordinateSpace=screen`, allow points outside the target window bounds. Default false. |
 | `focusWindow`     | bool    | no       | Raise the target window and verify it owns the foreground before the point is validated. Default false. |
 | `settleMs`        | int?    | no       | Milliseconds the pointer rests on the point before the press, 0 to 2000. Default 150. |
-| `captureId`       | string? | no       | `captureId` of a scaled or cropped `capture_screenshot`: `x,y` are then pixels of that image |
+| `captureId`       | string? | no       | `captureId` of a scaled or cropped `capture_screenshot`, or of `observe_desktop`: `x,y` are then pixels of that image |
 
 **Pixels of a smaller capture** - with `captureId`, the server converts `x,y`
 (the center of that image pixel) into window coordinates and sends the input to
