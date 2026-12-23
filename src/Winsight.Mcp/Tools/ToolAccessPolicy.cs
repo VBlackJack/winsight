@@ -45,6 +45,11 @@ internal static class ToolAccessPolicy
     // Seams: tests set these to stand in for the running processes.
     internal static Func<int, ProcessNameReading> ReadProcessName { get; set; } = ReadRunningProcessName;
 
+    // The stop switch is read with the session lock, ahead of it.
+    internal static Func<SessionLockRefusal?> ReadSessionLock { get; set; } = UserActivityPolicy.EvaluateSessionLock;
+
+    internal static Func<YieldRefusal?> ReadYield { get; set; } = UserActivityPolicy.EvaluateYield;
+
     internal static Func<int, IReadOnlyList<int>> HostedByFrame { get; set; } = FrameHostProcesses.Hosted;
 
     internal static Func<int, bool> IsOwnHost { get; set; } =
@@ -247,7 +252,14 @@ internal static class ToolAccessPolicy
     /// a human is using the desktop, else null (proceed).
     /// </summary>
     public static OperationResult? GuardMutation(string action, object? preview) =>
-        GuardMutation(action, preview, UserActivityPolicy.EvaluateSessionLock, UserActivityPolicy.EvaluateYield);
+        GuardMutation(action, preview, ReadSessionLock, ReadYield);
+
+    /// <summary>
+    /// The same gate for an action that sends no input and takes no focus: it runs
+    /// while a person uses the desktop, and only that check is skipped.
+    /// </summary>
+    public static OperationResult? GuardBackgroundMutation(string action, object? preview) =>
+        GuardMutation(action, preview, ReadSessionLock, static () => (YieldRefusal?)null);
 
     internal static OperationResult? GuardMutation(
         string action,

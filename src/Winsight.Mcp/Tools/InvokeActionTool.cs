@@ -17,6 +17,7 @@ using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.UiAutomation;
 using Winsight.Mcp.Serialization;
 
@@ -31,6 +32,10 @@ public static class InvokeActionTool
     private const string AllowWebView2InputDescription =
         "Send synthetic keyboard input even when it would land inside a WebView2 surface. Default false: " +
         "such input has crashed ctfmon, so prefer type_into_webview for web content.";
+
+    private const string BackgroundOnlyDescription =
+        "Default false. When true, acts through UI Automation only, without focus, mouse or keyboard, " +
+        "even while the person is using the computer.";
 
     // Kept in step with PointerDispatch.DefaultSettleMs and MaxSettleMs by InvokeActionToolDescriptionTests.
     internal const string SettleMsDescription =
@@ -64,7 +69,9 @@ public static class InvokeActionTool
         [Description("Click style: single (default, prefers Invoke/Toggle patterns), double, or right.")]
         string? clickStyle = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        [Description(BackgroundOnlyDescription)]
+        bool backgroundOnly = false)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -80,9 +87,14 @@ public static class InvokeActionTool
                         $"Unknown clickStyle \"{clickStyle}\". Accepted values: {ClickStyleParser.AcceptedValues}."),
                     JsonOptions.Default);
             }
-            if (ToolAccessPolicy.GuardMutation(
+            if (backgroundOnly && ActionInvoker.BackgroundClickRefusal(style) is { } unsupported)
+            {
+                return Serialize(unsupported);
+            }
+            if (Guard(
                     "click_element",
-                    new { processId = pid, automationId, name, className, controlType, nameContains, index, windowTitle, clickStyle })
+                    new { processId = pid, automationId, name, className, controlType, nameContains, index, windowTitle, clickStyle, backgroundOnly = Flag(backgroundOnly) },
+                    backgroundOnly)
                 is { } gated)
             {
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
@@ -90,7 +102,9 @@ public static class InvokeActionTool
 
             ElementLocator locator = LocatorFactory.From(
                 automationId, name, className, controlType, nameContains, index, descendantText);
-            OperationResult result = invoker.Click(pid, locator, style, windowTitle);
+            OperationResult result = backgroundOnly
+                ? invoker.ClickInBackground(pid, locator, style, windowTitle)
+                : invoker.Click(pid, locator, style, windowTitle);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
     }
@@ -372,6 +386,21 @@ public static class InvokeActionTool
         });
     }
 
+    // A background action sends no input, so a person using the desktop does not stop it.
+    private static OperationResult? Guard(string action, object preview, bool backgroundOnly) =>
+        backgroundOnly
+            ? ToolAccessPolicy.GuardBackgroundMutation(action, preview)
+            : ToolAccessPolicy.GuardMutation(action, preview);
+
+    // Left out of a dry-run preview unless set.
+    private static bool? Flag(bool value) => value ? true : null;
+
+    private static OperationResult BackgroundConflict(string option) =>
+        OperationResult.FailureWith(
+            $"{FailureClassifier.InvalidArgumentsCode}: {option}=true needs the focus or the keyboard, which " +
+            "backgroundOnly never uses. Pass one or the other. Nothing was executed.",
+            new { code = FailureClassifier.InvalidArgumentsCode, retryable = false });
+
     private static bool TryPointTarget(
         SessionTarget target,
         int? processId,
@@ -445,7 +474,9 @@ public static class InvokeActionTool
         [Description(AllowWebView2InputDescription)]
         bool allowWebView2Input = false,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        [Description(BackgroundOnlyDescription)]
+        bool backgroundOnly = false)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -457,9 +488,14 @@ public static class InvokeActionTool
             {
                 return JsonSerializer.Serialize(OperationResult.Failure("text is required."), JsonOptions.Default);
             }
-            if (ToolAccessPolicy.GuardMutation(
+            if (backgroundOnly && (focusWindow || allowWebView2Input))
+            {
+                return Serialize(BackgroundConflict(focusWindow ? nameof(focusWindow) : nameof(allowWebView2Input)));
+            }
+            if (Guard(
                     "type_text",
-                    new { processId = pid, automationId, name, className, controlType, nameContains, index, windowTitle, focusWindow, allowWebView2Input, textLength = text.Length })
+                    new { processId = pid, automationId, name, className, controlType, nameContains, index, windowTitle, focusWindow, allowWebView2Input, textLength = text.Length, backgroundOnly = Flag(backgroundOnly) },
+                    backgroundOnly)
                 is { } gated)
             {
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
@@ -467,7 +503,9 @@ public static class InvokeActionTool
 
             ElementLocator locator = LocatorFactory.From(
                 automationId, name, className, controlType, nameContains, index, descendantText);
-            OperationResult result = invoker.Type(pid, locator, text, windowTitle, focusWindow, allowWebView2Input);
+            OperationResult result = backgroundOnly
+                ? invoker.TypeInBackground(pid, locator, text, windowTitle)
+                : invoker.Type(pid, locator, text, windowTitle, focusWindow, allowWebView2Input);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
     }
@@ -550,7 +588,9 @@ public static class InvokeActionTool
         [Description("Restrict the search to windows whose title contains this text (modal dialogs, popups).")]
         string? windowTitle = null,
         [Description(ProcessIdDescription)]
-        int? processId = null)
+        int? processId = null,
+        [Description(BackgroundOnlyDescription)]
+        bool backgroundOnly = false)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -563,9 +603,10 @@ public static class InvokeActionTool
             {
                 return JsonSerializer.Serialize(OperationResult.Failure(matcherError!), JsonOptions.Default);
             }
-            if (ToolAccessPolicy.GuardMutation(
+            if (Guard(
                     "select_item",
-                    new { processId = pid, automationId, name, className, controlType, nameContains, index, windowTitle, itemName, itemNameContains, itemNamePattern })
+                    new { processId = pid, automationId, name, className, controlType, nameContains, index, windowTitle, itemName, itemNameContains, itemNamePattern, backgroundOnly = Flag(backgroundOnly) },
+                    backgroundOnly)
                 is { } gated)
             {
                 return JsonSerializer.Serialize(gated, JsonOptions.Default);
@@ -573,7 +614,9 @@ public static class InvokeActionTool
 
             ElementLocator locator = LocatorFactory.From(
                 automationId, name, className, controlType, nameContains, index, descendantText);
-            OperationResult result = invoker.SelectItem(pid, locator, matcher!, windowTitle);
+            OperationResult result = backgroundOnly
+                ? invoker.SelectItemInBackground(pid, locator, matcher!, windowTitle)
+                : invoker.SelectItem(pid, locator, matcher!, windowTitle);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
     }
