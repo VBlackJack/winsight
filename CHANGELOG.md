@@ -7,6 +7,19 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-24
+
+### Changed
+
+- When the installer cannot close a running Winsight server, or when `/NOCLOSEAPPLICATIONS` asks it not to, it stops before it replaces any file, says so, and returns exit code 7 in silent mode. It used to stop in the middle, with exit code 5 and a folder that mixed two versions.
+- The installer no longer closes other programs that use a Winsight file. It asks to close them, as for any file in use.
+- An installation can no longer be cancelled while files are being copied.
+
+### Fixed
+
+- Updating while Winsight servers were running could fail without closing any of them: when Windows counted the system itself among the users of a Winsight file, setup closed nothing and stopped on a locked file. Setup now closes the servers of the folder it updates by itself.
+- A client that started its server again during an update made it fail on a locked file. No server can start any more until the files are replaced.
+
 ## [0.9.1] - 2026-12-23
 
 ### Changed
