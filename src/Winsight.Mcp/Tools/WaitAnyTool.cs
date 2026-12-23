@@ -111,8 +111,9 @@ public static class WaitAnyTool
                 long lastProgressMs = 0;
                 // What a window that did not answer said, kept for the timeout.
                 string? silence = null;
+                // The window filters that met a silence, in the first pictures or in a pass.
                 // A window that gives no first picture now is asked again by the passes.
-                HashSet<string> unpictured = new(StringComparer.OrdinalIgnoreCase);
+                HashSet<string> unanswered = new(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < conditions.Length; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -124,7 +125,7 @@ public static class WaitAnyTool
                     if (conditions[i].Kind == "visual_change")
                     {
                         TakeFirstPicture(
-                            store.Services, pid, conditions[i], i, visualBaselines, unpictured, ref silence);
+                            store.Services, pid, conditions[i], i, visualBaselines, unanswered, ref silence);
                     }
                 }
 
@@ -132,6 +133,7 @@ public static class WaitAnyTool
                 HashSet<int> unwalked = new(Enumerable.Range(0, conditions.Length)
                     .Where(i => conditions[i].Kind == "element_not_exists"));
                 HashSet<int> unevaluated = new(Enumerable.Range(0, conditions.Length));
+                bool firstPass = true;
                 do
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -141,16 +143,26 @@ public static class WaitAnyTool
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         // A silent window can cost a lot per branch: past the limit, only the list of
-                        // windows is still read, which asks nothing of it.
+                        // windows is still read, which asks nothing of it. The first pass also evaluates a
+                        // branch whose window was never silent, unless it has no picture to compare with.
+                        string filter = conditions[i].WindowTitle ?? string.Empty;
                         if (silence is not null && stopwatch.ElapsedMilliseconds >= timeoutMs &&
-                            conditions[i].Kind is not ("window_open" or "window_closed"))
+                            conditions[i].Kind is not ("window_open" or "window_closed") &&
+                            (!firstPass || unanswered.Contains(filter) ||
+                             (conditions[i].Kind == "visual_change" && !visualBaselines.ContainsKey(i))))
                         {
                             continue;
                         }
                         unevaluated.Remove(i);
+                        string? heard = null;
                         (bool matched, object? evidence, bool complete) = EvaluateBranch(
                             store.Services, pid, conditions[i], i, visualBaselines, probeElement,
-                            silent, ref silence);
+                            silent, ref heard);
+                        if (heard is not null)
+                        {
+                            silence = heard;
+                            unanswered.Add(filter);
+                        }
                         if (complete)
                         {
                             unwalked.Remove(i);
@@ -175,6 +187,7 @@ public static class WaitAnyTool
                         }
                     }
 
+                    firstPass = false;
                     if (progress is not null && stopwatch.ElapsedMilliseconds - lastProgressMs >= 1000)
                     {
                         lastProgressMs = stopwatch.ElapsedMilliseconds;

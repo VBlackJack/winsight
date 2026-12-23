@@ -244,7 +244,7 @@ public sealed class UnansweredWindowToolTests : IDisposable
                 Thread.Sleep(PastLimitMs);
                 return SilentProbe();
             },
-            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "second"));
+            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "first"));
 
         result.GetProperty("error").GetString().Should().Contain("Branch(es) 1 were never evaluated.");
     }
@@ -295,9 +295,76 @@ public sealed class UnansweredWindowToolTests : IDisposable
                 Thread.Sleep(PastLimitMs);
                 return SilentProbe();
             },
-            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "second"));
+            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "first"));
 
         asked.Should().Equal("first");
+    }
+
+    [Fact]
+    public async Task A_branch_on_another_window_wins_although_a_first_picture_silence_used_up_the_time()
+    {
+        _onProbe = () => Thread.Sleep(PastLimitMs);
+
+        JsonElement result = await WaitAnyWith(
+            (_, _, _) => FoundProbe(),
+            new WaitAnyBranch("visual_change"), ElementBranch("element_exists", "other"));
+
+        result.GetProperty("data").GetProperty("matchedIndex").GetInt32().Should().Be(1, result.ToString());
+    }
+
+    [Fact]
+    public async Task A_branch_on_another_window_wins_although_an_element_silence_used_up_the_time()
+    {
+        JsonElement result = await WaitAnyWith(
+            (_, _, windowTitle) =>
+            {
+                if (windowTitle != "first") return FoundProbe();
+                Thread.Sleep(PastLimitMs);
+                return SilentProbe();
+            },
+            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "second"));
+
+        result.GetProperty("data").GetProperty("matchedIndex").GetInt32().Should().Be(1, result.ToString());
+    }
+
+    [Fact]
+    public async Task Past_the_time_limit_a_later_pass_ends_at_the_silence_for_every_window()
+    {
+        int silences = 0;
+        int others = 0;
+
+        await WaitAnyWith(
+            (_, _, windowTitle) =>
+            {
+                if (windowTitle != "first")
+                {
+                    others++;
+                    return new ElementProbe(
+                        OperationResult.Failure("Element not found."), ElementLookupStatus.None, Complete: true);
+                }
+                if (++silences == 2) Thread.Sleep(PastLimitMs);
+                return SilentProbe();
+            },
+            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "second"));
+
+        others.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Past_the_time_limit_a_window_silent_at_the_first_picture_is_not_asked_for_an_element()
+    {
+        _onProbe = () => Thread.Sleep(PastLimitMs);
+        int asked = 0;
+
+        await WaitAnyWith(
+            (_, _, _) =>
+            {
+                asked++;
+                return FoundProbe();
+            },
+            new WaitAnyBranch("visual_change"), ElementBranch("element_exists"));
+
+        asked.Should().Be(0);
     }
 
     [Fact]
@@ -509,6 +576,9 @@ public sealed class UnansweredWindowToolTests : IDisposable
         OperationResult.Failure(
             new TargetNotRespondingException(Handle, Environment.ProcessId, "its content cannot be read").Message),
         ElementLookupStatus.None, Complete: false);
+
+    private static ElementProbe FoundProbe() =>
+        new(OperationResult.Ok(), ElementLookupStatus.Found, Complete: true);
 
     private async Task<JsonElement> WaitAnyWith(
         Func<int, ElementLocator, string?, ElementProbe> probe, params WaitAnyBranch[] conditions) =>

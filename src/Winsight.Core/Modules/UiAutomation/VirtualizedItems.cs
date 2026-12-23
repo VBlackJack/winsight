@@ -16,6 +16,7 @@ using System.Diagnostics;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Patterns;
+using Winsight.Core.Modules.Diagnostics;
 
 namespace Winsight.Core.Modules.UiAutomation;
 
@@ -95,8 +96,19 @@ internal static class VirtualizedItems
             return true;
         }
 
-        // WPF may have created the item since the check, which removes the pattern.
-        WindowReadGuard.Suspend(() => item.Patterns.VirtualizedItem.PatternOrDefault?.Realize());
+        // Kept here: the filter below runs while the guard is still suspended.
+        WindowReadGuard? open = WindowReadGuard.Current;
+        try
+        {
+            // WPF may have created the item since the check, which removes the pattern.
+            WindowReadGuard.Suspend(() => item.Patterns.VirtualizedItem.PatternOrDefault?.Realize());
+        }
+        catch (Exception ex) when (open is not null && UiaFailures.IsTimeout(ex))
+        {
+            // A silent window leaves as such; taken as an ignorable failure, the item would pass for missing.
+            open.After(open.Now, ex);
+            throw;
+        }
         // WPF can realize the item after the call has returned.
         Stopwatch waited = Stopwatch.StartNew();
         while (IsHidden(item))

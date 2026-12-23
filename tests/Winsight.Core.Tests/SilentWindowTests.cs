@@ -799,6 +799,19 @@ public sealed class SilentWindowTests
     }
 
     [Fact]
+    public void A_realize_that_times_out_ends_the_search_as_a_silent_window()
+    {
+        using UIA3Automation automation = new();
+        List<double> scrolls = [];
+        FakeElement hidden = new(automation) { OnRealize = static () => throw Timeout() };
+
+        OperationResult result = Select(VirtualizingList(automation, hidden, scrolls), static _ => { });
+
+        result.Error.Should().StartWith(TargetNotRespondingException.Code);
+        scrolls.Should().BeEmpty();
+    }
+
+    [Fact]
     public void The_scroll_is_restored_after_a_search_that_selected_nothing()
     {
         using UIA3Automation automation = new();
@@ -928,6 +941,9 @@ public sealed class SilentWindowTests
         public List<double>? Scrolls { get; init; }
 
         public Action OnFind { get; init; } = static () => { };
+
+        /// <summary>Set for an item that its container has not displayed yet.</summary>
+        public Action? OnRealize { get; init; }
 
         /// <summary>Set for an element that can be selected.</summary>
         public Action? OnSelect { get; init; }
@@ -1071,7 +1087,9 @@ public sealed class SilentWindowTests
         protected override IAutomationPattern<ITransform2Pattern> InitializeTransform2Pattern() => Unsupported<ITransform2Pattern>();
         protected override IAutomationPattern<ITransformPattern> InitializeTransformPattern() => Unsupported<ITransformPattern>();
         protected override IAutomationPattern<IValuePattern> InitializeValuePattern() => Unsupported<IValuePattern>();
-        protected override IAutomationPattern<IVirtualizedItemPattern> InitializeVirtualizedItemPattern() => Unsupported<IVirtualizedItemPattern>();
+        protected override IAutomationPattern<IVirtualizedItemPattern> InitializeVirtualizedItemPattern() => OnRealize is { } realize
+            ? new SupportedPattern<IVirtualizedItemPattern>(new Hidden(realize))
+            : Unsupported<IVirtualizedItemPattern>();
         protected override IAutomationPattern<IWindowPattern> InitializeWindowPattern() => Unsupported<IWindowPattern>();
 
         private sealed class SupportedPattern<T>(T pattern) : IAutomationPattern<T> where T : IPattern
@@ -1105,6 +1123,11 @@ public sealed class SilentWindowTests
             public void SetScrollPercent(double horizontalPercent, double verticalPercent) => scrolls.Add(verticalPercent);
 
             private AutomationProperty<double> Percent(PropertyId id) => new(id, element);
+        }
+
+        private sealed class Hidden(Action realize) : IVirtualizedItemPattern
+        {
+            public void Realize() => realize();
         }
 
         private sealed class Selectable(Action select) : ISelectionItemPattern
