@@ -110,6 +110,8 @@ public sealed class LaunchedApplicationAnswerTests
     [Theory]
     [InlineData("editor", "Editor", "editor-id", "--profile main")]
     [InlineData("Store App", "Store App", "Vendor.App_abc!App", null)]
+    [InlineData("store.exe", "Store App", "Vendor.App_abc!App", null)]
+    [InlineData("STORE", "Store App", "Vendor.App_abc!App", null)]
     public void A_launch_by_name_says_what_was_started(string app, string name, string appId, string? arguments)
     {
         UnlockedSession.Require();
@@ -123,6 +125,15 @@ public sealed class LaunchedApplicationAnswerTests
         started.GetProperty("appId").GetString().Should().Be(appId);
         (started.TryGetProperty("arguments", out JsonElement value) ? value.GetString() : null)
             .Should().Be(arguments);
+    }
+
+    [Fact]
+    public void A_denied_packaged_application_is_refused_by_its_executable_name()
+    {
+        UnlockedSession.Require();
+        using GuardrailScope scope = Scope().Set(ToolAccessPolicy.DeniedProcessNamesVariable, "store");
+
+        GuardrailScope.Code(Launch(scope, "store.exe")).Should().Be("policy_denied");
     }
 
     [Fact]

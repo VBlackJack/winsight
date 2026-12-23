@@ -12,10 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Text.Json;
 using FluentAssertions;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Lifecycle;
 using Winsight.Core.Modules.UiAutomation;
+using Winsight.Mcp;
+using Winsight.Mcp.Tools;
 using Xunit;
 
 namespace Winsight.E2E;
@@ -68,23 +71,46 @@ public class ApplicationWindowScenarioTests
     public void Character_map_is_started_by_its_executable_name_and_closed()
     {
         AppLauncher launcher = new(new WindowDiscovery());
-        ApplicationResolution resolution = launcher.ResolveApplication(CharmapName, _ => true);
-        if (resolution.Match is not { Executable: { } executable })
+        bool listed = false;
+        ApplicationResolution resolution = launcher.ResolveApplication(CharmapName, entry =>
+        {
+            listed |= string.Equals(
+                Path.GetFileNameWithoutExtension(entry.Executable), CharmapName, StringComparison.OrdinalIgnoreCase);
+            return true;
+        });
+        if (resolution.Match is null && !listed)
         {
             Assert.Skip("The application catalogue of this machine does not list Character Map.");
             return;
         }
+        resolution.Match.Should().NotBeNull(resolution.Failure?.Error);
 
-        OperationResult launched = launcher.Launch(executable, timeoutMs: LaunchTimeoutMs);
-        launched.Success.Should().BeTrue(launched.Error);
-        LaunchResult result = (LaunchResult)launched.Data!;
+        DirectoryInfo profiles = Directory.CreateTempSubdirectory();
         try
         {
-            result.Window.ProcessName.Should().BeEquivalentTo(CharmapName);
+            using JsonDocument answer = JsonDocument.Parse(LifecycleTool.LaunchApp(
+                launcher, new SessionTarget(), new ApplicationProfiles(profiles.FullName),
+                timeoutMs: LaunchTimeoutMs, app: CharmapName));
+            answer.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(answer.RootElement.ToString());
+            JsonElement data = answer.RootElement.GetProperty("data");
+            int processId = data.GetProperty("processId").GetInt32();
+            OperationResult closed;
+            try
+            {
+                data.GetProperty("window").GetProperty("processName").GetString()
+                    .Should().BeEquivalentTo(CharmapName);
+                data.GetProperty("application").GetProperty("name").GetString()
+                    .Should().Be(resolution.Match!.Name);
+            }
+            finally
+            {
+                closed = launcher.Close(processId, force: true);
+            }
+            closed.Success.Should().BeTrue(closed.Error);
         }
         finally
         {
-            launcher.Close(result.ProcessId, force: true);
+            profiles.Delete(recursive: true);
         }
     }
 
