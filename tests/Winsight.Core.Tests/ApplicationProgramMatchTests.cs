@@ -118,6 +118,23 @@ public sealed class ApplicationProgramMatchTests
     }
 
     [Fact]
+    public void An_ambiguity_without_candidates_does_not_ask_for_the_same_call_again()
+    {
+        ApplicationResolution resolution = ApplicationMatcher.Resolve(
+            [
+                new("Release Notes", "notes-a", @"C:\apps\a.html"),
+                new("Release Notes", "notes-b", @"C:\apps\b.html"),
+            ],
+            "Release Notes",
+            _ => false);
+
+        Data(resolution).GetProperty("code").GetString().Should().Be("app_ambiguous");
+        Candidates(resolution).Should().BeEmpty();
+        resolution.Failure!.Error.Should().NotContain("data.candidates")
+            .And.NotContain("display name").And.Contain("do not retry");
+    }
+
+    [Fact]
     public void A_miss_without_candidates_does_not_point_at_them()
     {
         ApplicationResolution resolution = Resolve("nothing", Documentation);

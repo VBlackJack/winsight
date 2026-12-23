@@ -174,13 +174,19 @@ internal static class ApplicationMatcher
             .Take(MaxCandidates)
             .Select(a => a.Summary())
             .ToList();
-        string advice = listed.Count > 0
-            ? "Call launch_app again with app set to the exact appId of one of data.candidates."
-            : "Call launch_app again with app set to the display name shown in the Start menu, or use path.";
+        string advice = Advice(code, listed.Count);
         return new(null, OperationResult.FailureWith(
             $"{reason} Nothing was started. {advice}",
             new { code, candidates = listed, installedCount }));
     }
+
+    // An ambiguity with nothing to list matched only entries that cannot be started.
+    private static string Advice(string code, int listedCount) =>
+        listedCount > 0
+            ? "Call launch_app again with app set to the exact appId of one of data.candidates."
+            : code == AmbiguousCode
+                ? "None of them can be started by launch_app: do not retry with this name."
+                : "Call launch_app again with app set to the display name shown in the Start menu, or use path.";
 
     private static bool Same(string value, string request) =>
         string.Equals(value, request, StringComparison.OrdinalIgnoreCase);
