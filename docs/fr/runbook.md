@@ -246,7 +246,11 @@ Pour l'installation par l'utilisateur final, utilisez
 l'empaquetage, installez Inno Setup 6.3 ou plus récent et lancez `tools/build-setup.ps1` depuis
 Windows PowerShell 5.1 ou ultérieur. Utilisez un `-OutputDirectory` neuf pour
 chaque build. La sortie comprend l'EXE d'installation, le ZIP portable,
-`BUILD-COMMIT.txt` et `SHA256SUMS.txt`.
+`BUILD-COMMIT.txt` et `SHA256SUMS.txt`. Ensuite,
+`tools/test-setup-update.ps1 -PayloadDirectory <dossier>` installe une copie de test
+depuis le dossier qui vient d'être construit, puis la met à jour pendant que des
+serveurs tournent. Elle a sa propre identité et ne touche ni à l'installation réelle
+ni aux réglages des clients.
 
 Emplacements de configuration des clients:
 
@@ -268,10 +272,17 @@ conflit doit être supprimée dans le client avant de réessayer. La
 désinstallation agit après confirmation, refuse les erreurs de configuration et
 préserve les entrées redirigées ailleurs.
 
-Une mise à jour ferme les serveurs Winsight en cours d'exécution. Si un client
-relance son serveur pendant le remplacement des fichiers, l'installeur s'arrête sur
-un fichier verrouillé: fermez ce client et choisissez **Recommencer**. Une
-désinstallation faite pendant que des serveurs tournent nettoie les réglages des
+Une mise à jour ferme les serveurs Winsight en cours d'exécution du dossier mis à
+jour, et aucun ne peut redémarrer tant que les fichiers ne sont pas remplacés: un
+client qui essaie reçoit une erreur, redémarrez-le donc ensuite. Si un serveur ne
+peut pas être fermé, par exemple parce qu'il a été lancé en tant qu'administrateur,
+l'installeur ne modifie aucun fichier et le dit; en mode silencieux, il renvoie le
+code de sortie 7. `/NOCLOSEAPPLICATIONS` ne ferme rien et donne le même refus tant
+qu'un serveur tourne. Pour une mise à jour sans surveillance, passez
+`/VERYSILENT /SUPPRESSMSGBOXES`. Si une mise à jour est interrompue pendant la copie
+des fichiers, `winsight-mcp.exe` manque: relancez l'installeur.
+
+Une désinstallation faite pendant que des serveurs tournent nettoie les réglages des
 clients mais laisse les fichiers utilisés, et les serveurs continuent: fermez
 d'abord les clients.
 

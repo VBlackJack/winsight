@@ -229,6 +229,9 @@ English/French guide in `docs/installation.html`. The setup runs per user.
 For packaging, install Inno Setup 6.3 or later and run `tools/build-setup.ps1` from Windows
 PowerShell 5.1 or later. Use a fresh `-OutputDirectory` for each build. Output
 includes the setup EXE, portable ZIP, `BUILD-COMMIT.txt` and `SHA256SUMS.txt`.
+`tools/test-setup-update.ps1 -PayloadDirectory <folder>` then installs a test copy
+from the folder just built and updates it while servers are running. It has its own
+identity and touches neither the real installation nor the client settings.
 
 Client configuration locations:
 
@@ -247,9 +250,16 @@ mode; logs are under `%LOCALAPPDATA%\Winsight\logs`. A conflicting Winsight
 registration must be removed in the client before retrying. Uninstall acts after
 confirmation, refuses configuration errors and preserves entries repointed elsewhere.
 
-An update closes the running Winsight servers. If a client starts its server again
-while files are being replaced, setup stops on a locked file: close that client and
-choose **Try again**. Uninstalling while servers are running cleans the client
+An update closes the running Winsight servers of the folder being updated, and none
+can start again until the files are replaced: a client that tries gets an error, so
+restart it afterwards. If a server cannot be closed, for example one started as
+administrator, setup changes no file and says so; in silent mode it returns exit
+code 7. `/NOCLOSEAPPLICATIONS` closes nothing and gives the same refusal while a
+server runs. For an unattended update, pass `/VERYSILENT /SUPPRESSMSGBOXES`. If an
+update is interrupted while files are being copied, `winsight-mcp.exe` is missing:
+run setup again.
+
+Uninstalling while servers are running cleans the client
 configurations but leaves the files in use behind, and the servers keep running:
 close the clients first.
 

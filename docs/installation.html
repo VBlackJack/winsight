@@ -13,9 +13,9 @@ Les applications clientes doivent déjà être installées. Le setup détecte le
 configuration ; vous pouvez aussi cocher manuellement une application.</p>
 <h2>Mettre à jour</h2>
 <p>Fermez d'abord les applications qui utilisent Winsight, puis lancez le nouveau setup : il remplace
-la version installée. Le setup ferme lui-même les serveurs Winsight encore en marche. S'il signale
-qu'un fichier n'a pas pu être remplacé, une application a relancé Winsight : fermez-la, puis choisissez
-<strong>Recommencer</strong>. Rouvrez ensuite vos applications pour utiliser la nouvelle version.</p>
+la version installée. Le setup ferme lui-même les serveurs Winsight encore en marche. S'il indique
+qu'il n'a pas pu fermer Winsight, aucun fichier n'a été modifié : fermez les applications qui
+l'utilisent, puis relancez le setup. Rouvrez ensuite vos applications pour utiliser la nouvelle version.</p>
 <h2>Partager la souris et le clavier</h2>
 <p>La case <strong>Me laisser la souris et le clavier</strong> n'est pas cochée par défaut. Cochée,
 elle fait patienter Winsight : toute action qui modifie l'écran est refusée tant que vous avez
@@ -44,8 +44,8 @@ and/or Gemini CLI, then restart them. No terminal command or .NET installation i
 Ask your assistant to list open windows with Winsight. Rerun setup to add a client. Existing conflicting Winsight registrations are preserved: remove
 them in the client's MCP settings before retrying. Backups remain beside client settings.</p>
 <p lang="en">To update, close the applications that use Winsight, then run the new setup: it replaces the
-installed version and closes the Winsight servers that are still running. If it reports that a file could
-not be replaced, an application started Winsight again: close it, then choose <strong>Try again</strong>.
+installed version and closes the Winsight servers that are still running. If it says that it could not
+close Winsight, no file was changed: close the applications that use it, then run setup again.
 Reopen your applications afterwards to use the new version. To uninstall, close these
 applications first, otherwise some files stay on disk, then use Windows Settings.</p>
 <p lang="en">The optional, unchecked task <strong>Let me keep the mouse and keyboard</strong> makes Winsight
