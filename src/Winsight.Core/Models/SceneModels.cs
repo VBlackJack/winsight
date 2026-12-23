@@ -69,7 +69,9 @@ public sealed record SceneCaptureFilter(
     int MaxResults = 200,
     bool ActionableOnly = false,
     string? FilterText = null,
-    bool IncludeOcr = false)
+    bool IncludeOcr = false,
+    // How the observation is written; it follows into recovery and observeAfter.
+    bool Compact = false)
 {
     public bool HasElementFilter => ActionableOnly || !string.IsNullOrWhiteSpace(FilterText);
 }

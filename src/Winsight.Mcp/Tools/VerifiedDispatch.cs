@@ -142,7 +142,7 @@ internal sealed class VerifiedDispatch(
             diff = VerifiedSceneTool.ComputeDiff(entry.Capture, next.Capture);
         }
         return VerifiedSceneTool.Serialize(new VerifiedActionResult(
-            "verified", true, true, VerifiedMessage, entry.Id, evidence, NextObservation: next, Diff: diff, Hint: hint));
+            "verified", true, true, VerifiedMessage, entry.Id, evidence, NextObservation: next is null ? null : SceneCompactWriter.Shape(next), Diff: diff, Hint: hint));
     }
 
     private string Unconfirmed(string message, object? evidence, object? hint) =>
