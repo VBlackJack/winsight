@@ -35,6 +35,7 @@ public sealed class UiaSceneDriver : ISceneDriver
     private const string TargetDisabledMessage = "stale: target is disabled.";
     private const string StaleTargetMessage = "stale: target identity, state, or geometry changed.";
     private const string StaleAdditionalTargetMessage = "stale: an additional target changed.";
+    private const string DisabledAdditionalTargetMessage = "stale: an additional target is disabled.";
     private const int DragSteps = 12;
     // Let the target process the pointer around the press and the release, and each step of the path.
     private const int DragSettleMs = 100;
@@ -330,7 +331,7 @@ public sealed class UiaSceneDriver : ISceneDriver
         foreach (SceneElement other in additional)
         {
             (TargetState otherState, AutomationElement? resolved) = Resolve(automation, other);
-            if (resolved is null) return Refusal(otherState, StaleAdditionalTargetMessage);
+            if (resolved is null) return AdditionalRefusal(otherState);
             extras.Add(resolved);
         }
         if (!node.Actions.Contains(action.Action, StringComparer.Ordinal)) return OperationResult.Failure("unsupported: action is not exposed by this target.");
@@ -465,10 +466,15 @@ public sealed class UiaSceneDriver : ISceneDriver
         return actual.Enabled ? TargetState.Found : TargetState.Disabled;
     }
 
-    internal static OperationResult Refusal(TargetState state, string staleMessage) =>
+    internal static OperationResult Refusal(
+        TargetState state, string staleMessage, string disabledMessage = TargetDisabledMessage) =>
         state == TargetState.Disabled
-            ? OperationResult.FailureWith(TargetDisabledMessage, new { code = TargetDisabledCode })
+            ? OperationResult.FailureWith(disabledMessage, new { code = TargetDisabledCode })
             : OperationResult.Failure(staleMessage);
+
+    /// <summary>The refusal for a target other than the main one, such as a drag destination.</summary>
+    internal static OperationResult AdditionalRefusal(TargetState state) =>
+        Refusal(state, StaleAdditionalTargetMessage, DisabledAdditionalTargetMessage);
 
     private static Point Center(SceneElement node) => new(node.Bounds.Left + node.Bounds.Width / 2, node.Bounds.Top + node.Bounds.Height / 2);
 

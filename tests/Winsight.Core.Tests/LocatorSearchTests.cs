@@ -125,6 +125,15 @@ public sealed class LocatorSearchTests
         budget.TruncationReason.Should().Be(TraversalTruncationReasons.ComError);
     }
 
+    [Fact]
+    public void A_disabled_additional_target_is_named_as_such()
+    {
+        UiaSceneDriver.AdditionalRefusal(TargetState.Disabled).Error
+            .Should().Be("stale: an additional target is disabled.");
+        UiaSceneDriver.AdditionalRefusal(TargetState.Changed).Error
+            .Should().Be("stale: an additional target changed.");
+    }
+
     private static Exception ComFailure() =>
         Marshal.GetExceptionForHR(UnspecifiedFailure) ?? new TimeoutException();
 
