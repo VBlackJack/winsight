@@ -28,6 +28,7 @@ public sealed class PostDispatchTruthTests
 
     private static readonly SceneExpectation Closed = new("window_closed", WindowTitle: TruthDriver.MainTitle);
     private static readonly SceneExpectation Saved = new("name", "Saved");
+    private static readonly TimeSpan ExitLag = TimeSpan.FromMilliseconds(300);
 
     [Fact]
     public async Task Window_closed_is_verified_after_a_clean_exit()
@@ -96,6 +97,30 @@ public sealed class PostDispatchTruthTests
         TruthHarness.Status(result).Should().Be(status, result.ToString());
         result.GetProperty("dispatched").GetBoolean().Should().BeTrue();
         result.GetProperty("evidence").GetProperty("exception").GetString().Should().Be(failure);
+    }
+
+    [Theory]
+    [InlineData("window_closed", false)]
+    [InlineData("window_closed", true)]
+    [InlineData("any_change", false)]
+    public async Task A_process_dying_after_its_windows_is_waited_for(string kind, bool actThrows)
+    {
+        TruthHarness harness = new() { Current = [] };
+        Stopwatch sinceAct = new();
+        harness.Driver.OnAct = dispatch =>
+        {
+            dispatch();
+            sinceAct.Start();
+            harness.Driver.Elements.Clear();
+            return actThrows ? throw new InvalidOperationException("the call failed") : OperationResult.Ok();
+        };
+        // The windows are gone at once; the process is seen to end only a moment later.
+        harness.UseExitProbe(() => sinceAct.Elapsed >= ExitLag ? new ProcessExit(1) : null);
+
+        JsonElement result = await harness.Act(
+            new SceneExpectation(kind, WindowTitle: kind == "window_closed" ? TruthDriver.MainTitle : null));
+
+        AssertExited(result);
     }
 
     [Fact]

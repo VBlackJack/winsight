@@ -55,6 +55,18 @@ internal static class WindowExpectation
         return handles.Count > 0 && !current.Any(w => handles.Contains(w.WindowHandle));
     }
 
+    /// <summary>True when a window whose title contained the text is still there without it.</summary>
+    public static bool HasRenamed(SceneCapture observed, string? titlePart, IReadOnlyList<WindowDescriptor> current)
+    {
+        if (string.IsNullOrEmpty(titlePart)) return false;
+        HashSet<long> handles = observed.Windows
+            .Where(w => w.Title.Contains(titlePart, StringComparison.OrdinalIgnoreCase))
+            .Select(w => w.WindowHandle)
+            .ToHashSet();
+        return current.Any(w => handles.Contains(w.WindowHandle) &&
+            !w.Title.Contains(titlePart, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static HashSet<long> ObservedHandles(SceneCapture observed, string? title) =>
         observed.Windows
             .Where(w => string.Equals(w.Title, title, StringComparison.Ordinal))

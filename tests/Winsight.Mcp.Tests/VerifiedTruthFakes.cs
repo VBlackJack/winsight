@@ -106,12 +106,17 @@ internal sealed class TruthHarness
             EvaluateSessionLock = () => null,
             EvaluateYield = () => null,
             ListWindows = pid => Current ?? [Driver.Window(pid, TruthDriver.MainHandle, Driver.Title)],
-            ProbeExit = (_, _) => Driver.Acts > 0 ? Exit : null,
+            ProbeExit = (_, _) => _probe?.Invoke() ?? (Driver.Acts > 0 ? Exit : null),
         };
         Store = new SceneStore(services);
     }
 
+    private Func<ProcessExit?>? _probe;
+
     public TruthDriver Driver { get; } = new();
+
+    /// <summary>Answer the exit probe from a script instead of <see cref="Exit"/>.</summary>
+    public void UseExitProbe(Func<ProcessExit?> probe) => _probe = probe;
 
     public SessionMemory Memory { get; } = new();
 

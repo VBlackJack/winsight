@@ -95,6 +95,37 @@ public sealed class VerifiedExpectationTests
     }
 
     [Theory]
+    [InlineData("notes.txt - Editor", "dispatched_unconfirmed")]
+    [InlineData(TruthDriver.MainTitle, "verified")]
+    public async Task Absent_is_not_proved_in_a_window_that_lost_its_title(string titleAfter, string status)
+    {
+        TruthHarness harness = new();
+        // No window carries the title any more, so the search has nothing to walk.
+        harness.Driver.Matching = _ => [];
+        SceneStore.Entry entry = harness.Observe();
+        harness.Driver.Title = titleAfter;
+
+        JsonElement result = await harness.Act(
+            new SceneExpectation("absent", Locator: new ElementLocator(Name: "Unsaved changes"), WindowTitle: "app"),
+            entry: entry);
+
+        TruthHarness.Status(result).Should().Be(status, result.ToString());
+    }
+
+    [Fact]
+    public async Task A_missing_element_keeps_the_diagnosis_of_the_reader()
+    {
+        TruthHarness harness = new();
+
+        JsonElement result = await harness.Act(new SceneExpectation(
+            "exists", Locator: new ElementLocator(AutomationId: "NoteInputs"), WindowTitle: "Nota"));
+
+        TruthHarness.Status(result).Should().Be("dispatched_unconfirmed", result.ToString());
+        // The test process has no window, which is what the reader reports.
+        result.GetProperty("evidence").GetProperty("error").GetString().Should().Contain("window");
+    }
+
+    [Theory]
     [InlineData("value", "typed")]
     [InlineData("name", "Save")]
     [InlineData("value_contains", "yp")]

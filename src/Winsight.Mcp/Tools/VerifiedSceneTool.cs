@@ -543,7 +543,7 @@ public static class VerifiedSceneTool
                 : Convert.ToString(managed.Data, System.Globalization.CultureInfo.InvariantCulture);
             return (managed.Success && observed == expect.Expected, managed);
         }
-        return ElementExpectation.Check(services, pid, expect, targetNode);
+        return ElementExpectation.Check(services, pid, expect, targetNode, entry.Capture);
     }
 
     internal static bool IsMenuItemActivation(SceneElement? node, string? action) =>

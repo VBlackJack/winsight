@@ -20,11 +20,12 @@ namespace Winsight.Mcp.Tools;
 internal static class ElementExpectation
 {
     public const string TargetGoneCode = "target_gone";
+    public const string WindowRenamedCode = "window_renamed";
 
     public static (bool Passed, object? Evidence) Check(
-        SceneServices services, int processId, SceneExpectation expect, SceneElement? actedElement)
+        SceneServices services, int processId, SceneExpectation expect, SceneElement? actedElement, SceneCapture observed)
     {
-        if (expect.Kind == ExpectationKinds.Absent) return CheckAbsent(services, processId, expect);
+        if (expect.Kind == ExpectationKinds.Absent) return CheckAbsent(services, processId, expect, observed);
         if (expect.Kind == ExpectationKinds.Exists) return CheckExists(services, processId, expect);
         if (expect.Locator is null)
         {
@@ -35,10 +36,16 @@ internal static class ElementExpectation
         return read.Success && read.Data is ElementState state ? (Holds(expect, state), state) : (false, read);
     }
 
-    private static (bool Passed, object? Evidence) CheckAbsent(SceneServices services, int processId, SceneExpectation expect)
+    private static (bool Passed, object? Evidence) CheckAbsent(
+        SceneServices services, int processId, SceneExpectation expect, SceneCapture observed)
     {
         SceneCapture scene = services.Driver.CaptureMatching(processId, expect.WindowTitle, expect.Locator!);
         bool found = scene.Elements.Count > 0;
+        // A window that lost the title was not searched.
+        if (WindowExpectation.HasRenamed(observed, expect.WindowTitle, scene.Windows))
+        {
+            return (false, new { code = WindowRenamedCode, scene.Truncated, found });
+        }
         return (!scene.Truncated && scene.Windows.Count > 0 && !found, new { scene.Truncated, found });
     }
 
@@ -47,8 +54,14 @@ internal static class ElementExpectation
     {
         SceneCapture scene = services.Driver.CaptureMatching(processId, expect.WindowTitle, expect.Locator!);
         int count = scene.Elements.Count;
+        if (count == 0)
+        {
+            // The reader says why: the titles seen, or the closest elements.
+            OperationResult read = services.ElementState.Read(processId, expect.Locator!, expect.WindowTitle);
+            return (read.Success, read.Success ? read.Data : read);
+        }
         object? state = count == 1 ? services.Driver.ReadPinned(processId, scene.Elements[0]) : null;
-        return (count > 0, state ?? new { count, scene.Truncated });
+        return (true, state ?? new { count, scene.Truncated });
     }
 
     private static bool Holds(SceneExpectation expect, ElementState state)

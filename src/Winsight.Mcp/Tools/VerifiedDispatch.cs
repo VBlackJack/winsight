@@ -104,7 +104,7 @@ internal sealed class VerifiedDispatch(
     // A process that ended while it was read proves nothing but its own end.
     private string ConfirmedOrExited(object? evidence, object? hint, string? exception, bool observeAfter)
     {
-        if (request.Expect.Kind == ExpectationKinds.WindowClosed && evidence is IReadOnlyList<WindowDescriptor> { Count: 0 })
+        if (node.Source != "dom" && store.Services.ListWindows(entry.ProcessId).Count == 0)
         {
             process.WaitForExit(ExitSettleMs);
         }
