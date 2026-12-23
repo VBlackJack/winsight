@@ -30,7 +30,8 @@ public static class SessionTargetTool
                  "capture_screenshot, run_steps, ...) uses it when its own processId is omitted; an " +
                  "explicit processId on a call still overrides it. Returns the target plus how many " +
                  "top-level windows the process currently exposes (0 is allowed; it may still be " +
-                 "starting). Call this right after launch_app or list_windows.")]
+                 "starting). Call this right after launch_app or list_windows. " +
+                 "ApplicationFrameHost is one process that shows several packaged applications.")]
     public static string SetTarget(
         SessionTarget target,
         WindowDiscovery discovery,

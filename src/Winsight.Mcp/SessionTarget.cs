@@ -12,10 +12,31 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Diagnostics;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Winsight.Mcp.Tools;
 
 namespace Winsight.Mcp;
+
+/// <summary>
+/// A bound target. <see cref="WindowHandle"/> and <see cref="Applications"/> are kept only for
+/// a window launch_app bound on the shared frame host: that window and the processes it shows.
+/// </summary>
+internal sealed record TargetEntry(
+    int ProcessId,
+    DateTime? StartedAtUtc,
+    long? WindowHandle = null,
+    IReadOnlyList<int>? Applications = null)
+{
+    /// <summary>Whether a window belongs to the target.</summary>
+    public bool Shows(int processId, long windowHandle) =>
+        processId == ProcessId &&
+        (WindowHandle is null ||
+         windowHandle == WindowHandle ||
+         (Applications is { Count: > 0 } &&
+          ToolAccessPolicy.HostedInWindow(windowHandle).Any(Applications.Contains)));
+}
 
 /// <summary>
 /// Session-scoped default target process and optional named aliases for
@@ -25,18 +46,37 @@ namespace Winsight.Mcp;
 /// </summary>
 public sealed partial class SessionTarget
 {
+    internal const string ReplacedCode = "target_process_replaced";
+
     private readonly object _gate = new();
-    private readonly Dictionary<string, int> _aliases = new(StringComparer.OrdinalIgnoreCase);
-    private int? _processId;
+    private readonly Dictionary<string, TargetEntry> _aliases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Func<int, DateTime?> _readStartTime;
+    private TargetEntry? _default;
+
+    // Why there is no default any more, until another target is chosen.
+    private string? _replaced;
+
+    public SessionTarget()
+        : this(ReadStartTime)
+    {
+    }
+
+    internal SessionTarget(Func<int, DateTime?> readStartTime)
+    {
+        _readStartTime = readStartTime;
+    }
 
     /// <summary>The current default process id, or null when none is set.</summary>
-    public int? ProcessId
+    public int? ProcessId => Current?.ProcessId;
+
+    /// <summary>The default target, or null when none is set or its id went to another process.</summary>
+    internal TargetEntry? Current
     {
         get
         {
             lock (_gate)
             {
-                return _processId;
+                return Live();
             }
         }
     }
@@ -48,7 +88,8 @@ public sealed partial class SessionTarget
         {
             lock (_gate)
             {
-                return new Dictionary<string, int>(_aliases, StringComparer.OrdinalIgnoreCase);
+                return _aliases.ToDictionary(
+                    pair => pair.Key, pair => pair.Value.ProcessId, StringComparer.OrdinalIgnoreCase);
             }
         }
     }
@@ -70,51 +111,48 @@ public sealed partial class SessionTarget
             error = "alias must be 1..32 ASCII letters, digits, underscores or hyphens.";
             return false;
         }
-
-        lock (_gate)
-        {
-            if (!ToolAccessPolicy.TryAuthorizeProcess(processId, out error))
-            {
-                return false;
-            }
-            _processId = processId;
-            if (!string.IsNullOrEmpty(alias))
-            {
-                _aliases[alias] = processId;
-            }
-            error = string.Empty;
-            return true;
-        }
+        return TryStore(processId, null, null, alias, out error);
     }
+
+    /// <summary>Bind one window of a shared host and the processes it shows as the default target.</summary>
+    internal bool TrySetWindow(
+        int processId, long windowHandle, IReadOnlyList<int> applications, out string error) =>
+        TryStore(processId, windowHandle, applications, null, out error);
 
     /// <summary>Switch the active default target to a previously bound named alias.</summary>
     public bool TrySwitch(string alias, out int processId, out string error)
     {
+        processId = 0;
         if (string.IsNullOrWhiteSpace(alias))
         {
-            processId = 0;
             error = "alias is required.";
             return false;
         }
 
         lock (_gate)
         {
-            if (!_aliases.TryGetValue(alias, out int boundPid))
+            if (!_aliases.TryGetValue(alias, out TargetEntry? bound))
             {
-                processId = 0;
                 string known = _aliases.Count == 0 ? "none" : string.Join(", ", _aliases.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase));
                 error = $"Unknown target alias '{alias}'. Bound aliases: {known}.";
                 return false;
             }
 
-            if (!ToolAccessPolicy.TryAuthorizeProcess(boundPid, out error))
+            if (IsReplaced(bound))
             {
-                processId = 0;
+                _aliases.Remove(alias);
+                error = Replaced(bound.ProcessId);
                 return false;
             }
 
-            _processId = boundPid;
-            processId = boundPid;
+            if (!ToolAccessPolicy.TryAuthorizeProcess(bound.ProcessId, out error))
+            {
+                return false;
+            }
+
+            _default = bound;
+            _replaced = null;
+            processId = bound.ProcessId;
             error = string.Empty;
             return true;
         }
@@ -125,7 +163,20 @@ public sealed partial class SessionTarget
     {
         lock (_gate)
         {
-            _processId = null;
+            _default = null;
+            _replaced = null;
+        }
+    }
+
+    /// <summary>Drop the default target when the window kept with it is this one.</summary>
+    internal void ClearDefaultWindow(long windowHandle)
+    {
+        lock (_gate)
+        {
+            if (_default?.WindowHandle == windowHandle)
+            {
+                _default = null;
+            }
         }
     }
 
@@ -140,7 +191,8 @@ public sealed partial class SessionTarget
                 return;
             }
 
-            _processId = null;
+            _default = null;
+            _replaced = null;
             _aliases.Clear();
         }
     }
@@ -153,11 +205,11 @@ public sealed partial class SessionTarget
     {
         lock (_gate)
         {
-            if (_processId == processId)
+            if (_default?.ProcessId == processId)
             {
-                _processId = null;
+                _default = null;
             }
-            foreach (string alias in _aliases.Where(pair => pair.Value == processId).Select(pair => pair.Key).ToList())
+            foreach (string alias in _aliases.Where(pair => pair.Value.ProcessId == processId).Select(pair => pair.Key).ToList())
             {
                 _aliases.Remove(alias);
             }
@@ -200,25 +252,83 @@ public sealed partial class SessionTarget
             return true;
         }
 
+        processId = 0;
         lock (_gate)
         {
-            if (_processId is int defaultId)
+            if (Live() is { } current)
             {
-                if (!ToolAccessPolicy.TryAuthorizeProcess(defaultId, out error))
+                if (!ToolAccessPolicy.TryAuthorizeProcess(current.ProcessId, out error))
                 {
-                    processId = 0;
                     return false;
                 }
-                processId = defaultId;
+                processId = current.ProcessId;
                 error = string.Empty;
                 return true;
             }
+            if (_replaced is { } replaced)
+            {
+                error = replaced;
+                return false;
+            }
         }
 
-        processId = 0;
         error = "No processId given and no session target set. " +
             "Pass processId, or call set_target first to set a default.";
         return false;
+    }
+
+    private bool TryStore(
+        int processId, long? windowHandle, IReadOnlyList<int>? applications, string? alias, out string error)
+    {
+        lock (_gate)
+        {
+            if (!ToolAccessPolicy.TryAuthorizeProcess(processId, out error))
+            {
+                return false;
+            }
+            _default = new TargetEntry(processId, _readStartTime(processId), windowHandle, applications);
+            _replaced = null;
+            if (!string.IsNullOrEmpty(alias))
+            {
+                _aliases[alias] = _default;
+            }
+            error = string.Empty;
+            return true;
+        }
+    }
+
+    // Called under the gate.
+    private TargetEntry? Live()
+    {
+        if (_default is { } current && IsReplaced(current))
+        {
+            _replaced = Replaced(current.ProcessId);
+            _default = null;
+        }
+        return _default;
+    }
+
+    // Only two readable start times that differ say so: a process that merely ended is kept.
+    private bool IsReplaced(TargetEntry entry) =>
+        entry.StartedAtUtc is { } bound && _readStartTime(entry.ProcessId) is { } running && running != bound;
+
+    private static string Replaced(int processId) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{ReplacedCode}: the session target process {processId} ended and its id now belongs to another " +
+        $"process. Call set_target with the process you mean.");
+
+    private static DateTime? ReadStartTime(int processId)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            return process.StartTime.ToUniversalTime();
+        }
+        catch (Exception ex) when (
+            ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
     }
 
     [GeneratedRegex("\\A[a-zA-Z0-9_-]{1,32}\\z", RegexOptions.CultureInvariant)]

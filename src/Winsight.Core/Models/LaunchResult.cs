@@ -36,7 +36,8 @@ public sealed record LaunchResult(
     IReadOnlyList<string>? EnvironmentNames = null,
     ApplicationSummary? Application = null,
     bool? ReusedRunningProcess = null,
-    string? Warning = null);
+    string? Warning = null,
+    string? Hint = null);
 
 /// <summary>
 /// An installed application as answers name it. <see cref="Arguments"/> are those of its

@@ -87,7 +87,8 @@ public sealed class DesktopObserver
         return request.Mode switch
         {
             DesktopImageMode.TargetOnly =>
-                window.ProcessId == request.TargetProcessId && request.MayRead(window.ProcessId),
+                (request.IsTarget?.Invoke(window) ?? window.ProcessId == request.TargetProcessId) &&
+                request.MayRead(window.ProcessId),
             DesktopImageMode.Permitted =>
                 window.ProcessName.Length > 0 && request.MayRead(window.ProcessId),
             _ => false,

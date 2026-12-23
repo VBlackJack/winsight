@@ -73,6 +73,8 @@ public static class ObserveDesktopTool
                  "reaches, one window above covers its whole visible part there; a cover made of several windows " +
                  "on the same monitor is not detected. Titles of processes other than " +
                  "the session target are withheld (titleWithheld=true) unless includeOtherWindows=true. " +
+                 "ApplicationFrameHost shows several packaged applications: after launch_app only the " +
+                 "launched window counts as the target, after set_target every one of them does. " +
                  "includeImage=true adds a PNG of one monitor, never written to disk. By default it is composed from " +
                  "the windows: only the session target's are drawn, every other window is a flat gray rectangle, so " +
                  "nothing else is read. includeOtherWindows=true draws the others too (a plain screen copy, or a " +
@@ -137,13 +139,15 @@ public static class ObserveDesktopTool
                 }
 
                 Func<int, bool> mayRead = AllowedByPolicy();
+                TargetEntry? current = target.Current;
                 List<object> windows = Inventory(
-                    desktop.ReadWindows(), monitors, target.ProcessId, hostLock, includeOtherWindows, mayRead);
+                    desktop.ReadWindows(), monitors, current, hostLock, includeOtherWindows, mayRead);
                 DesktopImage? image = null;
                 if (includeImage && !host.Locked)
                 {
                     DesktopImageRequest request = new(
-                        ImageMode(includeOtherWindows), mayRead, target.ProcessId, scale);
+                        ImageMode(includeOtherWindows), mayRead, current?.ProcessId, scale,
+                        window => current?.Shows(window.ProcessId, window.Handle) == true);
                     image = desktop.Capture(monitors[index - 1], request);
                     if (image is null)
                     {
@@ -219,7 +223,7 @@ public static class ObserveDesktopTool
     private static List<object> Inventory(
         IReadOnlyList<WindowReading> readings,
         IReadOnlyList<MonitorReading> monitors,
-        int? targetProcessId,
+        TargetEntry? target,
         DesktopCaptureLock hostLock,
         bool includeOtherWindows,
         Func<int, bool> mayRead)
@@ -230,9 +234,10 @@ public static class ObserveDesktopTool
         // The title rule of list_windows; with the image off no title leaves at all.
         IReadOnlyList<ListedWindow> titled = WindowListProjection.Project(
             listed.Select(position => Describe(readings[position])),
-            targetProcessId,
+            target?.ProcessId,
             includeOtherWindows,
-            hostLock == DesktopCaptureLock.Off ? _ => false : mayRead);
+            hostLock == DesktopCaptureLock.Off ? _ => false : mayRead,
+            window => target?.Shows(window.ProcessId, window.WindowHandle) == true);
         return listed
             .Select((position, row) =>
             {

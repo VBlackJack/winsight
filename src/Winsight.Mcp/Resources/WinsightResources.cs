@@ -57,8 +57,9 @@ public static class WinsightResources
                  "(titles withheld in that desktop-wide case: titleWithheld=true; call list_windows with includeTitles=true to see them).")]
     public static string GetWindows(WindowDiscovery discovery, SessionTarget target)
     {
-        int? targetProcessId = target.ProcessId;
-        return ListWindowsTool.List(discovery, targetProcessId, targetProcessId, includeTitles: false);
+        TargetEntry? current = target.Current;
+        // The target was not asked for by id here: on a shared host only its own windows are titled.
+        return ListWindowsTool.ListTarget(discovery, current);
     }
 
     [McpServerResource(

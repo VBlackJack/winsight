@@ -52,8 +52,13 @@ public static class ListWindowsTool
                      "only when you must locate an app by window title.")]
         bool includeTitles = false)
     {
-        return List(discovery, target.ProcessId, processId, includeTitles);
+        return ListFor(discovery, target.Current, processId, includeTitles);
     }
+
+    /// <summary>The listing under a session target that may be narrowed to one window of a shared host.</summary>
+    internal static string ListFor(
+        WindowDiscovery discovery, TargetEntry? target, int? processId, bool includeTitles) =>
+        Listed(discovery, processId, windows => RenderFor(windows, target, processId, includeTitles));
 
     /// <summary>
     /// Compatibility overload for callers without a session target: desktop-wide
@@ -71,7 +76,17 @@ public static class ListWindowsTool
         WindowDiscovery discovery,
         int? targetProcessId,
         int? processId,
-        bool includeTitles)
+        bool includeTitles) =>
+        Listed(discovery, processId, windows => Render(windows, targetProcessId, processId, includeTitles));
+
+    /// <summary>The windows of the target process, titled when the target shows them.</summary>
+    internal static string ListTarget(WindowDiscovery discovery, TargetEntry? target) =>
+        Listed(discovery, target?.ProcessId, windows => Serialize(
+            windows, target?.ProcessId, keepAllTitles: false,
+            window => target?.Shows(window.ProcessId, window.WindowHandle) == true));
+
+    private static string Listed(
+        WindowDiscovery discovery, int? processId, Func<IReadOnlyList<WindowDescriptor>, string> render)
     {
         return ToolSafety.SafeInvoke(() =>
         {
@@ -81,7 +96,7 @@ public static class ListWindowsTool
                 return JsonSerializer.Serialize(AgentFailure.TargetRefused(error), JsonOptions.Default);
             }
 
-            return Render(discovery.List(processId), targetProcessId, processId, includeTitles);
+            return render(discovery.List(processId));
         });
     }
 
@@ -90,13 +105,30 @@ public static class ListWindowsTool
         IReadOnlyList<WindowDescriptor> windows,
         int? targetProcessId,
         int? processId,
-        bool includeTitles)
-    {
-        bool keepAllTitles = includeTitles || processId is not null;
-        return JsonSerializer.Serialize(
-            WindowListProjection.Project(windows, targetProcessId, keepAllTitles, AllowedByPolicy()),
+        bool includeTitles) =>
+        Serialize(windows, targetProcessId, includeTitles || processId is not null, isTarget: null);
+
+    /// <summary>
+    /// The same under a session target. A process the caller asks for keeps all its titles; the
+    /// desktop-wide listing keeps those of the windows the target shows.
+    /// </summary>
+    internal static string RenderFor(
+        IReadOnlyList<WindowDescriptor> windows, TargetEntry? target, int? processId, bool includeTitles) =>
+        Serialize(
+            windows,
+            target?.ProcessId,
+            includeTitles || processId is not null,
+            window => target?.Shows(window.ProcessId, window.WindowHandle) == true);
+
+    private static string Serialize(
+        IReadOnlyList<WindowDescriptor> windows,
+        int? targetProcessId,
+        bool keepAllTitles,
+        Func<WindowDescriptor, bool>? isTarget) =>
+        JsonSerializer.Serialize(
+            WindowListProjection.Project(
+                windows, targetProcessId, keepAllTitles, AllowedByPolicy(), isTarget),
             JsonOptions.Default);
-    }
 
     // A title is content of its process, so the process allow-list covers it.
     private static Func<int, bool> AllowedByPolicy()

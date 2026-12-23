@@ -13,11 +13,13 @@
 // limitations under the License.
 
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.Lifecycle;
+using Winsight.Core.Modules.Processes;
 using Winsight.Mcp.Serialization;
 
 namespace Winsight.Mcp.Tools;
@@ -203,7 +205,8 @@ public static class LifecycleTool
     private static bool IsListable(AppLauncher launcher, InstalledApplication application) =>
         application switch
         {
-            { Executable: { } executable } => ToolAccessPolicy.TryAuthorizeLaunch(executable, out _),
+            { Executable: { } executable } =>
+                ToolAccessPolicy.TryAuthorizeLaunch(executable, out _),
             { IsPackaged: true } => ToolAccessPolicy.TryAuthorizePackagedLaunch(
                 application.AppId, () => launcher.PackagedExecutableName(application), out _),
             _ => false,
@@ -227,7 +230,8 @@ public static class LifecycleTool
             ? ToolAccessPolicy.TryAuthorizePackagedLaunch(
                 installed!.AppId, () => launcher.PackagedExecutableName(installed), out error)
             : ToolAccessPolicy.TryAuthorizeLaunch(executable, out error);
-        if (!allowed || !ToolAccessPolicy.TryAuthorizeLaunchEnvironment(environment, out error))
+        if (!allowed ||
+            !ToolAccessPolicy.TryAuthorizeLaunchEnvironment(environment, out error))
         {
             return AgentFailure.TargetRefused(error);
         }
@@ -248,9 +252,22 @@ public static class LifecycleTool
     {
         bool targetSet = false;
         string? targetError = null;
+        bool framed = string.Equals(
+            launched.Window.ProcessName, FrameHostProcesses.HostProcessName, StringComparison.OrdinalIgnoreCase);
+        string? hint = framed
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"This application shares process {launched.ProcessId} with other packaged applications: pass " +
+                $"windowTitle (or windowHandle where accepted) so that a call reaches the right window.")
+            : null;
         if (setAsTarget)
         {
-            targetSet = target.TrySet(launched.ProcessId, out string refusal);
+            long handle = launched.Window.WindowHandle;
+            string refusal;
+            targetSet = framed
+                ? target.TrySetWindow(
+                    launched.ProcessId, handle, ToolAccessPolicy.HostedInWindow(handle), out refusal)
+                : target.TrySet(launched.ProcessId, out refusal);
             if (!targetSet)
             {
                 // Keeping the old target would let the next call act on the wrong application.
@@ -277,6 +294,7 @@ public static class LifecycleTool
                     application = launched.Application,
                     reusedRunningProcess = launched.ReusedRunningProcess,
                     warning = launched.Warning,
+                    hint,
                 });
             }
             launched = launched with { Window = launched.Window with { Title = string.Empty } };
@@ -288,6 +306,7 @@ public static class LifecycleTool
             MatchingProfiles = matchingProfiles.Count > 0 ? matchingProfiles : null,
             TargetSet = targetSet,
             TargetError = targetError,
+            Hint = hint,
         });
     }
 

@@ -34,7 +34,8 @@ public sealed record DesktopImageRequest(
     DesktopImageMode Mode,
     Func<int, bool> MayRead,
     int? TargetProcessId = null,
-    double? Scale = null);
+    double? Scale = null,
+    Func<WindowReading, bool>? IsTarget = null);
 
 /// <summary>A monitor picture held in memory, with what maps its pixels back to windows.</summary>
 public sealed record DesktopImage(
