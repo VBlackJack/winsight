@@ -16,6 +16,7 @@ using System.Drawing;
 using System.Runtime.Versioning;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.UiAutomation;
 
 namespace Winsight.Core.Modules.Desktop;
 
@@ -23,10 +24,35 @@ namespace Winsight.Core.Modules.Desktop;
 [SupportedOSPlatform("windows")]
 internal sealed class Win32DesktopPainter : IDesktopPainter
 {
+    internal const int ResponseTimeoutMs = 250;
+
+    private readonly Func<IntPtr, int, bool> _isResponding;
+    private readonly Func<Graphics, IntPtr, bool> _print;
+
+    public Win32DesktopPainter()
+        : this(
+            NativeWindowFocusBackend.Instance.IsResponding,
+            (graphics, hwnd) => WindowCapture.TryPrintWindow(graphics, hwnd, out _))
+    {
+    }
+
+    internal Win32DesktopPainter(Func<IntPtr, int, bool> isResponding, Func<Graphics, IntPtr, bool> print)
+    {
+        _isResponding = isResponding;
+        _print = print;
+    }
+
     public bool TryPrintWindow(long handle, Bitmap destination)
     {
+        IntPtr hwnd = new(handle);
+        // PrintWindow waits on the window's own thread. A freeze that starts between
+        // this probe and the print is still possible.
+        if (!_isResponding(hwnd, ResponseTimeoutMs))
+        {
+            return false;
+        }
         using Graphics graphics = Graphics.FromImage(destination);
-        return WindowCapture.TryPrintWindow(graphics, new IntPtr(handle), out _);
+        return _print(graphics, hwnd);
     }
 
     public void CopyScreen(WindowBounds area, Bitmap destination)
