@@ -144,7 +144,9 @@ public static class ApplicationProfileTool
                 if (!verified)
                 {
                     journal.Fail(stepIndex);
-                    object? recovery = VerifiedSceneTool.TryCapture(store, pid, step.WindowTitle);
+                    object? recovery = VerifiedSceneTool.WithholdsRecovery(BatchJournal.CodeOfUnverified(document.RootElement))
+                        ? null
+                        : VerifiedSceneTool.TryCapture(store, pid, step.WindowTitle);
                     return VerifiedSceneTool.Serialize(new { status = "stopped", verified = false, completed = results.Count - 1, results, recovery });
                 }
             }

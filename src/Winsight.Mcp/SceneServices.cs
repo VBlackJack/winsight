@@ -93,7 +93,7 @@ public sealed class SceneServices
         WindowDiscovery windows = new();
         WindowCapture capture = new();
         return new SceneServices(
-            new UiaSceneDriver(windows),
+            new UiaSceneDriver(windows, ToolAccessPolicy.RaisedWindowRefusal),
             windows,
             new ManagedStateReader(),
             new ElementStateReader(),

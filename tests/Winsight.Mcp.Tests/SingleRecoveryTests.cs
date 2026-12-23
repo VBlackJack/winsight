@@ -50,6 +50,23 @@ public sealed class SingleRecoveryTests : IDisposable
         result.GetProperty("recovery").ValueKind.Should().Be(JsonValueKind.Object);
     }
 
+    // A window refused once raised is not read again for a recovery.
+    [Theory]
+    [InlineData(Batch, ToolAccessPolicy.PolicyDeniedCode)]
+    [InlineData(Profile, ToolAccessPolicy.PolicyDeniedCode)]
+    [InlineData(Batch, ToolAccessPolicy.FrameContentUnknownCode)]
+    [InlineData(Profile, ToolAccessPolicy.FrameContentUnknownCode)]
+    public async Task A_step_refused_for_what_the_window_shows_reads_it_no_further(string tool, string code)
+    {
+        _harness.Driver.OnAct = _ => OperationResult.FailureWith(code + ": refused.", new { code, retryable = false });
+
+        JsonElement result = await Run(tool);
+
+        TruthHarness.Status(result).Should().Be("stopped", result.ToString());
+        result.GetProperty("results")[0].TryGetProperty("recovery", out _).Should().BeFalse(result.ToString());
+        result.TryGetProperty("recovery", out _).Should().BeFalse(result.ToString());
+    }
+
     private async Task<JsonElement> Run(string tool)
     {
         ElementLocator target = new(Name: "Save");

@@ -206,7 +206,9 @@ public static class VerifiedBatchTool
                 if (!verified)
                 {
                     journal.Fail(i);
-                    object? recovery = VerifiedSceneTool.TryCapture(store, pid, step.WindowTitle);
+                    object? recovery = VerifiedSceneTool.WithholdsRecovery(BatchJournal.CodeOfUnverified(doc.RootElement))
+                        ? null
+                        : VerifiedSceneTool.TryCapture(store, pid, step.WindowTitle);
                     return VerifiedSceneTool.Serialize(new
                     {
                         status = "stopped",

@@ -310,6 +310,7 @@ public static class VerifiedSceneTool
             if (!operation.Success)
             {
                 string? code = BatchJournal.CodeOf(operation.Data, null);
+                if (!dispatched && WithholdsRecovery(code)) return Refusal(store.Services.Memory, operation);
                 bool background = !dispatched && code == ActionInvoker.BackgroundUnsupportedCode;
                 object? recovery = null;
                 if (!dispatched && !background && request.Recover && node.Source == "uia") recovery = SceneCompactWriter.Shape(Capture(store, entry.ProcessId, entry.EffectiveFilter));
@@ -368,6 +369,13 @@ public static class VerifiedSceneTool
         => Serialize(new VerifiedActionResult("blocked", false, false, message,
             Hint: BuildBackgroundHint(message, memory),
             Data: new { code = ActionInvoker.BackgroundUnsupportedCode, retryable = false }));
+
+    /// <summary>
+    /// Whether a refusal forbids reading the window again: it shows an application that
+    /// is denied, or one that cannot be told.
+    /// </summary>
+    internal static bool WithholdsRecovery(string? code) =>
+        code is ToolAccessPolicy.PolicyDeniedCode or ToolAccessPolicy.FrameContentUnknownCode;
 
     public static string? Validate(SceneAction request)
     {

@@ -61,10 +61,14 @@ public sealed class UiaSceneDriver : ISceneDriver
 
     private readonly WindowDiscovery _discovery;
 
-    public UiaSceneDriver(WindowDiscovery? discovery = null)
+    public UiaSceneDriver(WindowDiscovery? discovery = null, RaisedWindowCheck? raisedCheck = null)
     {
         _discovery = discovery ?? new WindowDiscovery();
+        RaisedCheck = raisedCheck;
     }
+
+    /// <summary>Asked by <see cref="Act"/> before the input or the pattern; none when null.</summary>
+    internal RaisedWindowCheck? RaisedCheck { get; }
 
     public SceneCapture Capture(
         int processId,
@@ -337,7 +341,8 @@ public sealed class UiaSceneDriver : ISceneDriver
     }
 
     /// <summary>
-    /// Validation and dispatch share the desktop lease. The callback precedes any mutation.
+    /// Validation and dispatch share the desktop lease. The callback precedes any mutation
+    /// but the focus taken for <see cref="RaisedCheck"/>.
     /// A background-only action runs while a person uses the desktop, so every path
     /// that needs the pointer, the keyboard or the focus is refused before the callback.
     /// </summary>
@@ -386,10 +391,24 @@ public sealed class UiaSceneDriver : ISceneDriver
             if (!KeyboardChordParser.TryParse(action.Text, out parsedChord, out string? parseError)) return OperationResult.Failure(parseError!);
             if (FocusedElementReader.WebView2EvidenceFor(automation, element) is { Count: > 0 } evidence) return OperationResult.Failure(ActionInvoker.WebView2InputRefusal("The target", evidence, canOverride: false));
         }
-        beforeDispatch();
-
         // An ordinary action takes the focus, as UI Automation does by default; a background-only one never does.
         Action<AutomationElement> focus = action.BackgroundOnly ? static _ => { } : UiaClient.FocusBeforePattern;
+        bool usesPointer = action.Action is "drag_to" or "right_click" or "double_click" ||
+            (action.Action == "activate" && invoke is null && toggle is null);
+        if (RaisedGate.Open(
+                RaisedCheck,
+                RaisedGate.ApproachOf(action.Action, action.BackgroundOnly, usesPointer),
+                [node.Window, .. additional.Select(other => other.Window)],
+                () =>
+                {
+                    if (action.Action is "focus" or "key_chord") element.Focus();
+                    else focus(element);
+                },
+                beforeDispatch) is { } raisedRefusal)
+        {
+            return raisedRefusal;
+        }
+
         switch (action.Action)
         {
             case "activate":
