@@ -120,6 +120,12 @@ public static class ApplicationProfileTool
                 SceneExpectation expect = step.ExpectedParameter is null
                     ? step.Expect
                     : step.Expect with { Expected = parameters![step.ExpectedParameter] };
+                // A supplied text may not reach a later profile; a supplied state is no text.
+                if (step.ExpectedParameter is not null && step.Expect.Kind is not (ExpectationKinds.Selected or
+                    ExpectationKinds.Toggle or ExpectationKinds.Focused or ExpectationKinds.Visible))
+                {
+                    store.Services.Memory.RememberTypedText(pid, expect.Expected!);
+                }
                 SceneAction request = new(scene.Id, resolution.Matches[0].Ref, step.Action, expect, Text: text, ItemName: step.ItemName);
                 string output = await VerifiedSceneTool.Execute(store, request, cancellationToken).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(output);

@@ -50,7 +50,12 @@ internal static class VerifiedStepRecorder
             expectedParameter = textParameter;
         }
 
-        if (QuotesTypedText(typed, expect) ||
+        // The field may show the text in another form, which no comparison can be sure to see.
+        bool readsTypedField = textParameter is not null && expectedParameter is null &&
+            expect.Kind is ExpectationKinds.Value or ExpectationKinds.ValueContains &&
+            (request.Expect.Locator is null || VerifiedSceneTool.Matches(node, request.Expect.Locator));
+
+        if (readsTypedField || QuotesTypedText(typed, expect) ||
             Carries(typed, expect.Locator?.Name, expect.WindowTitle, node.Locator.Name, request.ItemName))
         {
             memory.SkipVerifiedStep(entry.ProcessId, new SkippedStep(ordinal - 1, ContainsTypedTextReason));
@@ -86,8 +91,22 @@ internal static class VerifiedStepRecorder
         if (expect.Kind is ExpectationKinds.Selected or ExpectationKinds.Toggle or
             ExpectationKinds.Focused or ExpectationKinds.Visible) return false;
         return typed.Any(text => expected.Contains(text, StringComparison.Ordinal) ||
-            (expected.Length >= MinimumTracedLength && text.Contains(expected, StringComparison.Ordinal)));
+            (expected.Length >= MinimumTracedLength && text.Contains(expected, StringComparison.Ordinal)) ||
+            QuotesReformattedText(text, expected));
     }
+
+    // Masks, casing and line endings: only letters and digits are compared, and only
+    // when the typed text has enough of them to be told apart.
+    private static bool QuotesReformattedText(string typed, string expected)
+    {
+        string typedCore = LettersAndDigits(typed);
+        if (typedCore.Length < MinimumTracedLength) return false;
+        string expectedCore = LettersAndDigits(expected);
+        return expectedCore.Contains(typedCore, StringComparison.OrdinalIgnoreCase) ||
+            (expectedCore.Length >= MinimumTracedLength && typedCore.Contains(expectedCore, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string LettersAndDigits(string text) => string.Concat(text.Where(char.IsLetterOrDigit));
 
     private static bool Carries(IReadOnlyList<string> typed, params string?[] fields) =>
         fields.Any(field => field is not null && typed.Any(text =>
