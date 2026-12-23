@@ -154,16 +154,8 @@ public sealed class UiaSceneDriver : ISceneDriver
         try
         {
             using WindowReadGuard guard = new(handle, processId);
-            AutomationElement? found = FindByIdentity(guard.Read(() => automation.FromHandle(handle)), element.Identity);
-            if (found is null) return null;
-            ElementCandidate candidate = new(
-                0, SafeUiaProperties.GetAutomationId(found), SafeUiaProperties.GetName(found),
-                SafeUiaProperties.GetControlType(found).ToString(), SafeUiaProperties.GetClassName(found),
-                title, 0, string.Empty);
-            return ReadLive(
-                () => ElementStateReader.BuildState(new ElementMatch(found, candidate, handle)),
-                () => guard.Read(() => found.Properties.IsOffscreen.ValueOrDefault),
-                () => guard.Read(() => found.Properties.HasKeyboardFocus.ValueOrDefault));
+            return ReadState(
+                guard.Read(() => automation.FromHandle(handle)), element.Identity, title, handle, guard);
         }
         catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
         {
@@ -171,6 +163,25 @@ public sealed class UiaSceneDriver : ISceneDriver
             // answer leaves by TargetNotRespondingException: its element has not left.
             return null;
         }
+    }
+
+    /// <summary>
+    /// The state of the element of <paramref name="identity"/> under <paramref name="root"/>,
+    /// or null when it is not there. <paramref name="guard"/> is the one of the window of the root.
+    /// </summary>
+    internal static ElementState? ReadState(
+        AutomationElement root, string identity, string title, IntPtr handle, WindowReadGuard guard)
+    {
+        AutomationElement? found = FindByIdentity(root, identity);
+        if (found is null) return null;
+        ElementCandidate candidate = new(
+            0, SafeUiaProperties.GetAutomationId(found), SafeUiaProperties.GetName(found),
+            SafeUiaProperties.GetControlType(found).ToString(), SafeUiaProperties.GetClassName(found),
+            title, 0, string.Empty);
+        return ReadLive(
+            () => ElementStateReader.BuildState(new ElementMatch(found, candidate, handle)),
+            () => guard.Read(() => found.Properties.IsOffscreen.ValueOrDefault),
+            () => guard.Read(() => found.Properties.HasKeyboardFocus.ValueOrDefault));
     }
 
     /// <summary>

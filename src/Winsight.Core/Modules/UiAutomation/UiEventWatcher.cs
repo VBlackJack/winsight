@@ -48,6 +48,8 @@ public sealed class UiEventWatcher
     public const int DefaultMaxEvents = 50;
     public const int MaxEventsLimit = 200;
 
+    private const string OtherWindows = "Other windows of the process may not be watched either.";
+
     public async Task<OperationResult> WatchAsync(
         int processId,
         int durationMs = DefaultDurationMs,
@@ -173,10 +175,18 @@ public sealed class UiEventWatcher
             wasTruncated = truncated;
         }
 
-        // The silence of a window that was not watched proves nothing, so the result names it.
-        return OperationResult.OkWith(new UiEventWatchResult(
-            processId, durationMs, wasTruncated, snapshot, health.NotResponding?.Message));
+        return OperationResult.OkWith(Report(processId, durationMs, wasTruncated, snapshot, health));
     }
+
+    // The silence of a window that was not watched proves nothing, so the result names it.
+    internal static UiEventWatchResult Report(
+        int processId,
+        int durationMs,
+        bool truncated,
+        IReadOnlyList<UiAutomationEventRecord> events,
+        WalkHealth health) =>
+        new(processId, durationMs, truncated, events,
+            health.NotResponding is { } silent ? $"{silent.Message} {OtherWindows}" : null);
 
     /// <summary>Why nothing can be watched, or null when at least one window answered.</summary>
     internal static string? Refusal(int processId, int watchable, WalkHealth health) =>

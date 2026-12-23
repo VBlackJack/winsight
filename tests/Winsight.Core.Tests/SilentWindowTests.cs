@@ -306,6 +306,7 @@ public sealed class SilentWindowTests
     {
         using UIA3Automation automation = new();
         Desktop desktop = TwoThreads();
+        desktop.Silent.Add(1);
 
         ElementSearchResult result = Find(desktop, index: null, Match(automation, 1));
 
@@ -327,13 +328,53 @@ public sealed class SilentWindowTests
     }
 
     [Fact]
-    public void An_index_picks_the_match_of_a_window_that_answers()
+    public void A_match_of_a_window_that_answers_on_a_silent_thread_is_found()
+    {
+        using UIA3Automation automation = new();
+
+        ElementSearchResult result = Find(TwoThreads(), index: null, Match(automation, 2));
+
+        result.Match!.WindowHandle.Should().Be(new IntPtr(2));
+        result.Complete.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_wait_is_met_by_a_window_that_answers_on_a_silent_thread()
+    {
+        using UIA3Automation automation = new();
+        Desktop desktop = TwoThreads();
+
+        ElementWaiter.PollResult poll = Poll(
+            desktop, SilentFirstThread(desktop), WaitCondition.Exists, null, Match(automation, 2));
+
+        poll.ConditionMet.Should().BeTrue();
+    }
+
+    [Fact]
+    public void An_index_is_refused_while_a_window_is_silent()
     {
         using UIA3Automation automation = new();
 
         ElementSearchResult result = Find(TwoThreads(), index: 1, Match(automation, 1), Match(automation, 3));
 
-        result.Match!.WindowHandle.Should().Be(new IntPtr(3));
+        result.Match.Should().BeNull();
+        result.Error.Should().StartWith(TargetNotRespondingException.Code)
+            .And.EndWith(ElementFinder.IndexWhileSilent);
+        result.Complete.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_wait_on_an_index_is_not_met_while_a_window_is_silent()
+    {
+        using UIA3Automation automation = new();
+        Desktop desktop = TwoThreads();
+
+        ElementWaiter.PollResult poll = Poll(
+            desktop, SilentFirstThread(desktop), WaitCondition.Exists, 1, Match(automation, 1), Match(automation, 3));
+
+        poll.ConditionMet.Should().BeFalse();
+        poll.Health.Should().Contain(TargetNotRespondingException.Code)
+            .And.EndWith(ElementFinder.IndexWhileSilent);
     }
 
     [Theory]
@@ -359,6 +400,7 @@ public sealed class SilentWindowTests
         using UIA3Automation automation = new();
         FakeElement fake = new(automation);
         Desktop desktop = TwoThreads();
+        desktop.Silent.Add(2);
 
         ElementWaiter.PollResult poll = Poll(
             desktop, SilentFirstThread(desktop), WaitCondition.Exists, index, Match(fake, 2));
@@ -391,7 +433,7 @@ public sealed class SilentWindowTests
         Desktop desktop = TwoThreads();
 
         ElementWaiter.PollResult poll = Poll(
-            desktop, SilentFirstThread(desktop), WaitCondition.Exists, 1, Match(automation, 1), Match(automation, 3));
+            desktop, SilentFirstThread(desktop), WaitCondition.Exists, null, Match(automation, 3));
 
         poll.ConditionMet.Should().BeTrue();
     }
@@ -431,17 +473,52 @@ public sealed class SilentWindowTests
     }
 
     [Fact]
-    public void A_raw_read_of_a_pinned_state_lets_the_silence_of_its_window_out()
+    public void The_pinned_state_of_a_silent_window_lets_the_silence_out()
     {
+        using UIA3Automation automation = new();
+        FakeElement fake = new(automation) { Silent = true };
         using WindowReadGuard guard = new(1, Process, probes: new Desktop().Probes);
-        ElementState state = new(
-            "id", "File", "Button", "class", "title", IsEnabled: true, IsVisible: true, HasKeyboardFocus: false,
-            Value: null, ToggleState: null, IsSelected: null, SelectedItem: null, X: 0, Y: 0, Width: 1, Height: 1);
 
-        Action read = () => UiaSceneDriver.ReadLive(
-            () => state, () => guard.Read<bool>(static () => throw Timeout()), static () => false);
+        Action read = () => UiaSceneDriver.ReadState(new AutomationElement(fake), "1.2", "title", 1, guard);
 
         read.Should().Throw<TargetNotRespondingException>();
+    }
+
+    [Fact]
+    public void The_pinned_state_of_a_window_that_answers_is_read()
+    {
+        using UIA3Automation automation = new();
+        FakeElement fake = new(automation) { FakeRuntimeId = [1, 2] };
+        using WindowReadGuard guard = new(1, Process, probes: new Desktop().Probes);
+
+        ElementState? state = UiaSceneDriver.ReadState(new AutomationElement(fake), "1.2", "title", 1, guard);
+
+        state!.Name.Should().Be("File");
+        state.WindowTitle.Should().Be("title");
+    }
+
+    [Fact]
+    public void Watched_events_say_that_other_windows_may_be_missing_after_a_silence()
+    {
+        UiEventWatchResult result = UiEventWatcher.Report(
+            Process, 100, truncated: false, [], SilentFirstThread(TwoThreads()));
+
+        result.Unwatched.Should().StartWith(TargetNotRespondingException.Code)
+            .And.EndWith("Other windows of the process may not be watched either.");
+    }
+
+    [Fact]
+    public void Watched_events_name_nothing_unwatched_when_every_window_answered() =>
+        UiEventWatcher.Report(Process, 100, truncated: false, [], new WalkHealth()).Unwatched.Should().BeNull();
+
+    [Theory]
+    [InlineData(true, 2L)]
+    [InlineData(false, 1L)]
+    public void A_transient_overlay_is_not_moved_to_the_front_as_the_main_window(bool transient, long first)
+    {
+        List<(IntPtr Handle, string Title)> ordered = [(2, "app"), (1, "main")];
+
+        NativeWindowEnumerator.MoveToFront(ordered, 1, _ => transient)[0].Handle.Should().Be(new IntPtr(first));
     }
 
     [Fact]
@@ -508,11 +585,14 @@ public sealed class SilentWindowTests
 
         public AutomationElement[] Nested { get; init; } = [];
 
+        public int[]? FakeRuntimeId { get; init; }
+
         protected override object InternalGetPropertyValue(int propertyId, bool cached, bool useDefaultIfNotSupported)
         {
             Reads++;
             OnRead();
             if (Silent) throw Timeout();
+            if (FakeRuntimeId is not null && propertyId == Automation.PropertyLibrary.Element.RuntimeId.Id) return FakeRuntimeId;
             if (propertyId == Automation.PropertyLibrary.Element.Name.Id) return "File";
             if (propertyId == Automation.PropertyLibrary.Element.ControlType.Id) return 50000;
             return Automation.NotSupportedValue;

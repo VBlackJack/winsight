@@ -74,6 +74,10 @@ internal sealed record ElementSearchResult(
 /// </summary>
 internal static class ElementFinder
 {
+    internal const string IndexWhileSilent =
+        "An index is not reliable while a window of the process does not answer; " +
+        "give windowTitle to search another window.";
+
     /// <summary>
     /// Top-level windows of the process, optionally narrowed to those whose
     /// title contains <paramref name="windowTitle"/> (case-insensitive).
@@ -261,10 +265,11 @@ internal static class ElementFinder
         WindowProbes probes)
     {
         // Before any other answer: a silent window was neither missing nor searched, and is not read again.
-        if (IsAnsweredBySilence(matches, locator.Index ?? (matches.Count == 1 ? 0 : null), health, probes))
+        if (IsAnsweredBySilence(matches, locator.Index, matches.Count == 1 ? 0 : null, health, probes))
         {
+            string advice = locator.Index is null ? string.Empty : $" {IndexWhileSilent}";
             return ElementSearchResult.Failure(
-                health.NotResponding!.Message, status: ElementLookupStatus.WindowNotFound);
+                health.NotResponding!.Message + advice, status: ElementLookupStatus.WindowNotFound);
         }
         if (windows.Count == 0)
         {
@@ -313,14 +318,21 @@ internal static class ElementFinder
 
     /// <summary>
     /// True when a silent window leaves a walk without an element it may read: nothing
-    /// matched, the index is out of range, or the picked match is on a silent thread.
+    /// matched, an index was asked for (the missing matches would shift it), or the picked
+    /// match is on a silent thread and its own window does not answer either.
     /// </summary>
     internal static bool IsAnsweredBySilence(
-        IReadOnlyList<ElementMatch> matches, int? picked, WalkHealth health, WindowProbes probes) =>
+        IReadOnlyList<ElementMatch> matches,
+        int? index,
+        int? picked,
+        WalkHealth health,
+        WindowProbes probes) =>
         health.NotResponding is not null &&
-        (matches.Count == 0 ||
-            (picked is int index &&
-                (index < 0 || index >= matches.Count || health.IsOnSilentThread(matches[index].WindowHandle, probes))));
+        (index is not null ||
+            matches.Count == 0 ||
+            (picked is int only &&
+                health.IsOnSilentThread(matches[only].WindowHandle, probes) &&
+                !probes.IsResponding(matches[only].WindowHandle, WindowReadGuard.ProbeTimeoutMs)));
 
     private static string BuildNoWindowError(int processId, string? windowTitle)
     {
