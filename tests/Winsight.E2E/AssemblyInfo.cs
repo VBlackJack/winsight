@@ -12,8 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using Winsight.E2E;
 using Xunit;
 
 // E2E scenarios drive real windows with physical input and walk the live
 // desktop UIA tree; running them concurrently makes them race each other.
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
+
+[assembly: AssemblyFixture(typeof(SampleWarmUp))]
