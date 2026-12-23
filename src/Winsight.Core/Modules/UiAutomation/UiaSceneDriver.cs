@@ -46,6 +46,18 @@ public sealed class UiaSceneDriver : ISceneDriver
         "activate", "set_value", "select", "select_many", "select_item", "expand", "collapse", "scroll", "scroll_into_view",
     };
 
+    // Raw reads: a failure must reach WalkHealth, or the node would pass for one that does not match.
+    private static readonly NodeReads<AutomationElement> LiveReads = new(
+        ControlType: static element => element.Properties.ControlType.ValueOrDefault,
+        WindowHandle: static element => element.Properties.NativeWindowHandle.ValueOrDefault.ToInt64(),
+        AutomationId: static element => element.Properties.AutomationId.ValueOrDefault ?? string.Empty,
+        Name: static element => element.Properties.Name.ValueOrDefault ?? string.Empty,
+        ClassName: static element => element.Properties.ClassName.ValueOrDefault ?? string.Empty,
+        Value: static element => SafeUiaProperties.GetIsPassword(element)
+            ? null
+            : element.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault,
+        Children: static element => element.FindAllChildren());
+
     private readonly WindowDiscovery _discovery;
 
     public UiaSceneDriver(WindowDiscovery? discovery = null)
@@ -95,21 +107,16 @@ public sealed class UiaSceneDriver : ISceneDriver
         List<SceneElement> matches = new();
         TraversalBudget budget = CreateBudget(timeBudget, timeProvider: null);
         WalkHealth health = new();
-        Walk<AutomationElement, AutomationElement>(
+        Search(
             ResolveRoots(automation, processId, title, windows, health),
-            static element => element.FindAllChildren(),
+            LiveReads,
+            target,
+            WindowGeometry.RootOf,
             (element, window, parent) =>
             {
-                ControlType controlType = SafeUiaProperties.GetControlType(element);
-                if (IsSeparateWindow(element, controlType, window)) return (false, null);
-                if (IsMatch(element, controlType, target, health))
-                {
-                    string? parentIdentity = parent is null ? null : IdentityOf(parent, window);
-                    matches.Add(Read(element, window, Reference(matches.Count), parentIdentity));
-                }
-                return (true, element);
+                string? parentIdentity = parent is null ? null : IdentityOf(parent, window);
+                matches.Add(Read(element, window, Reference(matches.Count), parentIdentity));
             },
-            static () => false,
             budget,
             health);
         return new SceneCapture(windows, matches, budget.IsTruncated, "uia", TruncationReason: budget.TruncationReason);
@@ -138,6 +145,35 @@ public sealed class UiaSceneDriver : ISceneDriver
             // The window or the element closed while it was read.
             return null;
         }
+    }
+
+    /// <summary>
+    /// <see cref="Walk"/> looking for <paramref name="target"/>: <paramref name="found"/>
+    /// receives each match with its window and parent.
+    /// </summary>
+    internal static void Search<TNode>(
+        IReadOnlyList<(TNode Element, WindowIdentity Window)> roots,
+        NodeReads<TNode> reads,
+        ElementLocator target,
+        Func<long, long> rootOf,
+        Action<TNode, WindowIdentity, TNode?> found,
+        TraversalBudget budget,
+        WalkHealth health)
+        where TNode : class
+    {
+        LocatorSearch<TNode> search = new(reads, target, rootOf, budget, health);
+        Walk<TNode, TNode>(
+            roots,
+            reads.Children,
+            (element, window, parent) =>
+            {
+                (bool enter, bool match) = search.Visit(element, window.Handle);
+                if (match) found(element, window, parent);
+                return (enter, element);
+            },
+            static () => false,
+            budget,
+            health);
     }
 
     /// <summary>
@@ -184,18 +220,8 @@ public sealed class UiaSceneDriver : ISceneDriver
         else if (!health.Complete) budget.MarkTruncated(TraversalTruncationReasons.NodeLimit);
     }
 
-    private static TNode[] ReadChildren<TNode>(TNode element, Func<TNode, TNode[]> read, WalkHealth health)
-    {
-        try
-        {
-            return health.TryRead(() => read(element), out TNode[] children) ? children : [];
-        }
-        catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
-        {
-            health.Drop(ex);
-            return [];
-        }
-    }
+    private static TNode[] ReadChildren<TNode>(TNode element, Func<TNode, TNode[]> read, WalkHealth health) =>
+        health.TryReadTolerant(() => read(element), out TNode[] children) ? children : [];
 
     private static TraversalBudget CreateBudget(TimeSpan? timeBudget, TimeProvider? timeProvider) =>
         timeBudget is TimeSpan explicitBudget
@@ -221,23 +247,6 @@ public sealed class UiaSceneDriver : ISceneDriver
     private static bool IsSeparateWindow(AutomationElement element, ControlType controlType, WindowIdentity window) =>
         controlType == ControlType.Window && NestedWindowRule.IsSeparateRoot(
             SafeUiaProperties.GetNativeWindowHandle(element).ToInt64(), window.Handle, WindowGeometry.RootOf);
-
-    private static bool IsMatch(AutomationElement element, ControlType controlType, ElementLocator target, WalkHealth health)
-    {
-        string automationId = SafeUiaProperties.GetAutomationId(element);
-        string name = string.IsNullOrEmpty(target.Name) && string.IsNullOrEmpty(target.NameContains)
-            ? string.Empty
-            : SafeUiaProperties.GetName(element);
-        string className = string.IsNullOrEmpty(target.ClassName) ? string.Empty : SafeUiaProperties.GetClassName(element);
-        string role = controlType.ToString();
-        if (string.IsNullOrEmpty(target.DescendantText))
-        {
-            return LocatorMatcher.Matches(target, automationId, name, className, role);
-        }
-        // The subtree is searched only for an element the other criteria accept.
-        return LocatorMatcher.Matches(target with { DescendantText = null }, automationId, name, className, role) &&
-            ElementFinder.FindDescendantText(element, target.DescendantText, health) is not null;
-    }
 
     private static string Reference(int index) => "e" + (index + 1).ToString(CultureInfo.InvariantCulture);
 

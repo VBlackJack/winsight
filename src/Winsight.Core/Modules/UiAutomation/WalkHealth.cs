@@ -49,6 +49,24 @@ internal sealed class WalkHealth
         }
     }
 
+    /// <summary>
+    /// As <see cref="TryRead{T}"/>, also recording the provider refusals that
+    /// <see cref="SafeUiaProperties"/> would otherwise swallow.
+    /// </summary>
+    public bool TryReadTolerant<T>(Func<T> read, out T value)
+    {
+        try
+        {
+            return TryRead(read, out value);
+        }
+        catch (Exception ex) when (SafeUiaProperties.IsIgnorableUiaException(ex))
+        {
+            Drop(ex);
+            value = default!;
+            return false;
+        }
+    }
+
     /// <summary>A sentence to append to an error, or nothing for a complete walk.</summary>
     public string Describe() => Failure is { } failure
         ? $" The UI Automation walk was incomplete ({failure.Code} from {failure.Cause})."
