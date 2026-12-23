@@ -72,8 +72,9 @@ public sealed partial class AppLauncher
             _environment.Sleep(CloseSliceMs);
         }
 
-        bool? hidden = IsHidden(windowHandle) ? true : null;
+        // The exit comes first: an application may hide its window and then finish shutting down.
         bool processExited = HasExitedAfterClose(processId);
+        bool? hidden = !processExited && IsHidden(windowHandle) ? true : null;
         return OperationResult.OkWith(
             new WindowClosedResult(processId, windowHandle, Closed: true, processExited, hidden));
     }

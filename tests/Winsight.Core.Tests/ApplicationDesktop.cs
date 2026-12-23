@@ -88,7 +88,7 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
 
     public IReadOnlyList<WindowDescriptor> ListWindows(int? processId) =>
         Windows.Where(w => (processId is null ? w.Title.Length > 0 : w.ProcessId == processId) &&
-                           Open.Contains(w.WindowHandle)).ToList();
+                           Open.Contains(w.WindowHandle) && !Invisible.Contains(w.WindowHandle)).ToList();
 
     public IReadOnlyList<int> HostedByWindow(long windowHandle) =>
         Framed.TryGetValue(windowHandle, out int[]? hosted) ? hosted : [];

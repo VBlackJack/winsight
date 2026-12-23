@@ -35,4 +35,16 @@ public sealed class AppLauncherHiddenWindowTests
             ApplicationDesktop.Pid, 1, Closed: true, ProcessExited: false, Hidden: true));
         desktop.ElapsedMs().Should().BeLessThan(TimeoutMs);
     }
+
+    [Fact]
+    public void An_application_that_hides_its_window_and_then_ends_is_not_reported_as_hidden()
+    {
+        ApplicationDesktop desktop = new() { HidesWindows = true, ExitsAfterLastWindow = true };
+        desktop.Add(ApplicationDesktop.Window(ApplicationDesktop.Pid, 1));
+
+        OperationResult result = new AppLauncher(desktop).CloseWindow(ApplicationDesktop.Pid, 1, TimeoutMs);
+
+        result.Data.Should().Be(new WindowClosedResult(
+            ApplicationDesktop.Pid, 1, Closed: true, ProcessExited: true));
+    }
 }
