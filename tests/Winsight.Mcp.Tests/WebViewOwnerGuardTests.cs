@@ -56,13 +56,19 @@ public sealed class WebViewOwnerGuardTests : IDisposable
     }
 
     [Fact]
-    public void An_allow_list_of_names_needs_the_owner_too()
+    public void An_allow_list_needs_the_owner_too()
     {
-        _scope.Set(ToolAccessPolicy.AllowedProcessNamesVariable, "nothing;msedgewebview2");
-        _scope.Set(ToolAccessPolicy.AllowedProcessNamesVariable, null);
-        _scope.Set(Denied, "other");
+        // The id lists look up a real process, so the view is this one.
+        int view = Environment.ProcessId;
+        ToolAccessPolicy.ReadProcessName = id =>
+            new ProcessNameReading(true, id == view ? "msedgewebview2" : "clientapp");
+        _scope.Set(Denied, null).Set(ToolAccessPolicy.AllowedProcessIdsVariable, $"{view}");
 
-        ToolAccessPolicy.TryAuthorizeProcess(ViewPid, out _).Should().BeTrue();
+        ToolAccessPolicy.TryAuthorizeProcess(view, out string error).Should().BeFalse();
+        error.Should().StartWith("policy_denied:");
+
+        Owner(new WebViewOwner(true, view));
+        ToolAccessPolicy.TryAuthorizeProcess(view, out _).Should().BeTrue();
     }
 
     [Fact]
