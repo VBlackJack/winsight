@@ -62,7 +62,8 @@ public static class UserActivityTool
                  "excluded), or until the full timeoutMs elapses. Call it after user_active or " +
                  "foreground_changed, with a real timeout (for example idleMs=3000, timeoutMs=30000), then " +
                  "call observe_scene again before acting. When WINSIGHT_YIELD_TO_USER_MS is set, actions " +
-                 "check for a person themselves and send nothing, so do not call it before each action. Returns " +
+                 "check for a person themselves and send nothing, so do not call it before each action; when it " +
+                 "is not set, call it once before the first action on a shared screen. Returns " +
                  "{ idle, waitedMs, idleMs, activity }; on timeout fails with timed_out and the same data. " +
                  "activity.diagnostics is left out on success and shortened on timeout unless " +
                  "includeDiagnostics is true. Never sends input.")]

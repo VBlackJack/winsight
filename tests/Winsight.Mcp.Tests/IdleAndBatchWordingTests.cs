@@ -25,6 +25,7 @@ public sealed class IdleAndBatchWordingTests
 {
     private const string After = "after user_active or foreground_changed";
     private const string NotBeforeEach = "check for a person themselves and send nothing";
+    private const string WhenUnset = "is not set";
 
     [Fact]
     public void Wait_for_user_idle_is_described_as_a_recovery_step()
@@ -37,11 +38,12 @@ public sealed class IdleAndBatchWordingTests
             .And.Contain(UserActivityPolicy.YieldToUserVariable)
             .And.Contain(NotBeforeEach)
             .And.Contain("do not call it before each action")
+            .And.Contain("when it is not set, call it once before the first action on a shared screen")
             .And.Contain("idleMs=3000, timeoutMs=30000");
     }
 
     [Fact]
-    public void The_shared_desktop_recipe_waits_only_after_a_refusal()
+    public void The_shared_desktop_recipe_waits_first_only_when_nothing_refuses()
     {
         AgentRecipe recipe = AgentRecipeCatalog.All.Single(r => r.Id == "shared_desktop");
         string steps = string.Join('\n', recipe.Steps);
@@ -50,6 +52,14 @@ public sealed class IdleAndBatchWordingTests
             .And.Contain(UserActivityPolicy.YieldToUserVariable)
             .And.Contain(NotBeforeEach)
             .And.Contain("idleMs=3000, timeoutMs=30000");
+        string unset = recipe.Steps.Single(step => step.Contains(WhenUnset, StringComparison.Ordinal));
+        unset.Should().Contain(UserActivityPolicy.YieldToUserVariable)
+            .And.Contain("wait_for_user_idle")
+            .And.Contain("before the first action");
+        int first = recipe.Steps.ToList().IndexOf(unset);
+        int observe = recipe.Steps.ToList().FindIndex(step => step.StartsWith("observe_scene", StringComparison.Ordinal));
+        observe.Should().BeGreaterThan(first);
+        recipe.Steps[observe].Should().Contain("then act_verified");
     }
 
     [Fact]
