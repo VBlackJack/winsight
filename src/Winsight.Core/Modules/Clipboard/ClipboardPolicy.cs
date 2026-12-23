@@ -32,8 +32,9 @@ public static class ClipboardPolicy
     internal static string? Refusal(string action, bool allowed) =>
         allowed
             ? null
-            : $"{DisabledCode}: {action} needs the clipboard, which may hold secrets. Set {AllowVariable}=1 " +
-              "in the server environment to allow it.";
+            : $"{DisabledCode}: {action} needs the clipboard, which may hold secrets, and the owner has not " +
+              "allowed it. Continue without it or tell the user; do not work around this limit " +
+              $"({AllowVariable} is not set).";
 
     internal static bool IsTruthy(string? raw) =>
         raw?.Trim().ToLowerInvariant() is "1" or "true" or "yes" or "on";

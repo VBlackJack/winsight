@@ -60,6 +60,7 @@ public static partial class AgentExperienceTool
         return ToolSafety.SafeInvoke(() =>
         {
             SessionMemorySnapshot snapshot = memory.Snapshot(target.ProcessId);
+            StopReading stop = StopSignal.Current.Read();
             SessionFailure? lastFailure = snapshot.Failures.Count > 0 ? snapshot.Failures[0] : null;
             var data = new
             {
@@ -74,6 +75,10 @@ public static partial class AgentExperienceTool
                     allowedProcessIdsConfigured = IsConfigured(ToolAccessPolicy.AllowedProcessIdsVariable),
                     allowedProcessNamesConfigured = IsConfigured(ToolAccessPolicy.AllowedProcessNamesVariable),
                     allowedExecutablesConfigured = IsConfigured(ToolAccessPolicy.AllowedExecutablePathsVariable),
+                    deniedProcessNamesConfigured = IsConfigured(ToolAccessPolicy.DeniedProcessNamesVariable),
+                    ownHostProtected = ToolAccessPolicy.IsOwnHostProtected,
+                    stoppedByUser = stop.Stopped,
+                    stoppedSinceUtc = stop.SinceUtc,
                     yieldToUserMs = UserActivityPolicy.YieldToUserMs,
                     yieldOverrideEnabled = UserActivityPolicy.IsYieldOverridden,
                     inputHookEnabled = UserActivityPolicy.IsInputHookEnabled,
@@ -104,6 +109,7 @@ public static partial class AgentExperienceTool
                         server?.ServerOptions.ToolCollection?.Select(tool => tool.ProtocolTool.Name) ?? []),
                     defaultLoop = DefaultLoop,
                     yieldRecoveryLoop = YieldRecoveryLoop,
+                    screenTextRule = McpServerConfiguration.ScreenTextRule,
                     preferredTools = new
                     {
                         perceive = "observe_scene",
@@ -123,7 +129,9 @@ public static partial class AgentExperienceTool
                         missing_target = "call set_target or pass processId",
                         locator_ambiguous = "use candidates[0].locatorArgs or add index",
                         locator_not_found = "call repair_locator with the failed label/id",
-                        policy_denied = "change WINSIGHT_ALLOWED_* or choose another process",
+                        policy_denied = "the owner set this limit on which processes and programs may be used: continue without it or tell the user, do not work around it (WINSIGHT_ALLOWED_* and WINSIGHT_DENIED_PROCESS_NAMES)",
+                        own_host_protected = "the owner keeps input away from the processes hosting this server: continue without it or tell the user, do not work around it (WINSIGHT_ALLOW_OWN_HOST is not set)",
+                        stopped_by_user = "the person stopped Winsight: stop, tell the user and wait; do not retry and do not work around it",
                         user_active = "call wait_for_user_idle with a real timeout (e.g. idleMs=3000, timeoutMs=30000), then observe_scene, then act; check get_user_activity diagnostics if phantom input persists",
                         session_locked = "the Windows desktop session is locked: unlock the session before dispatching UI input (read-only tools keep working)",
                         foreground_changed = "the batch stopped untouched: wait_for_user_idle, observe_scene, rerun the rest",
@@ -132,7 +140,7 @@ public static partial class AgentExperienceTool
                         move_not_applied = "the pointer never left its start position (not human input): inspect attemptTraces, integrity and inputContext, or call diagnose_pointer",
                         foreground_rejects_synthetic_input = "the foreground host rejects synthetic input (e.g. VMware with a powered-on VM in the active tab): switch tab or foreground window, use UIA patterns, or vmsight for guest input",
                         uipi_blocked = "target runs at a higher integrity level than Winsight: restart Winsight at the same integrity level",
-                        clipboard_disabled = "set WINSIGHT_ALLOW_CLIPBOARD=1 in the server environment, or use type_keys mode=keys",
+                        clipboard_disabled = "the owner set this limit: continue without the clipboard (type_keys mode=keys) or tell the user, do not work around it (WINSIGHT_ALLOW_CLIPBOARD is not set)",
                         ocr_unavailable = "no installed OCR component shares the requested language or its script: pass language with one of the installed OCR languages listed in the error, or add the component under Settings, Time and language",
                         ocr_language_invalid = "the language tag is not well-formed BCP-47: pass a tag such as one of the installed OCR languages listed in the error (for example en-US or fr-FR)",
                         timed_out = "the condition never held: observe or capture, then adjust the wait or the action",
