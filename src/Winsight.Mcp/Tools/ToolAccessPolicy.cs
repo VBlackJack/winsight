@@ -15,6 +15,7 @@
 using System.Diagnostics;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.Lifecycle;
 using Winsight.Core.Modules.Orchestration;
 using Winsight.Core.Modules.Processes;
 using Winsight.Core.Modules.UserActivity;
@@ -52,7 +53,6 @@ internal static class ToolAccessPolicy
     private const int FrameContentTimeoutMs = 1000;
     private const int FrameContentPollMs = 50;
 
-    private const string ShellProcessName = "explorer";
     public const string OwnHostProtectedCode = "own_host_protected";
 
     // Seams: tests set these to stand in for the running processes.
@@ -485,9 +485,9 @@ internal static class ToolAccessPolicy
     /// </summary>
     public static string? SharedHostRefusal(int processId) =>
         ReadProcessName(processId).Name is { } name &&
-        IsNamed([FrameHostProcesses.HostProcessName, ShellProcessName], name)
-            ? $"{SharedHostCode}: process {processId} ({name}) is shared by other windows and is not killed. " +
-              "Close one window with close_app(windowHandle)."
+        IsNamed([FrameHostProcesses.HostProcessName, AppLauncher.ShellProcessName], name)
+            ? $"{SharedHostCode}: process {processId} ({name}) is shared by other windows and applications, " +
+              "so it is not closed as a whole. Close one window with close_app(windowHandle)."
             : null;
 
     public static bool TryAuthorizeLaunch(string executablePath, out string error)

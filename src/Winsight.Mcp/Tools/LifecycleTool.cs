@@ -34,6 +34,9 @@ public static class LifecycleTool
     private const string ReusedProcessWarning =
         "The application was already running and may not have received the environment variables. " +
         "Close it and launch again to be sure.";
+    private const string PackagedCloseSentence =
+        "A packaged application shows in a shared host process: close it with close_app() right after " +
+        "launch_app, or with close_app(windowHandle).";
 
     [McpServerTool(Name = LaunchAction, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Start an application and wait until its window is actually present before returning, " +
@@ -46,7 +49,8 @@ public static class LifecycleTool
                  "When a stub launcher or app execution alias exits with code 0 and hands off to another " +
                  "process (for example Windows 11 Notepad), binds to a new window matching the title, executable " +
                  "name or package and reports handedOffToProcessId. A handoff_unconfirmed failure means the app " +
-                 "was started but not identified: use set_target on one of data.candidates, do not relaunch.")]
+                 "was started but not identified: use set_target on one of data.candidates, do not relaunch. " +
+                 PackagedCloseSentence)]
     public static string LaunchApp(
         AppLauncher launcher,
         SessionTarget target,
@@ -149,7 +153,7 @@ public static class LifecycleTool
                  "access_denied means the process is out of reach (usually elevated). A process that is " +
                  "already gone is reported as success. With windowHandle, closes that one window only and " +
                  "fails with still_open if it stays. hidden=true means that the application still runs " +
-                 "without that window.")]
+                 "without that window. " + PackagedCloseSentence)]
     public static string CloseApp(
         AppLauncher launcher,
         SessionTarget target,
@@ -174,10 +178,21 @@ public static class LifecycleTool
             {
                 return Serialize(refused!);
             }
-            if (force && ToolAccessPolicy.SharedHostRefusal(pid) is { } shared)
+            // On a shared host only a window is closed: the one kept with the target when none is named.
+            long? kept = windowHandle is null && target.Current is { } current && current.ProcessId == pid
+                ? current.WindowHandle
+                : null;
+            if (windowHandle is null && (force || kept is null) &&
+                ToolAccessPolicy.SharedHostRefusal(pid) is { } shared)
             {
                 return Serialize(AgentFailure.Repairable(
-                    ToolAccessPolicy.SharedHostCode, shared, suggestedTool: CloseAction, retryable: false));
+                    ToolAccessPolicy.SharedHostCode, shared, suggestedTool: CloseAction,
+                    suggestedArgs: kept is null ? null : new { processId = pid, windowHandle = kept },
+                    retryable: false));
+            }
+            if (!force)
+            {
+                windowHandle ??= kept;
             }
             if (force && ToolAccessPolicy.DeniedDescendantRefusal(pid) is { } denied)
             {
@@ -196,6 +211,10 @@ public static class LifecycleTool
             {
                 target.Forget(pid);
                 memory?.Forget(pid);
+            }
+            else if (result.Success && windowHandle is { } closed)
+            {
+                target.ClearDefaultWindow(closed);
             }
             return Serialize(result);
         });

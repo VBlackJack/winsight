@@ -334,8 +334,9 @@ public sealed partial class AppLauncher
     }
 
     // Titles are allowed here: these windows belong to the process being closed.
-    private object[] BlockingWindows(int processId) => _environment
-        .ListWindows(processId)
+    private object[] BlockingWindows(int processId) => Blocking(_environment.ListWindows(processId));
+
+    private static object[] Blocking(IEnumerable<WindowDescriptor> windows) => windows
         .OrderByDescending(w => w.IsModal)
         .Select(w => (object)new { windowHandle = w.WindowHandle, title = w.Title, kind = w.Kind, isModal = w.IsModal })
         .ToArray();

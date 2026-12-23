@@ -19,6 +19,9 @@ namespace Winsight.Core.Modules.Lifecycle;
 
 public sealed partial class AppLauncher
 {
+    /// <summary>Process name of the shell, which shows the desktop and folder windows.</summary>
+    public const string ShellProcessName = "explorer";
+
     private const string StillOpenCode = "still_open";
     private const int ExitSettleMs = 1_000;
 
@@ -66,7 +69,7 @@ public sealed partial class AppLauncher
                         code = StillOpenCode,
                         processId,
                         windowHandle,
-                        blockingWindows = BlockingWindows(processId),
+                        blockingWindows = BlockingWindows(processId, windowHandle),
                     });
             }
             _environment.Sleep(CloseSliceMs);
@@ -77,6 +80,28 @@ public sealed partial class AppLauncher
         bool? hidden = !processExited && IsHidden(windowHandle) ? true : null;
         return OperationResult.OkWith(
             new WindowClosedResult(processId, windowHandle, Closed: true, processExited, hidden));
+    }
+
+    // On a shared host the other windows belong to other applications: only the asked one and what it owns.
+    private object[] BlockingWindows(int processId, long windowHandle)
+    {
+        IReadOnlyList<WindowDescriptor> windows = _environment.ListWindows(processId);
+        if (!windows.Any(w => IsFrameHost(w) ||
+                string.Equals(w.ProcessName, ShellProcessName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Blocking(windows);
+        }
+        HashSet<long> own = [windowHandle];
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (WindowDescriptor window in windows.Where(w => own.Contains(w.OwnerHandle)))
+            {
+                grew |= own.Add(window.WindowHandle);
+            }
+        }
+        return Blocking(windows.Where(w => own.Contains(w.WindowHandle)));
     }
 
     // A window being destroyed is hidden first: one more look tells the two apart.
