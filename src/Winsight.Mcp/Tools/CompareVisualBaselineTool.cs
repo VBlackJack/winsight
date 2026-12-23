@@ -19,6 +19,7 @@ using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
+using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.VisualRegression;
 using Winsight.Mcp.Serialization;
 
@@ -113,13 +114,11 @@ public static class CompareVisualBaselineTool
 
             if (!File.Exists(baselinePath) || updateBaseline)
             {
-                var baselineDirectory = Path.GetDirectoryName(baselinePath);
-                if (!string.IsNullOrEmpty(baselineDirectory))
+                if (ReplaceBaseline(candidatePath, baselinePath) is { } stopRefusal)
                 {
-                    Directory.CreateDirectory(baselineDirectory);
+                    return stopRefusal;
                 }
 
-                File.Copy(candidatePath, baselinePath, overwrite: true);
                 string verdict = updateBaseline
                     ? VisualDiffVerdicts.BaselineUpdated
                     : VisualDiffVerdicts.BaselineCreated;
@@ -153,6 +152,40 @@ public static class CompareVisualBaselineTool
             return BuildResult(result, includeImage);
         });
     }
+
+    /// <summary>Makes the candidate the baseline, or returns the refusal when the person has stopped Winsight.</summary>
+    internal static CallToolResult? ReplaceBaseline(string candidatePath, string baselinePath)
+    {
+        if (RefuseWhenStopped() is { } refusal)
+        {
+            return refusal;
+        }
+
+        var baselineDirectory = Path.GetDirectoryName(baselinePath);
+        if (!string.IsNullOrEmpty(baselineDirectory))
+        {
+            Directory.CreateDirectory(baselineDirectory);
+        }
+
+        File.Copy(candidatePath, baselinePath, overwrite: true);
+        return null;
+    }
+
+    /// <summary>The refusal to replace a saved file while the person has stopped Winsight, else null.</summary>
+    internal static CallToolResult? RefuseWhenStopped() =>
+        UserActivityPolicy.EvaluateStop() is { } stopped
+            ? new CallToolResult
+            {
+                IsError = true,
+                Content =
+                {
+                    new TextContentBlock
+                    {
+                        Text = JsonSerializer.Serialize(UserActivityRefusals.ToResult(stopped), JsonOptions.Default),
+                    },
+                },
+            }
+            : null;
 
     private static CallToolResult BuildResult(VisualDiffResult diff, bool includeImage)
     {

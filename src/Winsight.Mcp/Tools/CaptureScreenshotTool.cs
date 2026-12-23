@@ -141,6 +141,12 @@ public static class CaptureScreenshotTool
                     },
                 };
             }
+            // A saved image, a visual baseline for one, is not replaced while the person has stopped Winsight.
+            if (!string.IsNullOrWhiteSpace(outputPath) && File.Exists(outputPath) &&
+                CompareVisualBaselineTool.RefuseWhenStopped() is { } stopRefusal)
+            {
+                return stopRefusal;
+            }
             var resolvedPath = string.IsNullOrWhiteSpace(outputPath)
                 ? ScreenshotOutput.BuildTimestampedPath(ScreenshotPrefix)
                 : outputPath;

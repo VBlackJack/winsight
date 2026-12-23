@@ -18,6 +18,7 @@ using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Mcp.Tools;
 
@@ -44,7 +45,12 @@ public static class ApplicationProfileTool
                 .Select(step => step with { Expect = VerifiedStepRecorder.WithExplicitLocator(step.Expect, step.Target, step.WindowTitle) })
                 .ToArray();
             ApplicationProfile profile = new(name, path, version, hash, stored);
-            if (!dryRun && !ToolAccessPolicy.IsDryRunEnabled) profiles.Save(profile);
+            if (!dryRun && !ToolAccessPolicy.IsDryRunEnabled)
+            {
+                // A later run trusts this file, so nothing is written while the person has stopped Winsight.
+                if (UserActivityPolicy.EvaluateStop() is { } stopped) return VerifiedSceneTool.Serialize(UserActivityRefusals.ToResult(stopped));
+                profiles.Save(profile);
+            }
             return VerifiedSceneTool.Serialize(OperationResult.OkWith(new { dryRun = dryRun || ToolAccessPolicy.IsDryRunEnabled, profile, validated = false, skippedSteps = skipped }));
         });
 
