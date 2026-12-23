@@ -266,12 +266,12 @@ public static class VerifiedSceneTool
             {
                 if (node.Source is "vision" or "ocr")
                 {
-                    return ResultWithHint(store.Services.Memory, "blocked", false, false,
+                    return BackgroundRefused(store.Services.Memory,
                         "backgroundOnly does not permit vision or OCR pointer actions (they require foreground desktop input).");
                 }
                 if (request.Action is "focus" or "key_chord" or "right_click" or "double_click" or "drag_to")
                 {
-                    return ResultWithHint(store.Services.Memory, "blocked", false, false,
+                    return BackgroundRefused(store.Services.Memory,
                         $"backgroundOnly does not permit '{request.Action}' because it requires foreground focus or pointer input.");
                 }
             }
@@ -309,20 +309,21 @@ public static class VerifiedSceneTool
                 : store.Services.Driver.Act(node, request, additional, BeforeDispatch);
             if (!operation.Success)
             {
+                string? code = BatchJournal.CodeOf(operation.Data, null);
+                bool background = !dispatched && code == ActionInvoker.BackgroundUnsupportedCode;
                 object? recovery = null;
-                if (!dispatched && request.Recover && node.Source == "uia") recovery = SceneCompactWriter.Shape(Capture(store, entry.ProcessId, entry.EffectiveFilter));
+                if (!dispatched && !background && request.Recover && node.Source == "uia") recovery = SceneCompactWriter.Shape(Capture(store, entry.ProcessId, entry.EffectiveFilter));
                 string failStatus = dispatched ? "dispatched_unconfirmed" : "stale";
                 string failMessage = operation.Error ?? "Action failed.";
-                bool disabled = !dispatched && BatchJournal.CodeOf(operation.Data, null) == UiaSceneDriver.TargetDisabledCode;
+                bool disabled = !dispatched && code == UiaSceneDriver.TargetDisabledCode;
                 // A cancelled drag carries why it was cancelled and whether it may be retried.
-                bool coded = BatchJournal.CodeOf(operation.Data, null) is
-                    UserActivityPolicy.StoppedByUserCode or WindowGeometry.PointOccludedCode;
+                bool coded = code is UserActivityPolicy.StoppedByUserCode or WindowGeometry.PointOccludedCode;
                 return Serialize(new VerifiedActionResult(failStatus, dispatched, false,
                     failMessage, entry.Id, Recovery: recovery,
-                    Hint: disabled
-                        ? BuildDisabledHint(failMessage, store.Services.Memory)
+                    Hint: disabled ? BuildDisabledHint(failMessage, store.Services.Memory)
+                        : background ? BuildBackgroundHint(failMessage, store.Services.Memory)
                         : AgentFailure.BuildHint("act_verified", failStatus, failMessage, store.Services.Memory),
-                    Data: disabled || coded ? operation.Data : null));
+                    Data: disabled || background || coded ? operation.Data : null));
             }
             return await afterDispatch.VerifyAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -353,6 +354,20 @@ public static class VerifiedSceneTool
         guidance = "The target is disabled and nothing was sent. Wait for it to be enabled with wait_for_element, then call observe_scene.",
         loopWarning = memory.RecordFailure("act_verified", UiaSceneDriver.TargetDisabledCode, message, "wait_for_element"),
     };
+
+    private static object BuildBackgroundHint(string message, SessionMemory memory) => new
+    {
+        code = ActionInvoker.BackgroundUnsupportedCode,
+        suggestedTool = "act_verified",
+        guidance = "No UI Automation pattern can do this action in the background and nothing was sent. " +
+            "Do not retry with backgroundOnly=true; call act_verified without it if the focus may move.",
+        loopWarning = memory.RecordFailure("act_verified", ActionInvoker.BackgroundUnsupportedCode, message, "act_verified"),
+    };
+
+    private static string BackgroundRefused(SessionMemory memory, string message)
+        => Serialize(new VerifiedActionResult("blocked", false, false, message,
+            Hint: BuildBackgroundHint(message, memory),
+            Data: new { code = ActionInvoker.BackgroundUnsupportedCode, retryable = false }));
 
     public static string? Validate(SceneAction request)
     {

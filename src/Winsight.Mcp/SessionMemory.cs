@@ -14,6 +14,7 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
+using Winsight.Core.Modules.UiAutomation;
 using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Models;
 using Winsight.Mcp.Tools;
@@ -285,6 +286,8 @@ public sealed class SessionMemory
     {
         ToolAccessPolicy.PolicyDeniedCode or ToolAccessPolicy.OwnHostProtectedCode or UserActivityPolicy.StoppedByUserCode
             => "The owner set this limit: stop and tell the user, do not try another tool.",
+        ActionInvoker.BackgroundUnsupportedCode
+            => "Nothing can do this action in the background: do not retry with backgroundOnly=true.",
         "stale" => "Target changed repeatedly; call capture_scene to inspect visual layout or broaden the postcondition (any_change / visual_change).",
         "dispatched_unconfirmed" => "Action dispatched without confirming expected state twice; call observe_scene or capture_scene to inspect actual UI state before acting again.",
         "user_active" => "Human input interrupted repeatedly; call wait_for_user_idle before retrying.",

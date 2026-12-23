@@ -345,7 +345,7 @@ public sealed class UiaSceneDriver : ISceneDriver
     {
         if (action.BackgroundOnly && !BackgroundActions.Contains(action.Action))
         {
-            return OperationResult.Failure($"backgroundOnly: '{action.Action}' requires foreground focus or pointer input.");
+            return BackgroundRefusal($"backgroundOnly: '{action.Action}' requires foreground focus or pointer input.");
         }
         using DesktopInputLease lease = action.BackgroundOnly
             ? DesktopInputLease.AcquireWithoutInput()
@@ -369,11 +369,11 @@ public sealed class UiaSceneDriver : ISceneDriver
         ITogglePattern? toggle = action.Action == "activate" && invoke is null ? element.Patterns.Toggle.PatternOrDefault : null;
         if (action.BackgroundOnly && action.Action == "activate" && invoke is null && toggle is null)
         {
-            return OperationResult.Failure("backgroundOnly: target does not support UIA Invoke or Toggle pattern (would require pointer click).");
+            return BackgroundRefusal("backgroundOnly: target does not support UIA Invoke or Toggle pattern (would require pointer click).");
         }
         if (action.BackgroundOnly && action.Action == "select_item" && ActionInvoker.ClosesByClick(element))
         {
-            return OperationResult.Failure("backgroundOnly: this drop-down list closes with a pointer click.");
+            return BackgroundRefusal("backgroundOnly: this drop-down list closes with a pointer click.");
         }
         if (action.Action is "drag_to" or "right_click" or "double_click")
         {
@@ -495,6 +495,10 @@ public sealed class UiaSceneDriver : ISceneDriver
         if (!same) return TargetState.Changed;
         return actual.Enabled ? TargetState.Found : TargetState.Disabled;
     }
+
+    /// <summary>The refusal of a background-only action no UI Automation pattern can do.</summary>
+    internal static OperationResult BackgroundRefusal(string message) => OperationResult.FailureWith(
+        message, new { code = ActionInvoker.BackgroundUnsupportedCode, retryable = false });
 
     internal static OperationResult Refusal(
         TargetState state, string staleMessage, string disabledMessage = TargetDisabledMessage) =>
