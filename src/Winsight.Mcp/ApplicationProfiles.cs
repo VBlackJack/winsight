@@ -15,13 +15,16 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Winsight.Core.Models;
 
 namespace Winsight.Mcp;
 
 public sealed record ProfileStep(ElementLocator Target, string Action, SceneExpectation Expect,
-    string? TextParameter = null, string? ItemName = null, string? WindowTitle = null);
+    string? TextParameter = null, string? ItemName = null, string? WindowTitle = null,
+    // Names the runtime parameter that replaces Expect.Expected, so that a typed text is never stored.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExpectedParameter = null);
 public sealed record ApplicationProfile(string Name, string Executable, string Version, string Sha256,
     IReadOnlyList<ProfileStep> Steps, int SchemaVersion = 1);
 public sealed record ApplicationProfileSummary(string Name, string Executable, string Version, string Sha256, int StepCount);

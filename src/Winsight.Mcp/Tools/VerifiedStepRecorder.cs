@@ -1,0 +1,76 @@
+// Copyright 2026 Julien Bombled
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using Winsight.Core.Models;
+
+namespace Winsight.Mcp.Tools;
+
+/// <summary>A verified step left out of the history, by its position among the verified steps.</summary>
+internal sealed record SkippedStep(int Index, string Reason);
+
+/// <summary>
+/// Keeps verified steps for save_verified_history_as_profile. A saved profile is
+/// a file, so no typed text may be part of a kept step.
+/// </summary>
+internal static class VerifiedStepRecorder
+{
+    public const string ContainsTypedTextReason = "expected_contains_typed_text";
+
+    // A shorter typed text inside a label is a coincidence; equal to it, it is not.
+    private const int MinimumTracedLength = 4;
+
+    public static void Record(SessionMemory memory, SceneStore.Entry entry, SceneElement node, SceneAction request)
+    {
+        if (node.Source != "uia") return;
+        if (request.Expect.Kind is ExpectationKinds.AnyChange or ExpectationKinds.VisualChange) return;
+        if (string.IsNullOrEmpty(node.Locator.AutomationId) && string.IsNullOrEmpty(node.Locator.Name)) return;
+        if (request.Action is not ("activate" or "set_value" or "select" or "select_item" or "expand" or "collapse" or "scroll_into_view" or "focus" or "right_click" or "double_click")) return;
+
+        int ordinal = memory.NextVerifiedStepOrdinal(entry.ProcessId);
+        SceneExpectation expect = WithExplicitLocator(request.Expect, node.Locator);
+        string? textParameter = request.Action == "set_value" ? $"text_{ordinal}" : null;
+        string? expectedParameter = null;
+        if (textParameter is not null && string.Equals(expect.Expected, request.Text, StringComparison.Ordinal))
+        {
+            expect = expect with { Expected = null };
+            expectedParameter = textParameter;
+        }
+
+        IReadOnlyList<string> typed = memory.GetTypedTexts(entry.ProcessId);
+        bool expectedCarries = expect.Expected is { } expected && typed.Any(t => expected.Contains(t, StringComparison.Ordinal));
+        if (expectedCarries ||
+            Carries(typed, expect.Locator?.Name, expect.WindowTitle, node.Locator.Name, request.ItemName))
+        {
+            memory.SkipVerifiedStep(entry.ProcessId, new SkippedStep(ordinal - 1, ContainsTypedTextReason));
+            return;
+        }
+
+        // The title only narrows the search, so it is dropped instead of the step.
+        string? title = Carries(typed, entry.Title) ? null : entry.Title;
+        memory.RecordVerifiedStep(entry.ProcessId, new ProfileStep(
+            node.Locator, request.Action, expect, TextParameter: textParameter, ItemName: request.ItemName,
+            WindowTitle: title, ExpectedParameter: expectedParameter));
+    }
+
+    /// <summary>A stored expectation names its element, so that it can be found again in another run.</summary>
+    public static SceneExpectation WithExplicitLocator(SceneExpectation expect, ElementLocator target) =>
+        expect.Locator is null && expect.CssSelector is null && ExpectationKinds.MayOmitLocator(expect.Kind)
+            ? expect with { Locator = target }
+            : expect;
+
+    private static bool Carries(IReadOnlyList<string> typed, params string?[] fields) =>
+        fields.Any(field => field is not null && typed.Any(text =>
+            string.Equals(field, text, StringComparison.Ordinal) ||
+            (text.Length >= MinimumTracedLength && field.Contains(text, StringComparison.Ordinal))));
+}

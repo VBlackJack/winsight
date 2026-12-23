@@ -188,7 +188,7 @@ public static class VerifiedSceneTool
     }
 
     [McpServerTool(Name = "act_verified", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Act once on an observe_scene reference and verify an explicit postcondition. Required expect.kind: strict (exists, absent, value, name, selected, toggle, focused, visible, selected_item, window_open, window_closed, managed) or exploratory (value_contains, name_contains, any_change, visual_change). Element conditions require an exact locator; window conditions require windowTitle; managed requires typeName/fieldName; any_change/visual_change require no locator. Expected is an exact or substring match (booleans lowercase). Timeout 1..10000ms. Set observeAfter=true to receive nextObservation and structural diff in the same call on verified. backgroundOnly=true allows only UIA pattern actions (no focus, mouse or keyboard) and runs while a person is active. Status verified means the predicate was observed; dispatched_unconfirmed must NEVER trigger a blind retry. Stale returns a fresh observation without acting. Actions: activate,set_value,select,select_many,select_item,expand,collapse,scroll_into_view,scroll (text up/down),focus,key_chord,right_click,double_click,drag_to. Dry run does not dispatch or consume references.")]
+    [Description("Act once on an observe_scene reference and verify an explicit postcondition. Required expect.kind: strict (exists, absent, value, name, selected, toggle, focused, visible, selected_item, window_open, window_closed, managed) or exploratory (value_contains, name_contains, any_change, visual_change). Element conditions take an exact locator; window conditions require windowTitle; managed requires typeName/fieldName; any_change/visual_change require no locator. Omit the locator of value, name, value_contains, name_contains, selected, toggle, focused or visible to check the acted UIA element. toggle expects on, off or indeterminate. Expected is an exact or substring match (booleans lowercase). Timeout 1..10000ms. Set observeAfter=true to receive nextObservation and structural diff in the same call on verified. backgroundOnly=true allows only UIA pattern actions (no focus, mouse or keyboard) and runs while a person is active. Status verified means the predicate was observed; dispatched_unconfirmed must NEVER trigger a blind retry. Stale returns a fresh observation without acting. Actions: activate,set_value,select,select_many,select_item,expand,collapse,scroll_into_view,scroll (text up/down),focus,key_chord,right_click,double_click,drag_to. Dry run does not dispatch or consume references.")]
     public static Task<string> Act(SceneStore store, SceneAction request, CancellationToken cancellationToken = default)
         => ToolSafety.SafeInvokeAsync(() => Execute(store, request, cancellationToken), cancellationToken: cancellationToken);
 
@@ -196,6 +196,9 @@ public static class VerifiedSceneTool
     {
         bool dispatched = false;
         SceneStore.Entry? entry = null;
+        Process? process = null;
+        CapturedFrame? beforeVisual = null;
+        VerifiedDispatch? verification = null;
         try
         {
             string? invalid = Validate(request);
@@ -208,7 +211,7 @@ public static class VerifiedSceneTool
                     ? Result("blocked", false, false, error)
                     : Refusal(store.Services.Memory, AgentFailure.TargetRefused(error));
             }
-            using Process process = Process.GetProcessById(entry.ProcessId);
+            process = Process.GetProcessById(entry.ProcessId);
             if (process.StartTime.ToUniversalTime().Ticks != entry.ProcessStart) return Result("stale", false, false, "Process was replaced.");
             SceneElement? node = entry.Capture.Elements.SingleOrDefault(n => n.Ref == request.Target);
             if (node is null) return Result("blocked", false, false, "Unknown target reference.");
@@ -221,6 +224,11 @@ public static class VerifiedSceneTool
             }
             if (!node.Actions.Contains(request.Action, StringComparer.Ordinal)) return Result("blocked", false, false, "Action unavailable for target.");
             if ((node.Source == "dom") != (request.Expect.CssSelector is not null)) return Result("blocked", false, false, "DOM actions require a CSS expectation; UIA actions require a native expectation.");
+            if (node.Source != "uia" && request.Expect.CssSelector is null && request.Expect.Locator is null &&
+                ExpectationKinds.MayOmitLocator(request.Expect.Kind))
+            {
+                return Result("blocked", false, false, ExpectationKinds.LocatorRequiredMessage);
+            }
             if (request.BackgroundOnly)
             {
                 if (node.Source is "vision" or "ocr")
@@ -234,6 +242,8 @@ public static class VerifiedSceneTool
                         $"backgroundOnly does not permit '{request.Action}' because it requires foreground focus or pointer input.");
                 }
             }
+            // Refused before the dry run, and without consuming the observation.
+            if (WindowExpectation.Refusal(entry.Capture, request.Expect) is { } unobserved) return Refusal(store.Services.Memory, unobserved);
             if (request.DryRun || ToolAccessPolicy.IsDryRunEnabled) return Result("preview", false, false, "Validated request; no input dispatched. Live state is revalidated on execution.");
             if (node.Source != "dom" && ProcessIntegrity.CheckTarget(entry.ProcessId) is { IsUipiBlocked: true } integrity)
             {
@@ -243,15 +253,19 @@ public static class VerifiedSceneTool
             if (!request.BackgroundOnly && store.Services.EvaluateYield() is { } userActive) return Refusal(store.Services.Memory, UserActivityRefusals.ToResult(userActive));
             cancellationToken.ThrowIfCancellationRequested();
 
-            using CapturedFrame? beforeVisual = request.Expect.Kind == "visual_change" && node.Source != "dom"
+            beforeVisual = request.Expect.Kind == "visual_change" && node.Source != "dom"
                 ? store.Services.Capture.CaptureFrame(entry.ProcessId, request.Expect.WindowTitle ?? entry.Title)
                 : null;
+            ProcessExitProbe.Hold(process);
+            VerifiedDispatch afterDispatch = new(store, entry, process, node, request, beforeVisual);
 
             void BeforeDispatch()
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!store.Consume(entry.Id)) throw new InvalidOperationException("Observation already consumed or expired.");
                 dispatched = true;
+                verification = afterDispatch;
+                if (request.Action == "set_value") store.Services.Memory.RememberTypedText(entry.ProcessId, request.Text!);
             }
             OperationResult operation = node.Source == "dom"
                 ? await DomSceneTool.DispatchAsync(store.Services.WebView2, entry, node, request, BeforeDispatch, cancellationToken).ConfigureAwait(false)
@@ -264,57 +278,39 @@ public static class VerifiedSceneTool
                 if (!dispatched && request.Recover && node.Source == "uia") recovery = Capture(store, entry.ProcessId, entry.EffectiveFilter);
                 string failStatus = dispatched ? "dispatched_unconfirmed" : "stale";
                 string failMessage = operation.Error ?? "Action failed.";
+                bool disabled = !dispatched && BatchJournal.CodeOf(operation.Data, null) == UiaSceneDriver.TargetDisabledCode;
                 return Serialize(new VerifiedActionResult(failStatus, dispatched, false,
                     failMessage, entry.Id, Recovery: recovery,
-                    Hint: AgentFailure.BuildHint("act_verified", failStatus, failMessage, store.Services.Memory)));
+                    Hint: disabled
+                        ? BuildDisabledHint(failMessage, store.Services.Memory)
+                        : AgentFailure.BuildHint("act_verified", failStatus, failMessage, store.Services.Memory),
+                    Data: disabled ? operation.Data : null));
             }
-            Stopwatch timer = Stopwatch.StartNew();
-            object? evidence = null;
-            do
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (process.HasExited || process.StartTime.ToUniversalTime().Ticks != entry.ProcessStart) break;
-                (bool passed, object? observed, object? verifiedHint) = node.Source == "dom"
-                    ? WrapCheck(await DomSceneTool.Check(entry, request.Expect, cancellationToken).ConfigureAwait(false))
-                    : CheckWithHint(store.Services, entry, request.Expect, beforeVisual, node, request.Action);
-                evidence = observed;
-                if (passed)
-                {
-                    TryRecordVerifiedStep(store.Services.Memory, entry, node, request);
-                    object? nextObservation = null;
-                    object? diff = null;
-                    if (request.ObserveAfter && node.Source != "dom" && !process.HasExited)
-                    {
-                        SceneStore.Entry fresh = Capture(store, entry.ProcessId, entry.EffectiveFilter);
-                        nextObservation = fresh;
-                        diff = ComputeDiff(entry.Capture, fresh.Capture);
-                    }
-                    return Serialize(new VerifiedActionResult(
-                        "verified", true, true, "Expected state observed after dispatch.",
-                        entry.Id, evidence, NextObservation: nextObservation, Diff: diff, Hint: verifiedHint));
-                }
-                await Task.Delay(Math.Min(100, request.TimeoutMs), cancellationToken).ConfigureAwait(false);
-            } while (timer.ElapsedMilliseconds < request.TimeoutMs);
-            if (IsMenuItemActivation(node, request.Action))
-            {
-                const string menuUnconfirmedMessage =
-                    "MenuItem activation produced no new window, popup menu, or expanded state within the timeout. " +
-                    "Win32 custom menubars (such as wui.unibar) often ignore UIA Invoke; retry with click_point on the element bounds.";
-                return Serialize(new VerifiedActionResult("dispatched_unconfirmed", true, false,
-                    menuUnconfirmedMessage, entry.Id, evidence,
-                    Hint: BuildMenuItemUnconfirmedHint(node, store.Services.Memory)));
-            }
-            const string unconfirmedMessage = "Postcondition not established. Observe current state before deciding another action; do not repeat blindly.";
-            return Serialize(new VerifiedActionResult("dispatched_unconfirmed", true, false,
-                unconfirmedMessage, entry.Id, evidence,
-                Hint: AgentFailure.BuildHint("act_verified", "dispatched_unconfirmed", unconfirmedMessage, store.Services.Memory)));
+            return await afterDispatch.VerifyAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (verification is not null && ex is not OperationCanceledException)
+        {
+            return await verification.AfterExceptionAsync(ex, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             return Result(dispatched ? "dispatched_unconfirmed" : "blocked", dispatched, false,
                 ex is OperationCanceledException ? "Cancelled; dispatch status is preserved." : ex.Message);
         }
+        finally
+        {
+            beforeVisual?.Dispose();
+            process?.Dispose();
+        }
     }
+
+    private static object BuildDisabledHint(string message, SessionMemory memory) => new
+    {
+        code = UiaSceneDriver.TargetDisabledCode,
+        suggestedTool = "wait_for_element",
+        guidance = "The target is disabled and nothing was sent. Wait for it to be enabled with wait_for_element, then call observe_scene.",
+        loopWarning = memory.RecordFailure("act_verified", UiaSceneDriver.TargetDisabledCode, message, "wait_for_element"),
+    };
 
     public static string? Validate(SceneAction request)
     {
@@ -335,19 +331,24 @@ public static class VerifiedSceneTool
             if (expect.Kind is not ("exists" or "absent" or "value" or "name" or "focused" or "selected")) return "Unsupported DOM expectation.";
             return expect.Kind is not ("exists" or "absent") && expect.Expected is null ? "DOM condition requires expected." : null;
         }
+        if (!ExpectationKinds.IsKnown(expect.Kind)) return ExpectationKinds.UnknownKindMessage;
         if (expect.Kind is "window_open" or "window_closed") return string.IsNullOrWhiteSpace(expect.WindowTitle) ? "Window condition requires windowTitle." : null;
         if (expect.Kind == "managed") return string.IsNullOrWhiteSpace(expect.TypeName) || string.IsNullOrWhiteSpace(expect.FieldName) || expect.Expected is null ? "Managed condition requires typeName, fieldName and expected." : null;
         if (expect.Kind is "any_change" or "visual_change") return null;
-        if (expect.Kind is not ("exists" or "absent" or "value" or "name" or "value_contains" or "name_contains" or "selected" or "toggle" or "focused" or "visible" or "selected_item")) return "Unknown expectation kind.";
-        if (expect.Locator is null || (string.IsNullOrEmpty(expect.Locator.AutomationId) && string.IsNullOrEmpty(expect.Locator.Name))) return "Exact AutomationId or Name locator is required.";
-        if (expect.Locator.Index is not null || expect.Locator.NameContains is not null || expect.Locator.DescendantText is not null || expect.Locator.ClassName is not null) return "Verified conditions support only exact AutomationId, Name and ControlType.";
+        if (expect.Locator is null)
+        {
+            if (!ExpectationKinds.MayOmitLocator(expect.Kind)) return ExpectationKinds.LocatorRequiredMessage;
+        }
+        else
+        {
+            if (string.IsNullOrEmpty(expect.Locator.AutomationId) && string.IsNullOrEmpty(expect.Locator.Name)) return ExpectationKinds.LocatorRequiredMessage;
+            if (expect.Locator.Index is not null || expect.Locator.NameContains is not null || expect.Locator.DescendantText is not null || expect.Locator.ClassName is not null) return "Verified conditions support only exact AutomationId, Name and ControlType.";
+        }
         if (expect.Kind is not ("exists" or "absent") && expect.Expected is null) return "Expectation requires expected.";
+        if (expect.Kind == ExpectationKinds.Toggle && !ExpectationKinds.TryParseToggle(expect.Expected, out _)) return ExpectationKinds.ToggleRefusedMessage;
         if (expect.Kind is "selected" or "focused" or "visible" && expect.Expected is not ("true" or "false")) return "Boolean expectation must be true or false.";
         return null;
     }
-
-    private static (bool Passed, object? Evidence, object? Hint) WrapCheck((bool Passed, object? Evidence) result) =>
-        (result.Passed, result.Evidence, null);
 
     internal static (bool Passed, object? Evidence, object? Hint) CheckWithHint(
         SceneServices services,
@@ -529,9 +530,11 @@ public static class VerifiedSceneTool
         }
         if (expect.Kind is "window_open" or "window_closed")
         {
-            IReadOnlyList<WindowDescriptor> windows = services.Windows.List(pid);
-            bool found = windows.Any(w => string.Equals(w.Title, expect.WindowTitle, StringComparison.Ordinal));
-            return (expect.Kind == "window_open" ? found : !found, windows);
+            IReadOnlyList<WindowDescriptor> windows = services.ListWindows(pid);
+            bool passed = expect.Kind == "window_open"
+                ? windows.Any(w => string.Equals(w.Title, expect.WindowTitle, StringComparison.Ordinal))
+                : WindowExpectation.IsClosed(entry.Capture, expect.WindowTitle, windows);
+            return (passed, windows);
         }
         if (expect.Kind == "managed")
         {
@@ -540,35 +543,7 @@ public static class VerifiedSceneTool
                 : Convert.ToString(managed.Data, System.Globalization.CultureInfo.InvariantCulture);
             return (managed.Success && observed == expect.Expected, managed);
         }
-        if (expect.Kind == "absent")
-        {
-            SceneCapture scene = services.Driver.Capture(pid, expect.WindowTitle, 1000);
-            bool found = scene.Elements.Any(e => Matches(e, expect.Locator!));
-            return (!scene.Truncated && scene.Windows.Count > 0 && !found, new { scene.Truncated, found });
-        }
-        OperationResult read = services.ElementState.Read(pid, expect.Locator!, expect.WindowTitle);
-        if (!read.Success || read.Data is not ElementState state) return (false, read);
-        if (expect.Kind == "value_contains")
-        {
-            return (state.Value?.Contains(expect.Expected!, StringComparison.Ordinal) == true, state);
-        }
-        if (expect.Kind == "name_contains")
-        {
-            return (state.Name.Contains(expect.Expected!, StringComparison.Ordinal), state);
-        }
-        string? value = expect.Kind switch
-        {
-            "exists" => "true",
-            "value" => state.Value,
-            "name" => state.Name,
-            "selected" => state.IsSelected?.ToString().ToLowerInvariant(),
-            "toggle" => state.ToggleState,
-            "focused" => state.HasKeyboardFocus.ToString().ToLowerInvariant(),
-            "visible" => state.IsVisible.ToString().ToLowerInvariant(),
-            "selected_item" => state.SelectedItem,
-            _ => null,
-        };
-        return (expect.Kind == "exists" || value == expect.Expected, state);
+        return ElementExpectation.Check(services, pid, expect, targetNode);
     }
 
     internal static bool IsMenuItemActivation(SceneElement? node, string? action) =>
@@ -732,19 +707,6 @@ public static class VerifiedSceneTool
             _ => ClickStyle.Primary,
         };
         return services.Invoker.ClickPoint(entry.ProcessId, centerX, centerY, style, windowRelative: false, expectedWindow: node.Window);
-    }
-
-    private static void TryRecordVerifiedStep(SessionMemory memory, SceneStore.Entry entry, SceneElement node, SceneAction request)
-    {
-        if (node.Source != "uia") return;
-        if (request.Expect.Kind is "any_change" or "visual_change") return;
-        if (string.IsNullOrEmpty(node.Locator.AutomationId) && string.IsNullOrEmpty(node.Locator.Name)) return;
-        if (request.Action is not ("activate" or "set_value" or "select" or "select_item" or "expand" or "collapse" or "scroll_into_view" or "focus" or "right_click" or "double_click")) return;
-
-        int nextIndex = memory.GetVerifiedSteps(entry.ProcessId).Count + 1;
-        string? textParam = request.Action == "set_value" ? $"text_{nextIndex}" : null;
-        ProfileStep step = new(node.Locator, request.Action, request.Expect, TextParameter: textParam, ItemName: request.ItemName, WindowTitle: entry.Title);
-        memory.RecordVerifiedStep(entry.ProcessId, step);
     }
 
     private static string ResultWithHint(SessionMemory memory, string status, bool dispatched, bool verified, string message)
