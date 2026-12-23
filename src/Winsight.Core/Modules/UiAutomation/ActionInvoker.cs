@@ -113,7 +113,8 @@ public sealed partial class ActionInvoker
         string text,
         string? windowTitle = null,
         bool focusWindow = false,
-        bool allowWebView2Input = false)
+        bool allowWebView2Input = false,
+        RaisedWindowCheck? raisedCheck = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         if (CheckInputIntegrity(processId, out IntegrityComparison integrity) is { } blocked)
@@ -137,16 +138,11 @@ public sealed partial class ActionInvoker
                 return OperationResult.Failure(WebView2InputRefusal("The located element", evidence));
             }
             ScrollIntoViewIfOffscreen(element);
-            if (focusWindow)
+            if (focusWindow &&
+                BringForward(search.Match!.WindowHandle, search.Match.Candidate.WindowTitle, processId, raisedCheck)
+                    is { } notRaised)
             {
-                WindowFocusResult focus = WindowFocus.FocusWindow(
-                    search.Match!.WindowHandle,
-                    search.Match.Candidate.WindowTitle,
-                    processId);
-                if (!focus.Success)
-                {
-                    return focus.ToOperationResult();
-                }
+                return notRaised;
             }
 
             FlaUI.Core.Patterns.IValuePattern? valuePattern = element.Patterns.Value.PatternOrDefault;
@@ -204,6 +200,16 @@ public sealed partial class ActionInvoker
                 ? OperationResult.Ok()
                 : OperationResult.OkWith(new { warning = foregroundWarning });
         }
+    }
+
+    /// <summary>Raise a window for input: why nothing may be sent to it, or null.</summary>
+    internal OperationResult? BringForward(
+        IntPtr window, string title, int processId, RaisedWindowCheck? raisedCheck)
+    {
+        WindowFocusResult focus = FocusHandle(window, title, processId);
+        return focus.Success
+            ? raisedCheck?.Invoke(processId, focus.WindowHandle.ToInt64())
+            : focus.ToOperationResult();
     }
 
     /// <summary>

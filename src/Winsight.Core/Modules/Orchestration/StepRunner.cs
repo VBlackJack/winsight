@@ -422,7 +422,7 @@ public sealed class StepRunner
             "click_point" => ClickPoint(step, pid, captured, context.Raised),
             "scroll_point" => ScrollPoint(step, pid, captured, context.Raised),
             "hover_point" => HoverPoint(step, pid, context, captured),
-            "type" => Type(step, pid),
+            "type" => Type(step, pid, context.Raised),
             "type_keys" => TypeKeys(step, pid, context.Raised),
             "key_chord" => KeyChord(step, pid, context.Raised),
             "select" => Select(step, pid),
@@ -644,16 +644,18 @@ public sealed class StepRunner
             step.AllowOutOfWindow ?? false,
             expectedWindow: captured,
             focusWindow: step.FocusWindow ?? false,
-            settleMs: step.SettleMs);
+            settleMs: step.SettleMs,
+            raisedCheck: raised);
     }
 
-    private OperationResult Type(BatchStep step, int processId)
+    private OperationResult Type(BatchStep step, int processId, RaisedWindowCheck? raised)
     {
         if (step.Text is null)
         {
             return OperationResult.Failure("type step requires text.");
         }
-        return _invoker.Type(processId, Locator(step), step.Text, step.WindowTitle, step.FocusWindow ?? false);
+        return _invoker.Type(
+            processId, Locator(step), step.Text, step.WindowTitle, step.FocusWindow ?? false, raisedCheck: raised);
     }
 
     private OperationResult KeyChord(BatchStep step, int processId, RaisedWindowCheck? raised)

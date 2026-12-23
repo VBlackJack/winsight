@@ -510,7 +510,9 @@ public static class InvokeActionTool
             memory?.RememberTypedText(pid, text);
             OperationResult result = backgroundOnly
                 ? invoker.TypeInBackground(pid, locator, text, windowTitle)
-                : invoker.Type(pid, locator, text, windowTitle, focusWindow, allowWebView2Input);
+                : invoker.Type(
+                    pid, locator, text, windowTitle, focusWindow, allowWebView2Input,
+                    ToolAccessPolicy.RaisedWindowRefusal);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
     }
