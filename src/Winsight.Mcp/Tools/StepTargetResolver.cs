@@ -49,6 +49,6 @@ internal sealed record StepResolution(SceneStore.Entry Scene, IReadOnlyList<Scen
         using Process process = Process.GetProcessById(processId);
         long started = process.StartTime.ToUniversalTime().Ticks;
         SceneCapture matching = store.Services.Driver.CaptureMatching(processId, windowTitle, target);
-        return new StepResolution(store.Add(processId, started, windowTitle, matching), matching.Elements);
+        return new StepResolution(store.Add(processId, started, windowTitle, matching, latest: false), matching.Elements);
     }
 }

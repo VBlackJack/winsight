@@ -52,7 +52,7 @@ public sealed class SceneStore
     public Entry Add(int pid, long processStart, string? title, SceneCapture capture,
         int? cdpPort = null, string? cdpTarget = null,
         SceneCaptureFilter? filter = null, IReadOnlySet<string>? unfilteredElementKeys = null,
-        SceneCapture? looseBaseline = null)
+        SceneCapture? looseBaseline = null, bool latest = true)
     {
         lock (_gate)
         {
@@ -71,7 +71,8 @@ public sealed class SceneStore
                 unfilteredElementKeys,
                 looseBaseline);
             _entries.Add(entry.Id, entry);
-            _latest = entry;
+            // A partial scene is not the latest observation, and the one before it is out of date.
+            _latest = latest ? entry : null;
             return entry;
         }
     }
