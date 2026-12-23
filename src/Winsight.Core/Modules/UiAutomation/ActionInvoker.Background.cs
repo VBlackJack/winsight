@@ -100,7 +100,7 @@ public sealed partial class ActionInvoker
                 $"Selection of the item {matcher.Description} failed in {controlType}",
                 () => ScrollIntoViewIfOffscreen(container),
                 () => SelectIn(
-                    container, matcher, static _ => { }, () => new WindowReadGuard(window, processId)));
+                    container, matcher, static _ => { }, () => SelectionGuard(window, processId)));
         });
     }
 

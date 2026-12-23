@@ -468,7 +468,7 @@ public sealed class UiaSceneDriver : ISceneDriver
             case "select_item":
                 return ActionInvoker.SelectPinnedItem(
                     element, action.ItemName!, focus,
-                    () => new WindowReadGuard(new IntPtr(node.Window.Handle), node.Window.ProcessId));
+                    () => ActionInvoker.SelectionGuard(new IntPtr(node.Window.Handle), node.Window.ProcessId));
             case "expand": focus(element); element.Patterns.ExpandCollapse.Pattern.Expand(); break;
             case "collapse": focus(element); element.Patterns.ExpandCollapse.Pattern.Collapse(); break;
             case "scroll_into_view": element.Patterns.ScrollItem.Pattern.ScrollIntoView(); break;

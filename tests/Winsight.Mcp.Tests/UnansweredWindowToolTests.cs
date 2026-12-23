@@ -186,6 +186,18 @@ public sealed class UnansweredWindowToolTests : IDisposable
     }
 
     [Fact]
+    public async Task No_further_first_picture_is_taken_once_a_silence_has_used_up_the_time()
+    {
+        _onProbe = () => Thread.Sleep(PastLimitMs);
+
+        await WaitAny(
+            new WaitAnyBranch("visual_change", WindowTitle: "first"),
+            new WaitAnyBranch("visual_change", WindowTitle: "second"));
+
+        _probes.Should().Be(1);
+    }
+
+    [Fact]
     public async Task A_capped_wait_says_that_a_window_did_not_answer()
     {
         _scope.Set(CallCapPolicy.MaxCallVariable, "1000");

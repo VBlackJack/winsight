@@ -97,7 +97,9 @@ internal sealed class WindowReadGuard : IDisposable
     }
 
     /// <summary>One read that lets its own failure out.</summary>
-    public T Read<T>(Func<T> read)
+    public T Read<T>(Func<T> read) => Read(read, out _);
+
+    private T Read<T>(Func<T> read, out bool slow)
     {
         long started = Now;
         T value;
@@ -110,12 +112,21 @@ internal sealed class WindowReadGuard : IDisposable
             After(started, ex);
             throw;
         }
-        After(started);
+        slow = After(started);
         return value;
     }
 
     /// <summary>A read watched by the current guard, when there is one.</summary>
     public static T Watch<T>(Func<T> read) => _current is { } guard ? guard.Read(read) : read();
+
+    /// <summary>A watched list of children, which the health of the guard loses when it is slow and empty.</summary>
+    public static T[] WatchChildren<T>(Func<T[]> read)
+    {
+        if (_current is not { } guard) return read();
+        T[] children = guard.Read(read, out bool slow);
+        if (slow && children.Length == 0) guard.Health?.DropEmptyChildren();
+        return children;
+    }
 
     /// <summary>Runs a call that acts with no guard open, and opens it again after.</summary>
     public static void Suspend(Action act)

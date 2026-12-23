@@ -116,6 +116,11 @@ public static class WaitAnyTool
                 for (int i = 0; i < conditions.Length; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    // Another silent window could cost as much again, past the time the wait was given.
+                    if (silence is not null && stopwatch.ElapsedMilliseconds >= timeoutMs)
+                    {
+                        break;
+                    }
                     if (conditions[i].Kind == "visual_change")
                     {
                         TakeFirstPicture(

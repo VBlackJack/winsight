@@ -83,7 +83,7 @@ public sealed partial class ActionInvoker
             {
                 return SelectIn(
                     container, matcher, UiaClient.FocusBeforePattern,
-                    () => new WindowReadGuard(search.Match!.WindowHandle, processId));
+                    () => SelectionGuard(search.Match!.WindowHandle, processId));
             }
             catch (COMException ex)
             {
@@ -111,7 +111,11 @@ public sealed partial class ActionInvoker
         AutomationElement container, string itemName, Action<AutomationElement> focus, Func<WindowReadGuard> watch) =>
         SelectIn(container, ItemNameMatcher.Exact(itemName), focus, watch);
 
-    private static OperationResult SelectIn(
+    /// <summary>The read guard of an item search, which records what it could not read.</summary>
+    internal static WindowReadGuard SelectionGuard(IntPtr window, int processId, WindowProbes? probes = null) =>
+        new(window, processId, new WalkHealth(), probes);
+
+    internal static OperationResult SelectIn(
         AutomationElement container, ItemNameMatcher matcher, Action<AutomationElement> focus,
         Func<WindowReadGuard> watch) =>
         container.Properties.ControlType.ValueOrDefault.ToString() switch
@@ -135,6 +139,14 @@ public sealed partial class ActionInvoker
             return OperationResult.Failure(ex.Message);
         }
     }
+
+    // Null when the search read everything it met.
+    private static OperationResult? PartlyRead(string itemDescription) =>
+        WindowReadGuard.Current?.Health is { Complete: false }
+            ? OperationResult.Failure(
+                $"A part of the container could not be read in time, so the item {itemDescription} may be there. " +
+                "Try again later.")
+            : null;
 
     // The focus and the pattern call act: no read guard is open around them.
     private static void Act(Action act) => WindowReadGuard.Suspend(act);
@@ -165,7 +177,7 @@ public sealed partial class ActionInvoker
         }
         finally
         {
-            comboBox.Collapse();
+            CollapseBestEffort(comboBox);
         }
     }
 
@@ -191,7 +203,7 @@ public sealed partial class ActionInvoker
             }
             selected = true;
             // Collapse the dropdown so the popup does not linger over the UI.
-            comboBox.Collapse();
+            CollapseBestEffort(comboBox);
             return OperationResult.OkWith(new SelectItemResult(exact));
         }
         finally
@@ -312,7 +324,8 @@ public sealed partial class ActionInvoker
         return KeepScrollUnlessSelected(container, () =>
         {
             HiddenSearch search = FindAmongAllItems(
-                container, "ListBox", exact, displayed, item => item.AsListBoxItem().Text);
+                container, "ListBox", exact, displayed,
+                item => WindowReadGuard.Watch(() => item.AsListBoxItem().Text));
             return search.Item is null ? search.Failure! : Select(search.Item.AsListBoxItem());
         });
 
@@ -340,16 +353,22 @@ public sealed partial class ActionInvoker
         where T : class?
     {
         VirtualizedItems.ScrollPosition? position = VirtualizedItems.ReadScrollPosition(container);
-        var selected = false;
+        var restore = true;
         try
         {
             T result = select();
-            selected = result is OperationResult { Success: true };
+            restore = result is not OperationResult { Success: true };
             return result;
+        }
+        catch (TargetNotRespondingException)
+        {
+            // Scrolling would ask the silent window again, and wait for it.
+            restore = false;
+            throw;
         }
         finally
         {
-            if (!selected) Act(() => VirtualizedItems.RestoreScrollPosition(container, position));
+            if (restore) Act(() => VirtualizedItems.RestoreScrollPosition(container, position));
         }
     }
 
@@ -436,6 +455,7 @@ public sealed partial class ActionInvoker
     }
 
     private static OperationResult NoSelectableDescendant(ItemNameMatcher matcher, string hint = "") =>
+        PartlyRead(matcher.Description) ??
         OperationResult.Failure($"No selectable descendant {matcher.Description} found in the located container.{hint}");
 
     /// <summary>Null when the plain "no selectable descendant" failure says it all.</summary>
@@ -459,13 +479,17 @@ public sealed partial class ActionInvoker
         OperationResult? result = KeepScrollUnlessSelected(container, () => matcher.ExactName is { } exact
             ? SelectHiddenByName(holders, exact, matcher, focus)
             : SelectHiddenByMatch(holders, matcher, focus));
+        if (result is not null)
+        {
+            return result;
+        }
         bool tree = holders.Any(h =>
             SafeUiaProperties.GetControlType(h) is FlaUIControlType.Tree or FlaUIControlType.TreeItem);
-        return result ?? (tree
+        return tree
             ? NoSelectableDescendant(
                 matcher,
                 " Branches that are collapsed or not displayed yet were not searched; expand or scroll to the branch, then retry.")
-            : null);
+            : null;
     }
 
     // Showing the children of a collapsed element would expand it.
@@ -646,7 +670,7 @@ public sealed partial class ActionInvoker
 
         if (!VirtualizedItems.HoldsMoreThan(container, displayed.Length, HiddenItemBudget()))
         {
-            return new HiddenSearch(null, NotAmong(displayed.Select(textOf)));
+            return new HiddenSearch(null, PartlyRead($"named \"{exact}\"") ?? NotAmong(displayed.Select(textOf)));
         }
 
         List<string> names = new();
@@ -704,6 +728,10 @@ public sealed partial class ActionInvoker
         if (outcome is not null)
         {
             return outcome;
+        }
+        if (PartlyRead($"named \"{exact}\"") is { } lost)
+        {
+            return new HiddenSearch(null, lost);
         }
         OperationResult failure = complete
             ? NotAmong(names)
@@ -779,8 +807,10 @@ public sealed partial class ActionInvoker
         List<TItem> matches = items.Where(item => matcher.Matches(nameOf(item))).ToList();
         if (matches.Count == 1)
         {
+            // Read before the selection: a read that fails after it would pass a made selection for a failure.
+            string listed = nameOf(matches[0]);
             // A null result from select means the item was selected under its listed name.
-            return select(matches[0]) ?? OperationResult.OkWith(new SelectItemResult(nameOf(matches[0])));
+            return select(matches[0]) ?? OperationResult.OkWith(new SelectItemResult(listed));
         }
         return matches.Count == 0
             ? OperationResult.Failure(

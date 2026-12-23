@@ -305,7 +305,7 @@ public sealed partial class ActionInvoker
     {
         try
         {
-            return WindowReadGuard.Watch(element.FindAllChildren);
+            return WindowReadGuard.WatchChildren(element.FindAllChildren);
         }
         catch (COMException)
         {
