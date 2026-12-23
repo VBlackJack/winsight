@@ -30,7 +30,7 @@ public static class ApplicationProfileTool
         int? processId = null, bool dryRun = false) => SaveSteps(profiles, target, name, steps, processId, dryRun, skipped: null);
 
     private static string SaveSteps(ApplicationProfiles profiles, SessionTarget target, string name, ProfileStep[] steps,
-        int? processId, bool dryRun, IReadOnlyList<SkippedStep>? skipped) => ToolSafety.SafeInvoke(() =>
+        int? processId, bool dryRun, IReadOnlyList<SkippedStep>? skipped) => ToolSafety.SafeInvoke(toolName: nameof(Save), body: () =>
         {
             if (!target.TryResolve(processId, out int pid, out string error)) return VerifiedSceneTool.Serialize(AgentFailure.TargetRefused(error));
             if (steps is null || steps.Length is < 1 or > 20) return VerifiedSceneTool.Serialize(OperationResult.Failure("Expected 1..20 steps."));
