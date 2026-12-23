@@ -42,24 +42,38 @@ public static class FrameHostProcesses
 
     /// <summary>The processes shown by one frame window.</summary>
     public static IReadOnlyList<int> HostedIn(long frameWindow) =>
-        ChildWindows(new IntPtr(frameWindow))
-            .Where(child => string.Equals(child.ClassName, CoreWindowClass, StringComparison.Ordinal))
-            .Select(child => child.ProcessId)
-            .Distinct()
-            .ToList();
+        HostedIn(new IntPtr(frameWindow), OwnerOf, ChildWindows);
+
+    internal static IReadOnlyList<int> HostedIn(
+        IntPtr frameWindow,
+        Func<IntPtr, int> ownerOf,
+        Func<IntPtr, IEnumerable<FrameWindow>> childWindows) =>
+        Applications(childWindows(frameWindow), ownerOf(frameWindow));
 
     internal static IReadOnlyList<int> Hosted(
         int frameProcessId,
         Func<IEnumerable<FrameWindow>> topLevelWindows,
         Func<IntPtr, IEnumerable<FrameWindow>> childWindows) =>
-        topLevelWindows()
-            .Where(frame => frame.ProcessId == frameProcessId)
-            .SelectMany(frame => childWindows(frame.Handle))
-            .Where(child => child.ProcessId != frameProcessId &&
+        Applications(
+            topLevelWindows()
+                .Where(frame => frame.ProcessId == frameProcessId)
+                .SelectMany(frame => childWindows(frame.Handle)),
+            frameProcessId);
+
+    // The frame host owns core windows of its own: they are no application it shows.
+    private static List<int> Applications(IEnumerable<FrameWindow> children, int hostProcessId) =>
+        children
+            .Where(child => child.ProcessId != hostProcessId &&
                             string.Equals(child.ClassName, CoreWindowClass, StringComparison.Ordinal))
             .Select(child => child.ProcessId)
             .Distinct()
             .ToList();
+
+    private static int OwnerOf(IntPtr window)
+    {
+        _ = GetWindowThreadProcessId(window, out uint processId);
+        return (int)processId;
+    }
 
     private static List<FrameWindow> TopLevelWindows()
     {
