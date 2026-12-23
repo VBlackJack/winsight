@@ -64,7 +64,9 @@ manque à la cible. Avec une liste de refus, une action qui relève une
 application empaquetée réduite redemande la politique une fois la fenêtre à
 l'écran : `policy_denied` ou `frame_content_unknown`, statut `blocked`, rien
 envoyé, pas de reprise. Pour une fenêtre réduite, le message ajoute qu'il avait
-été demandé à la cible de prendre le focus clavier.
+été demandé à la cible de prendre le focus clavier. Avec `backgroundOnly=true`,
+un appel de pattern (`scroll_into_view` excepté) pose aussi la question, sans
+relever la fenêtre ni prendre le focus.
 
 Pour lire une fenêtre entière en une réponse, appeler
 `observe_scene(format="compact")` : les références sont valables dans les deux

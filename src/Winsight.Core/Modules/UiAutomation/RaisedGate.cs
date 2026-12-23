@@ -25,12 +25,16 @@ internal enum WindowApproach
     Focus,
     /// <summary>The pointer is moved on the window.</summary>
     Pointer,
+    /// <summary>
+    /// A pattern call without the focus: it still reaches a minimized window, so the check
+    /// is asked, and nothing is raised for it.
+    /// </summary>
+    InPlace,
 }
 
 /// <summary>
-/// The raised-window check of a scene action. Either approach can bring a minimized
-/// window forward, so the check is asked before the input or the pattern. The focus
-/// is taken ahead of it only to raise a minimized window.
+/// The raised-window check of a scene action, asked before the input or the pattern.
+/// The focus is taken ahead of it only to raise a minimized window.
 /// </summary>
 internal static class RaisedGate
 {
@@ -40,7 +44,7 @@ internal static class RaisedGate
 
     public static WindowApproach ApproachOf(string action, bool backgroundOnly, bool usesPointer)
     {
-        if (backgroundOnly) return WindowApproach.None;
+        if (backgroundOnly) return action == "scroll_into_view" ? WindowApproach.None : WindowApproach.InPlace;
         if (usesPointer) return WindowApproach.Pointer;
         return action == "scroll_into_view" ? WindowApproach.None : WindowApproach.Focus;
     }

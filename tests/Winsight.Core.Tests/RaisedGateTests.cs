@@ -39,7 +39,8 @@ public sealed class RaisedGateTests
     [InlineData("activate", false, true, "Pointer")]
     [InlineData("drag_to", false, true, "Pointer")]
     [InlineData("scroll_into_view", false, false, "None")]
-    [InlineData("activate", true, false, "None")]
+    [InlineData("activate", true, false, "InPlace")]
+    [InlineData("scroll_into_view", true, false, "None")]
     public void An_action_is_checked_when_it_takes_the_focus_or_moves_the_pointer(
         string action, bool backgroundOnly, bool usesPointer, string expected) =>
         RaisedGate.ApproachOf(action, backgroundOnly, usesPointer).ToString().Should().Be(expected);
@@ -107,6 +108,18 @@ public sealed class RaisedGateTests
         Open(Refuse, WindowApproach.None, First);
 
         _calls.Should().Equal("dispatch");
+    }
+
+    [Fact]
+    public void A_refusal_of_a_call_in_place_dispatches_nothing_and_takes_no_focus()
+    {
+        _minimized.Add(First.Handle);
+
+        OperationResult? result = Open(
+            Refuse, RaisedGate.ApproachOf("activate", backgroundOnly: true, usesPointer: false), First);
+
+        result!.Error.Should().Be(Refused);
+        _calls.Should().Equal("check 1");
     }
 
     [Fact]

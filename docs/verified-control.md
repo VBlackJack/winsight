@@ -59,7 +59,9 @@ lacks the pattern. With a deny list set, an action that raises a
 minimized packaged application asks the policy again once the window is shown:
 `policy_denied` or `frame_content_unknown`, status `blocked`, nothing sent, no
 recovery. For a minimized window the message adds that the target had been asked
-to take the keyboard focus.
+to take the keyboard focus. With `backgroundOnly=true`, a pattern call
+(`scroll_into_view` excepted) asks too, without raising the window or taking the
+focus.
 
 To read a whole window in one reply, call `observe_scene(format="compact")`:
 references are valid in both formats. See the
