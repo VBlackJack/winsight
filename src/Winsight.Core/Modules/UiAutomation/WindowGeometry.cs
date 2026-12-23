@@ -34,7 +34,7 @@ public static class WindowGeometry
     private const string ModalDialogAdvice =
         "A dialog of the application is in front: answer or close it first, then retry.";
 
-    internal const string PointOccludedCode = "point_occluded";
+    public const string PointOccludedCode = "point_occluded";
     internal const string PointOutOfBoundsCode = "point_out_of_bounds";
 
     /// <summary>Resolve a window identity, optionally containing a screen-space point.</summary>

@@ -292,12 +292,15 @@ public static class VerifiedSceneTool
                 string failStatus = dispatched ? "dispatched_unconfirmed" : "stale";
                 string failMessage = operation.Error ?? "Action failed.";
                 bool disabled = !dispatched && BatchJournal.CodeOf(operation.Data, null) == UiaSceneDriver.TargetDisabledCode;
+                // A cancelled drag carries why it was cancelled and whether it may be retried.
+                bool coded = BatchJournal.CodeOf(operation.Data, null) is
+                    UserActivityPolicy.StoppedByUserCode or WindowGeometry.PointOccludedCode;
                 return Serialize(new VerifiedActionResult(failStatus, dispatched, false,
                     failMessage, entry.Id, Recovery: recovery,
                     Hint: disabled
                         ? BuildDisabledHint(failMessage, store.Services.Memory)
                         : AgentFailure.BuildHint("act_verified", failStatus, failMessage, store.Services.Memory),
-                    Data: disabled ? operation.Data : null));
+                    Data: disabled || coded ? operation.Data : null));
             }
             return await afterDispatch.VerifyAsync(cancellationToken).ConfigureAwait(false);
         }
