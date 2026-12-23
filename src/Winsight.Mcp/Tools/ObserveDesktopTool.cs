@@ -66,8 +66,9 @@ public static class ObserveDesktopTool
                  "all rectangles are physical pixels of the virtual desktop (coordinateSpace=screen, may be negative). " +
                  "data.windows lists, topmost first, the visible windows that are not tool windows: windowHandle, " +
                  "processId, processName, className, title, state (normal|minimized|maximized), monitor (omitted when " +
-                 "minimized), bounds, foreground and occluded. occluded=true means one window above covers its whole " +
-                 "visible rectangle; a cover made of several windows is not detected. Titles of processes other than " +
+                 "minimized), bounds, foreground and occluded. occluded=true means that on every monitor the window " +
+                 "reaches, one window above covers its whole visible part there; a cover made of several windows " +
+                 "on the same monitor is not detected. Titles of processes other than " +
                  "the session target are withheld (titleWithheld=true) unless includeOtherWindows=true. " +
                  "includeImage=true adds a PNG of one monitor, never written to disk. By default it is composed from " +
                  "the windows: only the session target's are drawn, every other window is a flat gray rectangle, so " +
@@ -93,7 +94,8 @@ public static class ObserveDesktopTool
     {
         DesktopHost host = new(
             Environment.GetEnvironmentVariable(CaptureVariable),
-            UserActivityPolicy.EvaluateSessionLock() is not null,
+            // The lock itself: an input refusal can have other reasons than a locked session.
+            UserActivityMonitor.ReadSessionLocked() == true,
             WarnOnce);
         return Observe(desktop, target, host, monitor, includeImage, includeOtherWindows, scale, captures);
     }
@@ -240,7 +242,7 @@ public static class ObserveDesktopTool
                     monitor = DesktopLayout.MonitorOf(window, monitors),
                     window.Bounds,
                     foreground = window.IsForeground,
-                    occluded = DesktopLayout.IsOccluded(readings, position),
+                    occluded = DesktopLayout.IsOccluded(readings, position, monitors),
                     window.ClassName,
                 };
             })

@@ -69,9 +69,37 @@ public sealed class DesktopLayoutTests
         WindowReading covering = Window(1, new WindowBounds(107, 100, 186, 193));
         WindowReading partly = Window(1, new WindowBounds(107, 100, 100, 193));
 
-        DesktopLayout.IsOccluded([covering, below], 1).Should().BeTrue();
-        DesktopLayout.IsOccluded([partly, below], 1).Should().BeFalse();
-        DesktopLayout.IsOccluded([below, covering], 0).Should().BeFalse();
+        DesktopLayout.IsOccluded([covering, below], 1, [Primary]).Should().BeTrue();
+        DesktopLayout.IsOccluded([partly, below], 1, [Primary]).Should().BeFalse();
+        DesktopLayout.IsOccluded([below, covering], 0, [Primary]).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_part_of_a_window_outside_every_monitor_needs_no_cover()
+    {
+        WindowReading maximized = Window(1, new WindowBounds(0, 0, 1920, 1040));
+        WindowReading overTheEdge = Window(2, new WindowBounds(1700, 200, 600, 400));
+
+        DesktopLayout.IsOccluded([maximized, overTheEdge], 1, [Primary]).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_window_across_two_monitors_needs_a_cover_on_each()
+    {
+        WindowReading onPrimary = Window(1, new WindowBounds(0, 0, 1920, 1040));
+        WindowReading onRight = Window(2, new WindowBounds(1920, 0, 1920, 1040));
+        WindowReading across = Window(3, new WindowBounds(1700, 200, 600, 400));
+
+        DesktopLayout.IsOccluded([onPrimary, across], 1, [Primary, Right]).Should().BeFalse();
+        DesktopLayout.IsOccluded([onPrimary, onRight, across], 2, [Primary, Right]).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_window_on_no_monitor_is_not_reported_occluded()
+    {
+        WindowBounds bounds = new(5000, 100, 200, 200);
+
+        DesktopLayout.IsOccluded([Window(1, bounds), Window(2, bounds)], 1, [Primary]).Should().BeFalse();
     }
 
     [Theory]
@@ -91,7 +119,7 @@ public sealed class DesktopLayoutTests
             IsClickThrough = clickThrough,
         };
 
-        DesktopLayout.IsOccluded([above, Window(2, bounds)], 1).Should().BeFalse();
+        DesktopLayout.IsOccluded([above, Window(2, bounds)], 1, [Primary]).Should().BeFalse();
     }
 
     [Fact]

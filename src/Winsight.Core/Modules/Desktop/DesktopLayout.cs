@@ -78,10 +78,12 @@ public static class DesktopLayout
     }
 
     /// <summary>
-    /// Whether one window above <paramref name="index"/> covers the whole visible area
-    /// of that window. A cover made of several windows is not detected.
+    /// Whether, on every monitor the window at <paramref name="index"/> reaches, one window
+    /// above covers the whole part shown there. A cover made of several windows on the same
+    /// monitor is not detected.
     /// </summary>
-    public static bool IsOccluded(IReadOnlyList<WindowReading> topmostFirst, int index)
+    public static bool IsOccluded(
+        IReadOnlyList<WindowReading> topmostFirst, int index, IReadOnlyList<MonitorReading> monitors)
     {
         WindowReading window = topmostFirst[index];
         if (window.IsMinimized)
@@ -89,7 +91,12 @@ public static class DesktopLayout
             return false;
         }
         WindowBounds area = VisibleArea(window);
-        return topmostFirst.Take(index).Any(above => IsOnScreen(above) && Covers(VisibleArea(above), area));
+        List<WindowBounds> shown = monitors
+            .Where(monitor => Overlap(area, monitor.Bounds) > 0)
+            .Select(monitor => Clip(area, monitor.Bounds))
+            .ToList();
+        List<WindowBounds> above = topmostFirst.Take(index).Where(IsOnScreen).Select(VisibleArea).ToList();
+        return shown.Count > 0 && shown.All(part => above.Any(cover => Covers(cover, part)));
     }
 
     public static bool Intersects(WindowReading window, WindowBounds monitor) =>
@@ -101,6 +108,18 @@ public static class DesktopLayout
         outer.Left <= inner.Left && outer.Top <= inner.Top &&
         outer.Left + outer.Width >= inner.Left + inner.Width &&
         outer.Top + outer.Height >= inner.Top + inner.Height;
+
+    // Only for two rectangles that overlap.
+    private static WindowBounds Clip(WindowBounds area, WindowBounds monitor)
+    {
+        int left = Math.Max(area.Left, monitor.Left);
+        int top = Math.Max(area.Top, monitor.Top);
+        return new WindowBounds(
+            left,
+            top,
+            Math.Min(area.Left + area.Width, monitor.Left + monitor.Width) - left,
+            Math.Min(area.Top + area.Height, monitor.Top + monitor.Height) - top);
+    }
 
     private static long Overlap(WindowBounds a, WindowBounds b)
     {
