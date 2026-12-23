@@ -81,6 +81,22 @@ public static class VerifiedSceneTool
             looseBaseline: filter.ActionableOnly ? looseBaseline : null, unfilteredKeyGaps: raw.Gaps);
     }
 
+    /// <summary>
+    /// A capture that follows input already sent: the answer that reports it must
+    /// not be lost, so an ended process or a failed capture gives null.
+    /// </summary>
+    internal static SceneStore.Entry? TryCapture(SceneStore store, int pid, string? title)
+    {
+        try
+        {
+            return Capture(store, pid, title);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return null;
+        }
+    }
+
     internal static int CaptureLimitFor(SceneCaptureFilter filter) =>
         filter.HasElementFilter ? UiaDefaults.MaxTraversalNodes : filter.MaxResults;
 

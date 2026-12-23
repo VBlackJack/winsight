@@ -129,21 +129,17 @@ public static class VerifiedBatchTool
                     Message = $"Step {i + 1}/{steps.Length}: {step.Action}",
                 });
 
-                if (process.HasExited)
-                {
-                    journal.Block(i, step.Action, "blocked");
-                    return VerifiedSceneTool.Serialize(new
-                    {
-                        status = "blocked",
-                        verified = false,
-                        completed = results.Count,
-                        failedAtIndex = i,
-                        message = "Target process exited during verified batch.",
-                        results,
-                    });
-                }
+                if (process.HasExited) return Exited(journal, i, step.Action, results);
 
-                StepResolution resolution = StepResolution.Resolve(store, pid, step.Target, step.WindowTitle, step.Expect.Kind);
+                StepResolution resolution;
+                try
+                {
+                    resolution = StepResolution.Resolve(store, pid, step.Target, step.WindowTitle, step.Expect.Kind);
+                }
+                catch (Exception) when (store.Services.ProbeExit(process, processStart) is not null)
+                {
+                    return Exited(journal, i, step.Action, results);
+                }
                 SceneStore.Entry scene = resolution.Scene;
                 if (scene.ProcessStart != processStart)
                 {
@@ -176,7 +172,7 @@ public static class VerifiedBatchTool
                         failedAtIndex = i,
                         message = reason,
                         results,
-                        recovery = VerifiedSceneTool.Capture(store, pid, step.WindowTitle),
+                        recovery = VerifiedSceneTool.TryCapture(store, pid, step.WindowTitle),
                         hint = AgentFailure.BuildHint("run_verified_steps", "blocked", reason, store.Services.Memory),
                         data = refusal,
                     });
@@ -208,7 +204,7 @@ public static class VerifiedBatchTool
                 if (!verified)
                 {
                     journal.Fail(i);
-                    object? recovery = !process.HasExited ? VerifiedSceneTool.Capture(store, pid, step.WindowTitle) : null;
+                    object? recovery = VerifiedSceneTool.TryCapture(store, pid, step.WindowTitle);
                     return VerifiedSceneTool.Serialize(new
                     {
                         status = "stopped",
@@ -229,9 +225,7 @@ public static class VerifiedBatchTool
                 Message = $"Completed {steps.Length}/{steps.Length} verified steps.",
             });
 
-            object? nextObservation = !process.HasExited
-                ? VerifiedSceneTool.Capture(store, pid, steps[^1].WindowTitle)
-                : null;
+            object? nextObservation = VerifiedSceneTool.TryCapture(store, pid, steps[^1].WindowTitle);
             return VerifiedSceneTool.Serialize(new
             {
                 status = "verified",
@@ -242,6 +236,20 @@ public static class VerifiedBatchTool
                 nextObservation,
             });
         }, cancellationToken: cancellationToken);
+
+    private static string Exited(BatchJournal journal, int index, string action, List<JsonElement> results)
+    {
+        journal.Block(index, action, "blocked");
+        return VerifiedSceneTool.Serialize(new
+        {
+            status = "blocked",
+            verified = false,
+            completed = results.Count,
+            failedAtIndex = index,
+            message = "Target process exited during verified batch.",
+            results,
+        });
+    }
 
     internal static string? ValidateStep(VerifiedBatchStep step)
     {
