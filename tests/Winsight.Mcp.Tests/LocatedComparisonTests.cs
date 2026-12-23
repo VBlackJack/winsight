@@ -31,6 +31,10 @@ public sealed class LocatedComparisonTests
     private const int Buttons = 300;
     private const int PastTheDefaultPage = 250;
     private const int FullPage = 1000;
+    private const int DefaultPage = 200;
+    private const int InterleavedElements = 500;
+    private const int ButtonSpacing = 5;
+    private const int LateButton = 450;
     private static readonly SceneExpectation AnyChange = new("any_change");
 
     [Fact]
@@ -103,6 +107,45 @@ public sealed class LocatedComparisonTests
         result.GetProperty("hint").GetProperty("code").GetString().Should().Be("any_change_unrelated", result.ToString());
     }
 
+    [Fact]
+    public async Task The_observe_after_diff_of_a_cut_actionable_only_source_is_empty()
+    {
+        WindowedHarness harness = Interleaved();
+
+        JsonElement result = await Act(
+            harness, Locate(harness, Capture(harness, actionableOnly: true, maximum: DefaultPage)), "e" + ButtonSpacing,
+            new SceneExpectation("window_open", WindowTitle: WindowedDriver.MainTitle), observeAfter: true);
+
+        TruthHarness.Status(result).Should().Be(Verified, result.ToString());
+        result.GetProperty("diff").GetProperty("elementsAdded").GetArrayLength().Should().Be(0, result.ToString());
+        result.GetProperty("diff").GetProperty("elementsRemoved").GetArrayLength().Should().Be(0, result.ToString());
+    }
+
+    [Fact]
+    public async Task A_change_past_the_default_page_of_an_actionable_only_source_is_seen()
+    {
+        WindowedHarness harness = Interleaved();
+        SceneStore.Entry source = Capture(harness, actionableOnly: true);
+        harness.Driver.OnAct = () => Rename(harness, LateButton);
+
+        JsonElement result = await Act(harness, Locate(harness, source), "e" + LateButton);
+
+        TruthHarness.Status(result).Should().Be(Verified, result.ToString());
+    }
+
+    // Each button follows four passive texts, which have pointer actions only.
+    private static WindowedHarness Interleaved()
+    {
+        WindowedHarness harness = new();
+        for (int i = 1; i <= InterleavedElements; i++)
+        {
+            harness.Driver.Elements.Add(i % ButtonSpacing == 0
+                ? WindowedDriver.Element("e" + i, "Button", "Button " + i)
+                : WindowedDriver.Element("e" + i, "Text", "Text " + i) with { Actions = ["right_click"] });
+        }
+        return harness;
+    }
+
     private static WindowedHarness Scene(int count)
     {
         WindowedHarness harness = new();
@@ -123,9 +166,10 @@ public sealed class LocatedComparisonTests
         harness.Driver.Elements[number - 1] = harness.Driver.Elements[number - 1] with { Name = "Renamed" };
 
     private static SceneStore.Entry Capture(
-        WindowedHarness harness, string? title = null, bool actionableOnly = false, string? filterText = null) =>
+        WindowedHarness harness, string? title = null, bool actionableOnly = false, string? filterText = null,
+        int maximum = FullPage) =>
         VerifiedSceneTool.Capture(
-            harness.Store, Environment.ProcessId, title, FullPage, actionableOnly, filterText);
+            harness.Store, Environment.ProcessId, title, maximum, actionableOnly, filterText);
 
     private static SceneStore.Entry Locate(WindowedHarness harness, SceneStore.Entry source)
     {

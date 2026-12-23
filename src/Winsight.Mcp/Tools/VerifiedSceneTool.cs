@@ -643,13 +643,7 @@ public static class VerifiedSceneTool
         observed.Elements.Any(e => e.Source == SceneVisionTool.ElementSource);
 
     /// <summary>The observation an observeAfter diff starts from, filtered like the one that follows.</summary>
-    internal static SceneCapture ObservedBaseline(SceneStore.Entry entry)
-    {
-        if (!IsLocated(entry.Capture) || entry.LooseBaseline is not { } fresh) return entry.Capture;
-        return entry.EffectiveFilter.ActionableOnly
-            ? fresh with { Elements = fresh.Elements.Where(SceneActionability.IsActionable).ToList() }
-            : fresh;
-    }
+    internal static SceneCapture ObservedBaseline(SceneStore.Entry entry) => entry.StrictBaseline ?? entry.Capture;
 
     /// <summary>
     /// A located observation cannot be compared with what follows, so the baseline
@@ -662,18 +656,16 @@ public static class VerifiedSceneTool
             return entry;
         }
         SceneCaptureFilter filter = entry.EffectiveFilter;
-        // A json source larger than the default page stays comparable past that page.
-        if (entry.Capture.Elements.Count(e => e.Source == "uia") > filter.MaxResults)
-        {
-            filter = filter with { MaxResults = MaximumResults };
-        }
+        if (entry.ComparisonMaximum is { } maximum) filter = filter with { MaxResults = maximum };
         SceneCapture raw = services.Driver.Capture(entry.ProcessId, filter.WindowTitle, CaptureLimitFor(filter));
+        (SceneCapture strict, SceneCapture loose) = EnrichCaptureWithBaseline(
+            services, entry.ProcessId, filter.WindowTitle, raw,
+            filter.ActionableOnly, filter.FilterText, filter.IncludeOcr, filter.MaxResults);
         return entry with
         {
             Filter = filter,
-            LooseBaseline = EnrichCaptureWithBaseline(
-                services, entry.ProcessId, filter.WindowTitle, raw,
-                filter.ActionableOnly, filter.FilterText, filter.IncludeOcr, filter.MaxResults).Loose,
+            LooseBaseline = loose,
+            StrictBaseline = strict,
             UnfilteredElementKeys = raw.Elements.Select(ElementKeyFor).ToHashSet(StringComparer.Ordinal),
             UnfilteredKeyGaps = raw.Gaps,
         };

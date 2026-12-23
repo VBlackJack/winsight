@@ -57,14 +57,15 @@ public static class SceneVisionTool
     /// <summary>Stores the observation holding the vision target and writes the reply.</summary>
     internal static string Located(SceneStore store, SceneStore.Entry source, WindowDescriptor descriptor, SceneCapture capture)
     {
-        // The element filters of the source follow, so that what it could see is compared.
-        // A compact observation also stays compact, with its element limit.
+        // The element filters of the source follow, so that what it could see is compared,
+        // up to its own page size. A compact observation also stays compact.
         SceneCaptureFilter observed = source.EffectiveFilter;
         SceneCaptureFilter filter = new(
             WindowTitle: descriptor.Title, ActionableOnly: observed.ActionableOnly, FilterText: observed.FilterText,
             Compact: observed.Compact);
         if (observed.Compact) filter = filter with { MaxResults = observed.MaxResults };
-        SceneStore.Entry located = store.Add(source.ProcessId, source.ProcessStart, descriptor.Title, capture, filter: filter);
+        SceneStore.Entry located = store.Add(source.ProcessId, source.ProcessStart, descriptor.Title, capture, filter: filter,
+            comparisonMaximum: observed.MaxResults);
         return VerifiedSceneTool.Serialize(OperationResult.OkWith(SceneCompactWriter.Shape(located)));
     }
 
