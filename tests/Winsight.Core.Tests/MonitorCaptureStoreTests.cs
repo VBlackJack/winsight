@@ -137,6 +137,23 @@ public sealed class MonitorCaptureStoreTests
     }
 
     [Fact]
+    public void A_window_of_another_process_that_gave_no_pixels_is_not_said_to_be_masked()
+    {
+        CaptureStore store = new(_probe);
+        string id = Remember(store, topIsFlat: true);
+
+        store.TryResolvePoint(id, BottomProcess, 110, 100, null, out _, out OperationResult? refusal)
+            .Should().BeFalse();
+
+        refusal!.Error.Should().StartWith("capture_point_unowned: this window of process 11 gave no pixels")
+            .And.Contain("set_target process 11")
+            .And.Contain("captureSource=\"screen\"")
+            .And.NotContain("masked window");
+        Data(refusal).GetProperty("retryable").GetBoolean().Should().BeTrue();
+        Data(refusal).GetProperty("processId").GetInt32().Should().Be(TopProcess);
+    }
+
+    [Fact]
     public void A_masked_window_of_the_call_still_has_to_be_targeted()
     {
         CaptureStore store = new(_probe);

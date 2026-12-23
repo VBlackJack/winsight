@@ -301,9 +301,9 @@ public sealed class CaptureStore
     private static OperationResult Unowned(string captureId, MonitorWindow? owner, int processId)
     {
         int? ownerProcessId = owner?.Window.ProcessId;
-        if (owner is { Masked: false } && ownerProcessId == processId)
+        if (owner is { Masked: false })
         {
-            return NoPixels(captureId, processId);
+            return NoPixels(captureId, owner.Window.ProcessId, processId);
         }
         string what = ownerProcessId is int masked
             ? string.Create(
@@ -315,14 +315,20 @@ public sealed class CaptureStore
             new { code = UnownedCode, captureId, processId = ownerProcessId });
     }
 
-    private static OperationResult NoPixels(string captureId, int processId) =>
-        OperationResult.FailureWith(
+    // The window may be shown: targeting it again would not make it drawable.
+    private static OperationResult NoPixels(string captureId, int owner, int processId)
+    {
+        string screen = owner == processId
+            ? "use"
+            : string.Create(CultureInfo.InvariantCulture, $"set_target process {owner} and use");
+        return OperationResult.FailureWith(
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"{UnownedCode}: this window of process {processId} gave no pixels (it does not respond, " +
-                $"cannot be printed or is stretched by Windows). Wait and call observe_desktop again, or use " +
-                $"capture_screenshot with captureSource=\"screen\". Nothing was sent."),
-            new { code = UnownedCode, captureId, processId, retryable = true });
+                $"{UnownedCode}: this window of process {owner} gave no pixels (it does not respond, " +
+                $"cannot be printed or is stretched by Windows). Wait and call observe_desktop again, or " +
+                $"{screen} capture_screenshot with captureSource=\"screen\". Nothing was sent."),
+            new { code = UnownedCode, captureId, processId = owner, retryable = true });
+    }
 
     private static OperationResult OtherProcess(string captureId, int owner, int processId) =>
         OperationResult.FailureWith(
