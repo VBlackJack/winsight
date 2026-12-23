@@ -23,7 +23,7 @@ namespace Winsight.Core.Models;
 /// <see cref="TargetSet"/> says whether the server bound that process as the
 /// session target; <see cref="TargetError"/> says why it refused to.
 /// <see cref="ReusedRunningProcess"/> is true when the window belongs to a process
-/// that was running before the call.
+/// that was running before the call; for a frame, the application it shows.
 /// </summary>
 public sealed record LaunchResult(
     int ProcessId,

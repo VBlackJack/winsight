@@ -73,6 +73,7 @@ public sealed partial class AppLauncher
             .Select(w => w.WindowHandle)
             .ToHashSet();
 
+        DateTime startedAtUtc = _environment.UtcNow();
         int activated;
         try
         {
@@ -128,20 +129,21 @@ public sealed partial class AppLauncher
         return OperationResult.OkWith(new LaunchResult(
             window.ProcessId,
             window,
-            AppProcessId: window.ProcessId == activated ? null : activated));
+            AppProcessId: window.ProcessId == activated ? null : activated,
+            ReusedRunningProcess: StartedBefore(window, startedAtUtc)));
     }
 
     private OperationResult ActivationTimeout(
         int activated, InstalledApplication application, HashSet<long> baselineHandles, int timeoutMs)
     {
-        var older = _environment
+        object[] older = _environment
             .ListWindows(processId: null)
             .Where(w => w.ProcessId != activated && baselineHandles.Contains(w.WindowHandle) &&
                         IsOfApplication(w.ProcessId, application))
             .Take(MaxHandoffCandidates)
-            .Select(w => new { processId = w.ProcessId, windowHandle = w.WindowHandle })
-            .ToList();
-        string note = older.Count == 0
+            .Select(w => (object)new { processId = w.ProcessId, windowHandle = w.WindowHandle })
+            .ToArray();
+        string note = older.Length == 0
             ? string.Empty
             : " The windows in data.candidates were open before the call: they were not taken for the new one.";
         return OperationResult.FailureWith(
@@ -152,7 +154,7 @@ public sealed partial class AppLauncher
                 processId = activated,
                 stillRunning = true,
                 retryable = false,
-                candidates = older.Count == 0 ? null : older,
+                candidates = older.Length == 0 ? null : older,
             });
     }
 
@@ -225,9 +227,8 @@ public sealed partial class AppLauncher
             .Where(w => TitleMatches(w, waitForWindowTitle))
             .ToList();
 
-        WindowDescriptor? frame = windows.FirstOrDefault(w =>
-            string.Equals(w.ProcessName, FrameHostProcesses.HostProcessName, StringComparison.OrdinalIgnoreCase) &&
-            _environment.HostedByWindow(w.WindowHandle).Contains(activated));
+        WindowDescriptor? frame = windows.FirstOrDefault(
+            w => IsFrameHost(w) && _environment.HostedByWindow(w.WindowHandle).Contains(activated));
         if ((frame ?? PickWindow(activated, waitForWindowTitle, w => !IsCoreWindow(w))) is { } own)
         {
             return new ActivationWindows(own, null, null);

@@ -49,4 +49,39 @@ public sealed class AppLauncherReusedProcessTests
     [Fact]
     public void An_unreadable_start_time_marks_nothing() =>
         HandOff(null).ReusedRunningProcess.Should().BeNull();
+
+    // The frame host is usually old: only the application it shows says whether it was running.
+    [Theory]
+    [InlineData(1, null)]
+    [InlineData(-60, true)]
+    public void A_frame_is_judged_by_the_application_it_shows(int appStartSeconds, bool? reused)
+    {
+        const int HostPid = 900;
+        ApplicationDesktop desktop = new() { StarterExits = true };
+        desktop.Starting = () =>
+            desktop.Add(ApplicationDesktop.Window(HostPid, 1, name: "ApplicationFrameHost"));
+        desktop.Framed[1] = [RunningPid];
+        desktop.StartTimes[HostPid] = desktop.Now.AddMinutes(-1);
+        desktop.StartTimes[RunningPid] = desktop.Now.AddSeconds(appStartSeconds);
+
+        OperationResult result = new AppLauncher(desktop).Launch(@"C:\app\a.exe", waitForWindowTitle: "Title");
+
+        result.Success.Should().BeTrue(result.Error);
+        ((LaunchResult)result.Data!).ReusedRunningProcess.Should().Be(reused);
+    }
+
+    [Fact]
+    public void An_activation_answered_with_an_older_window_is_marked_as_reused()
+    {
+        InstalledApplication packaged = new("App", "Vendor.App_abc!App", PackageFamily: "Vendor.App_abc");
+        ApplicationDesktop desktop = new() { Exited = true };
+        desktop.Add(ApplicationDesktop.Window(RunningPid, 1));
+        desktop.Families[RunningPid] = "Vendor.App_abc";
+        desktop.StartTimes[RunningPid] = desktop.Now.AddMinutes(-1);
+
+        OperationResult result = new AppLauncher(desktop).Activate(packaged);
+
+        result.Success.Should().BeTrue(result.Error);
+        ((LaunchResult)result.Data!).ReusedRunningProcess.Should().BeTrue();
+    }
 }

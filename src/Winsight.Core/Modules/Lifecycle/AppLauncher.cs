@@ -213,7 +213,7 @@ public sealed partial class AppLauncher
                         handedOff.ProcessId,
                         handedOff,
                         HandedOffToProcessId: handedOff.ProcessId,
-                        ReusedRunningProcess: StartedBefore(handedOff.ProcessId, startedAtUtc)));
+                        ReusedRunningProcess: StartedBefore(handedOff, startedAtUtc)));
                 }
             }
 
@@ -405,9 +405,20 @@ public sealed partial class AppLauncher
             ?? windows.FirstOrDefault(w => !string.IsNullOrEmpty(w.Title));
     }
 
-    // Null rather than false: an answer only says that a process was reused.
-    private bool? StartedBefore(int processId, DateTime momentUtc) =>
-        _environment.ProcessStartTimeUtc(processId) is { } started && started < momentUtc ? true : null;
+    // Null rather than false: an answer only says that a process was reused. A frame is judged
+    // by the applications it shows: the shared host is usually older than any of them.
+    private bool? StartedBefore(WindowDescriptor window, DateTime momentUtc)
+    {
+        IReadOnlyList<int> processes = IsFrameHost(window)
+            ? _environment.HostedByWindow(window.WindowHandle)
+            : [window.ProcessId];
+        return processes.Any(id => _environment.ProcessStartTimeUtc(id) is { } started && started < momentUtc)
+            ? true
+            : null;
+    }
+
+    private static bool IsFrameHost(WindowDescriptor window) =>
+        string.Equals(window.ProcessName, FrameHostProcesses.HostProcessName, StringComparison.OrdinalIgnoreCase);
 
     private List<WindowDescriptor> ListAppearedWindows(HashSet<long> baselineHandles, int exitedProcessId) =>
         _environment
