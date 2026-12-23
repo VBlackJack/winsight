@@ -420,7 +420,7 @@ public sealed class StepRunner
 
         return action switch
         {
-            "click" => Click(step, pid),
+            "click" => Click(step, pid, context.Raised),
             "click_point" => ClickPoint(step, pid, captured, context.Raised),
             "scroll_point" => ScrollPoint(step, pid, captured, context.Raised),
             "hover_point" => HoverPoint(step, pid, context, captured),
@@ -612,13 +612,13 @@ public sealed class StepRunner
             : OperationResult.Failure(parseError!);
     }
 
-    private OperationResult Click(BatchStep step, int processId)
+    private OperationResult Click(BatchStep step, int processId, RaisedWindowCheck? raised)
     {
         if (!TryClickStyle(step.ClickStyle, out ClickStyle style, out OperationResult? error))
         {
             return error;
         }
-        return _invoker.Click(processId, Locator(step), style, step.WindowTitle);
+        return _invoker.Click(processId, Locator(step), style, step.WindowTitle, raised);
     }
 
     private OperationResult ClickPoint(

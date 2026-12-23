@@ -65,12 +65,14 @@ public sealed partial class ActionInvoker
     /// Click the located element. <see cref="ClickStyle.Primary"/> prefers the
     /// Invoke pattern, then Toggle, then a physical left click; DoubleClick
     /// and RightClick are always physical mouse actions at the element's location.
+    /// <paramref name="raisedCheck"/> is asked before a pattern call and its focus.
     /// </summary>
     public OperationResult Click(
         int processId,
         ElementLocator locator,
         ClickStyle style = ClickStyle.Primary,
-        string? windowTitle = null)
+        string? windowTitle = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (CheckInputIntegrity(processId, out IntegrityComparison integrity) is { } blocked)
         {
@@ -96,7 +98,8 @@ public sealed partial class ActionInvoker
                     return ClickElement(automation, element, search.Match!.WindowHandle, style, integrity);
 
                 default:
-                    return InvokePrimaryAction(automation, element, search.Match!.WindowHandle, integrity);
+                    return InvokePrimaryAction(
+                        automation, element, search.Match!.WindowHandle, integrity, processId, raisedCheck);
             }
         }
     }
@@ -508,23 +511,40 @@ public sealed partial class ActionInvoker
             });
     }
 
+    // Asked before the focus: a refused call must not raise the window it is refused for.
+    internal static OperationResult AfterRaisedCheck(
+        RaisedWindowCheck? raisedCheck, int processId, IntPtr window, Func<OperationResult> act) =>
+        raisedCheck?.Invoke(processId, window.ToInt64()) ?? act();
+
+    // The physical click has its own checks: the raised-window one covers the pattern calls only.
     private static OperationResult InvokePrimaryAction(
-        UIA3Automation automation, AutomationElement element, IntPtr matchedWindow, IntegrityComparison integrity)
+        UIA3Automation automation,
+        AutomationElement element,
+        IntPtr matchedWindow,
+        IntegrityComparison integrity,
+        int processId,
+        RaisedWindowCheck? raisedCheck)
     {
         FlaUI.Core.Patterns.IInvokePattern? invokePattern = element.Patterns.Invoke.PatternOrDefault;
         if (invokePattern is not null)
         {
-            UiaClient.FocusBeforePattern(element);
-            invokePattern.Invoke();
-            return OperationResult.Ok();
+            return AfterRaisedCheck(raisedCheck, processId, matchedWindow, () =>
+            {
+                UiaClient.FocusBeforePattern(element);
+                invokePattern.Invoke();
+                return OperationResult.Ok();
+            });
         }
 
         FlaUI.Core.Patterns.ITogglePattern? togglePattern = element.Patterns.Toggle.PatternOrDefault;
         if (togglePattern is not null)
         {
-            UiaClient.FocusBeforePattern(element);
-            togglePattern.Toggle();
-            return OperationResult.Ok();
+            return AfterRaisedCheck(raisedCheck, processId, matchedWindow, () =>
+            {
+                UiaClient.FocusBeforePattern(element);
+                togglePattern.Toggle();
+                return OperationResult.Ok();
+            });
         }
 
         return ClickElement(automation, element, matchedWindow, ClickStyle.Primary, integrity);

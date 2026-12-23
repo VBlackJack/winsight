@@ -125,7 +125,8 @@ public static partial class AgentExperienceTool
 
             UiSnapshot before = snapshotter.Capture(pid, windowTitle);
             cancellationToken.ThrowIfCancellationRequested();
-            OperationResult click = invoker.Click(pid, clickLocator, ClickStyle.Primary, windowTitle);
+            OperationResult click = invoker.Click(
+                pid, clickLocator, ClickStyle.Primary, windowTitle, ToolAccessPolicy.RaisedWindowRefusal);
             int requestedMs = timeoutMs ?? UiaDefaults.ResolveWaitTimeoutMs();
             int? capMs = CallCapPolicy.CapFor(requestedMs);
             OperationResult wait = click.Success

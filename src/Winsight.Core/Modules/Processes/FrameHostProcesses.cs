@@ -28,6 +28,9 @@ public static class FrameHostProcesses
     /// <summary>Process name of the shared frame host.</summary>
     public const string HostProcessName = "ApplicationFrameHost";
 
+    /// <summary>Class of a window that shows a packaged application.</summary>
+    public const string FrameWindowClass = "ApplicationFrameWindow";
+
     internal const string CoreWindowClass = "Windows.UI.Core.CoreWindow";
     private const int MaxClassNameLength = 256;
 
@@ -43,6 +46,9 @@ public static class FrameHostProcesses
     /// <summary>The processes shown by one frame window.</summary>
     public static IReadOnlyList<int> HostedIn(long frameWindow) =>
         HostedIn(new IntPtr(frameWindow), OwnerOf, ChildWindows);
+
+    /// <summary>The class of a window, or an empty string when it cannot be read.</summary>
+    public static string ClassOf(long window) => ClassOf(new IntPtr(window));
 
     internal static IReadOnlyList<int> HostedIn(
         IntPtr frameWindow,
@@ -91,11 +97,16 @@ public static class FrameHostProcesses
 
     private static bool Collect(List<FrameWindow> windows, IntPtr window)
     {
+        _ = GetWindowThreadProcessId(window, out uint processId);
+        windows.Add(new FrameWindow(window, (int)processId, ClassOf(window)));
+        return true;
+    }
+
+    private static string ClassOf(IntPtr window)
+    {
         char[] className = new char[MaxClassNameLength];
         int length = GetClassNameW(window, className, className.Length);
-        _ = GetWindowThreadProcessId(window, out uint processId);
-        windows.Add(new FrameWindow(window, (int)processId, new string(className, 0, length)));
-        return true;
+        return new string(className, 0, length);
     }
 
     [DllImport("user32.dll")]

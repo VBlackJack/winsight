@@ -74,6 +74,8 @@ internal static partial class ToolAccessPolicy
 
     internal static Action<int> Wait { get; set; } = Thread.Sleep;
 
+    internal static Func<long, string> WindowClassOf { get; set; } = FrameHostProcesses.ClassOf;
+
     internal static Func<int, WebViewOwner> ReadWebViewOwner { get; set; } = ReadRunningWebViewOwner;
 
     internal static Func<int, IReadOnlyList<int>?> ListDescendants { get; set; } = ProcessDescendants.TryList;
@@ -204,7 +206,8 @@ internal static partial class ToolAccessPolicy
     public static OperationResult? RaisedWindowRefusal(int processId, long windowHandle)
     {
         if (!IsListSet(DeniedProcessNamesVariable) ||
-            !IsProcessNamed(processId, FrameHostProcesses.HostProcessName))
+            !IsProcessNamed(processId, FrameHostProcesses.HostProcessName) ||
+            IsNoFrame(windowHandle))
         {
             return null;
         }
@@ -226,6 +229,12 @@ internal static partial class ToolAccessPolicy
         }
         return DeniedContentRefusal(processId, shown);
     }
+
+    // A menu or another popup of the frame host shows no application: waiting would not attach one.
+    // A class that cannot be read keeps the window suspect.
+    private static bool IsNoFrame(long windowHandle) =>
+        WindowClassOf(windowHandle) is { Length: > 0 } windowClass &&
+        !string.Equals(windowClass, FrameHostProcesses.FrameWindowClass, StringComparison.Ordinal);
 
     /// <summary>The answer when the action ran and what the frame then shows cannot be read.</summary>
     public static OperationResult FrameUnreadAfterAction(string action, long windowHandle) =>

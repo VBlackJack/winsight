@@ -47,7 +47,8 @@ public sealed partial class ActionInvoker
         int processId,
         ElementLocator locator,
         ClickStyle style = ClickStyle.Primary,
-        string? windowTitle = null)
+        string? windowTitle = null,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (BackgroundClickRefusal(style) is { } refused)
         {
@@ -57,7 +58,7 @@ public sealed partial class ActionInvoker
             ChooseBackgroundClick(ClickPatternsOf(element)),
             ClickToolName,
             "the element exposes no Invoke, Toggle, SelectionItem or ExpandCollapse pattern.",
-            () => ScrollIntoViewIfOffscreen(element)));
+            () => ScrollIntoViewIfOffscreen(element)), raisedCheck);
     }
 
     /// <summary>Set the value through a writable Value pattern; never in a password field or a WebView2 surface.</summary>
@@ -171,7 +172,8 @@ public sealed partial class ActionInvoker
         int processId,
         ElementLocator locator,
         string? windowTitle,
-        Func<UIA3Automation, AutomationElement, OperationResult> act)
+        Func<UIA3Automation, AutomationElement, OperationResult> act,
+        RaisedWindowCheck? raisedCheck = null)
     {
         if (CheckInputIntegrity(processId, out _) is { } blocked)
         {
@@ -183,7 +185,8 @@ public sealed partial class ActionInvoker
             using UIA3Automation automation = UiaClient.Create();
             ElementSearchResult search = ElementFinder.FindSingle(automation, processId, locator, windowTitle);
             return search.Found
-                ? act(automation, search.Element!)
+                ? AfterRaisedCheck(
+                    raisedCheck, processId, search.Match!.WindowHandle, () => act(automation, search.Element!))
                 : OperationResult.FailureWith(search.Error!, search.Candidates);
         }
     }

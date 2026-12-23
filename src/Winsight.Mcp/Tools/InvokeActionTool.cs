@@ -103,8 +103,9 @@ public static class InvokeActionTool
             ElementLocator locator = LocatorFactory.From(
                 automationId, name, className, controlType, nameContains, index, descendantText);
             OperationResult result = backgroundOnly
-                ? invoker.ClickInBackground(pid, locator, style, windowTitle)
-                : invoker.Click(pid, locator, style, windowTitle);
+                ? invoker.ClickInBackground(
+                    pid, locator, style, windowTitle, ToolAccessPolicy.RaisedWindowRefusal)
+                : invoker.Click(pid, locator, style, windowTitle, ToolAccessPolicy.RaisedWindowRefusal);
             return JsonSerializer.Serialize(result, JsonOptions.Default);
         });
     }
