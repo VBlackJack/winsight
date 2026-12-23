@@ -7,6 +7,21 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- While Winsight is stopped, what is already saved is kept: `compare_visual_baseline` creates or replaces no baseline, `capture_screenshot` writes neither over an existing file nor in the baseline directory, and no application profile is saved. All answer `stopped_by_user`. Comparing with a baseline and capturing to a new file still work.
+- A lookup in a window that does not answer fails with `target_not_responding` instead of "No top-level window found". While one window of the process does not answer, a locator with an `index` is refused: the index could name another element.
+- `diff_ui` and `act_and_observe` no longer list an element as added or removed when it is only missing from a side that was read in part.
+- In `run_steps`, the action before a `wait_visual_change` is not sent when the picture before it cannot be taken. Before, the wait compared two pictures taken after the action.
+
+### Fixed
+
+- `capture_screenshot`, `capture_scene`, `read_text_visually`, `compare_visual_baseline` and `observe_scene(includeOcr=true)` never came back when the application was frozen. They now wait up to 5 seconds, then fail with `target_not_responding`; `observe_scene` keeps the elements it read.
+- Reading an application that froze during the reading could take minutes. It now ends after one limit of UI Automation, up to about 35 seconds.
+- `describe_ui`, `snapshot_ui`, `observe`, `plan_steps`, `repair_locator` and `act_and_observe` presented a frozen window as an empty one. They now say that the answer is partial (`truncated`, `truncationReason`).
+- `watch_ui_events` says when a window did not answer and is not watched (`unwatched`).
+- `compare_visual_baseline`, and the other tools that take the main window of a process, no longer pick a small overlay of the system in its place.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

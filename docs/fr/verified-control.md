@@ -77,7 +77,10 @@ l'utilisateur ni la causalité. Choisir un prédicat discriminant: vérifier qu'
 bouton existant existe toujours ne prouve pas qu'un document a été enregistré.
 Les appels vers l'application externe et vers l'accessibilité Windows peuvent
 dépasser le délai de polling; ce n'est pas une échéance stricte autour d'un
-fournisseur bloqué.
+fournisseur bloqué. Une fenêtre qui ne répond pas n'est jamais lue comme un fait :
+avant l'action la réponse est `blocked` et rien n'est envoyé, après elle la preuve
+indique `target_not_responding`. Voir
+[Une fenêtre qui ne répond pas](tools-reference.md#une-fenêtre-qui-ne-répond-pas).
 
 ## Actions et prédicats
 

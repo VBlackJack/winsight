@@ -71,7 +71,10 @@ Verification proves the supplied predicate, not the entire user's intention or
 causality. Choose a discriminating predicate: checking that an existing button
 still exists does not prove that a document was saved. External application and
 Windows accessibility calls can outlast the polling timeout; it is not a hard
-deadline around a hung provider.
+deadline around a hung provider. A window that does not answer is never read as a
+fact: before the action the answer is `blocked` and nothing is sent, after it the
+evidence says `target_not_responding`. See
+[A window that does not answer](tools-reference.md#a-window-that-does-not-answer).
 
 ## Actions and predicates
 
