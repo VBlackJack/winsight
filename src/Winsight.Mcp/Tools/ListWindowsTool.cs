@@ -127,7 +127,8 @@ public static class ListWindowsTool
         Func<WindowDescriptor, bool>? isTarget) =>
         JsonSerializer.Serialize(
             WindowListProjection.Project(
-                windows, targetProcessId, keepAllTitles, AllowedByPolicy(), isTarget),
+                windows, targetProcessId, keepAllTitles, AllowedByPolicy(), isTarget,
+                window => ToolAccessPolicy.IsFrameTitleHidden(window.ProcessName, window.WindowHandle)),
             JsonOptions.Default);
 
     // A title is content of its process, so the process allow-list covers it.

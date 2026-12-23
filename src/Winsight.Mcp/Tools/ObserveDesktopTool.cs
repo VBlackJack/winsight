@@ -237,7 +237,8 @@ public static class ObserveDesktopTool
             target?.ProcessId,
             includeOtherWindows,
             hostLock == DesktopCaptureLock.Off ? _ => false : mayRead,
-            window => target?.Shows(window.ProcessId, window.WindowHandle) == true);
+            window => target?.Shows(window.ProcessId, window.WindowHandle) == true,
+            window => ToolAccessPolicy.IsFrameTitleHidden(window.ProcessName, window.WindowHandle));
         return listed
             .Select((position, row) =>
             {

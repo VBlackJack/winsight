@@ -198,6 +198,12 @@ public static class LifecycleTool
             {
                 return Serialize(AgentFailure.TargetRefused(denied));
             }
+            // A handle that is no window of the process any more is answered by the close itself.
+            if (windowHandle is { } frame && launcher.WindowProcessId(frame) == pid &&
+                ToolAccessPolicy.FrameCloseRefusal(pid, frame) is { } content)
+            {
+                return Serialize(content);
+            }
             if (ToolAccessPolicy.GuardMutation(
                     CloseAction, new { processId = pid, force, timeoutMs, windowHandle }) is { } gated)
             {
@@ -225,7 +231,8 @@ public static class LifecycleTool
         application switch
         {
             { Executable: { } executable } =>
-                ToolAccessPolicy.TryAuthorizeLaunch(executable, out _),
+                ToolAccessPolicy.TryAuthorizeLaunch(executable, out _) &&
+                ToolAccessPolicy.TryAuthorizeEntryArguments(application.Arguments, out _),
             { IsPackaged: true } => ToolAccessPolicy.TryAuthorizePackagedLaunch(
                 application.AppId, () => launcher.PackagedExecutableName(application), out _),
             _ => false,
@@ -250,6 +257,7 @@ public static class LifecycleTool
                 installed!.AppId, () => launcher.PackagedExecutableName(installed), out error)
             : ToolAccessPolicy.TryAuthorizeLaunch(executable, out error);
         if (!allowed ||
+            !ToolAccessPolicy.TryAuthorizeEntryArguments(installed?.Arguments, out error) ||
             !ToolAccessPolicy.TryAuthorizeLaunchEnvironment(environment, out error))
         {
             return AgentFailure.TargetRefused(error);

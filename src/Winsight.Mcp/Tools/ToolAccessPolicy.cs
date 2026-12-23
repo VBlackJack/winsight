@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.Lifecycle;
@@ -32,7 +33,7 @@ internal readonly record struct ProcessNameReading(bool Running, string? Name);
 /// </summary>
 internal readonly record struct WebViewOwner(bool Read, int? ProcessId);
 
-internal static class ToolAccessPolicy
+internal static partial class ToolAccessPolicy
 {
     private static readonly char[] ListSeparators = { ';', ',' };
 
@@ -52,6 +53,7 @@ internal static class ToolAccessPolicy
     // A raised packaged application needs a moment to be attached to its frame again.
     private const int FrameContentTimeoutMs = 1000;
     private const int FrameContentPollMs = 50;
+    private const string FrameContentCause = "frame_content";
 
     public const string OwnHostProtectedCode = "own_host_protected";
 
@@ -219,9 +221,48 @@ internal static class ToolAccessPolicy
                 FrameContentUnknownCode,
                 $"{FrameContentUnknownCode}: the application shown by this window of process {processId} " +
                 $"could not be read after {FrameContentTimeoutMs} ms, so nothing was sent. Observe, then retry.",
-                cause: "frame_content",
+                cause: FrameContentCause,
                 suggestedTool: "observe_scene");
         }
+        return DeniedContentRefusal(processId, shown);
+    }
+
+    /// <summary>
+    /// Why a window of the frame host may not be closed while a deny list is set, or null.
+    /// Asked before the close is posted: a minimized application cannot be read at all.
+    /// </summary>
+    public static OperationResult? FrameCloseRefusal(int processId, long windowHandle)
+    {
+        if (!IsListSet(DeniedProcessNamesVariable) ||
+            !IsProcessNamed(processId, FrameHostProcesses.HostProcessName))
+        {
+            return null;
+        }
+
+        IReadOnlyList<int> shown = HostedInWindow(windowHandle);
+        return shown.Count > 0
+            ? DeniedContentRefusal(processId, shown)
+            : AgentFailure.Repairable(
+                FrameContentUnknownCode,
+                $"{FrameContentUnknownCode}: the application shown by window {windowHandle} of process {processId} " +
+                "cannot be read (it is probably minimized), so nothing was sent. Call " +
+                "manage_window(action=\"restore\", windowHandle) first, then retry.",
+                cause: FrameContentCause,
+                suggestedTool: "manage_window",
+                suggestedArgs: new { action = "restore", windowHandle, processId });
+    }
+
+    /// <summary>
+    /// Whether the title of a window of the frame host is kept back while a deny list is set:
+    /// a minimized application is detached, so what the title belongs to cannot be told.
+    /// </summary>
+    public static bool IsFrameTitleHidden(string processName, long windowHandle) =>
+        IsListSet(DeniedProcessNamesVariable) &&
+        IsNamed([FrameHostProcesses.HostProcessName], processName) &&
+        HostedInWindow(windowHandle).Count == 0;
+
+    private static OperationResult? DeniedContentRefusal(int processId, IReadOnlyList<int> shown)
+    {
         foreach (int hosted in shown)
         {
             if (DeniedNameOf(hosted) is { } name)
@@ -285,13 +326,13 @@ internal static class ToolAccessPolicy
     }
 
     /// <summary>
-    /// Why this capture is refused while a deny list is set, or null: a screen
-    /// copy that accepts covering windows can show a denied application.
+    /// Why this capture is refused while a process list is set, or null: a screen
+    /// copy that accepts covering windows can show a refused application.
     /// </summary>
     public static string? OccludedCaptureRefusal(CaptureSource source, bool allowOccluded) =>
-        allowOccluded && source == CaptureSource.Screen && IsListSet(DeniedProcessNamesVariable)
-            ? $"{PolicyDeniedCode}: allowOccluded=true with captureSource='screen' could show a denied application " +
-              $"while {DeniedProcessNamesVariable} is set. Use captureSource='window'."
+        allowOccluded && source == CaptureSource.Screen && HasProcessLists
+            ? $"{PolicyDeniedCode}: allowOccluded=true with captureSource='screen' could show a refused application " +
+              "while a process list is set. Use captureSource='window'."
             : null;
 
     // The name that denies this process, or null. A process that no longer runs
@@ -478,6 +519,39 @@ internal static class ToolAccessPolicy
             : string.Empty;
         return error.Length == 0;
     }
+
+    /// <summary>
+    /// A starter such as an updater names the program it runs in its own arguments: while a deny
+    /// list is set, no .exe token of a Start menu entry may be denied. Never the caller's arguments.
+    /// </summary>
+    public static bool TryAuthorizeEntryArguments(string? arguments, out string error)
+    {
+        error = string.Empty;
+        string[] denied = SplitList(Environment.GetEnvironmentVariable(DeniedProcessNamesVariable));
+        if (denied.Length == 0 || string.IsNullOrEmpty(arguments))
+        {
+            return true;
+        }
+        string? named = ArgumentTokens(arguments)
+            .Where(token => token.EndsWith(ExecutableSuffix, StringComparison.OrdinalIgnoreCase))
+            .Select(token => Path.GetFileName(token))
+            .FirstOrDefault(file => IsNamed(denied, file));
+        if (named is null)
+        {
+            return true;
+        }
+        error = $"{PolicyDeniedCode}: the entry names {named} in its arguments, denied by {DeniedProcessNamesVariable}.";
+        return false;
+    }
+
+    // A quoted part keeps its spaces; '=' separates an option from its value in or out of quotes.
+    private static IEnumerable<string> ArgumentTokens(string arguments) =>
+        ArgumentToken().Matches(arguments)
+            .SelectMany(match => match.Value.Trim('"').Split('=', StringSplitOptions.RemoveEmptyEntries))
+            .Select(token => token.Trim());
+
+    [GeneratedRegex("\"[^\"]*\"|[^\\s\"=]+", RegexOptions.CultureInvariant)]
+    private static partial Regex ArgumentToken();
 
     /// <summary>
     /// Why this whole process may not be killed, or null: the shell and the frame

@@ -93,10 +93,11 @@ public static class ManageWindowTool
     }
 
     // Showing a packaged application tells what its frame holds: a denied one is put away again.
-    private static OperationResult CheckShown(
+    internal static OperationResult CheckShown(
         WindowManager manager, int processId, WindowAction action, OperationResult applied)
     {
-        if (action is not (WindowAction.Activate or WindowAction.Restore) ||
+        // Every action but minimize leaves the window on screen.
+        if (action == WindowAction.Minimize ||
             applied.Data is not WindowStateResult shown ||
             ToolAccessPolicy.RaisedWindowRefusal(processId, shown.WindowHandle) is not { } refused)
         {
