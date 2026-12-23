@@ -25,6 +25,7 @@ namespace Winsight.E2E;
 /// </summary>
 internal sealed class WpfLabSession : IDisposable
 {
+    private const string MainWindowTitle = "Winsight WPF Lab";
     private const string ReadyElementId = "LastHookChord";
 
     private readonly Process _process;
@@ -51,7 +52,11 @@ internal sealed class WpfLabSession : IDisposable
             ?? throw new InvalidOperationException("Failed to start the WPF lab.");
         WpfLabSession session = new(process);
         OperationResult ready = new ElementWaiter().Wait(
-            process.Id, new ElementLocator(AutomationId: ReadyElementId), WaitCondition.Exists);
+            process.Id, new ElementLocator(AutomationId: ReadyElementId), WaitCondition.Exists, windowTitle: MainWindowTitle);
+        if (!ready.Success)
+        {
+            session.Dispose();
+        }
         ready.Success.Should().BeTrue(ready.Error);
         return session;
     }

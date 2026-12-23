@@ -514,8 +514,10 @@ public static class InvokeActionTool
                  "containers, such as a TreeView, fall back to a descendant SelectionItem search). Name the " +
                  "item with exactly one of itemName (exact), itemNameContains (case-insensitive substring) or " +
                  "itemNamePattern (.NET regular expression); the last two survive names that carry live data " +
-                 "such as a clock, and must match a single item. On failure the available or matching item " +
-                 "names are listed. Returns an OperationResult JSON whose data.selectedName is the full name " +
+                 "such as a clock, and must match a single item. An item that a long WPF list has not displayed " +
+                 "yet is found too, without scrolling first. When several items match, their names are listed; when " +
+                 "none does, a list, drop-down list or tab lists the available names. Returns an OperationResult " +
+                 "JSON whose data.selectedName is the full name " +
                  "of the selected item.")]
     public static string SelectItem(
         ActionInvoker invoker,

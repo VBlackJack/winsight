@@ -1182,13 +1182,44 @@ correspondance.
 
 | Type de contrôle du conteneur | Stratégie                                       |
 | ----------------------------- | ----------------------------------------------- |
-| `ComboBox`                    | Sélection FlaUI ComboBox + repli de la liste    |
-| `List`                        | Sélection FlaUI ListBox                         |
+| `ComboBox`                    | Ouvre la liste, sélectionne, puis la referme    |
+| `List`                        | Texte affiché; pour `itemName`, puis nom accessible |
 | `Tab`                         | Sélection de l'élément d'onglet                 |
 | tout autre type               | Recherche d'un descendant SelectionItem         |
 
-Si l'élément est introuvable, l'erreur liste les noms des éléments disponibles et
-la liste `ComboBox` ouverte est refermée.
+Si l'élément est introuvable, l'erreur d'une liste, d'une liste déroulante ou d'un
+contrôle à onglets liste les noms des éléments disponibles, au plus 50. Pour une
+arborescence ou une grille, lisez-les avec `describe_ui` ou `observe_scene`. La liste
+`ComboBox` ouverte est refermée.
+
+**Éléments pas encore affichés**
+
+Une longue liste WPF ne crée un élément que lorsqu'elle l'affiche. `select_item`
+trouve aussi les autres: il fait défiler le contrôle jusqu'à l'élément, vérifie ce
+que l'élément affiche alors, puis le sélectionne. Aucun défilement préalable n'est
+nécessaire. Rien ne change pour les autres technologies: quand une de leurs listes
+n'expose que ses éléments affichés, faites d'abord défiler.
+
+| Demande | Comment un élément pas encore affiché est trouvé |
+| ------- | ------------------------------------------------ |
+| `itemName` dans une liste ou une liste déroulante | Par nom accessible, puis par texte affiché: le contrôle affiche ses éléments l'un après l'autre, pendant 5 secondes au plus |
+| `itemNameContains`, `itemNamePattern` dans une liste ou une liste déroulante | Par nom accessible, puis vérification sur le texte que l'élément affiche. Une liste déroulante est refusée quand 5 secondes ne suffisent pas pour comparer tous ses éléments |
+| Toute demande dans une arborescence ou une grille | Par nom accessible, seulement si aucun élément affiché ne correspond, et jamais sous une branche repliée ou pas encore affichée |
+
+- Le nom accessible d'un élément pas encore affiché peut être un nom technique,
+  comme le type de son objet de données. Une sous-chaîne ou un motif peut alors le
+  manquer, ou ne pas voir qu'il correspond aussi: préférez un `itemName` exact dans
+  une telle liste.
+- Le texte affiché d'un élément est son premier texte. Quand c'est une icône ou un
+  autre champ, utilisez aussi un `itemName` exact. Une ligne de grille ou un noeud
+  d'arborescence n'est comparé que par son nom accessible, souvent celui de son objet
+  de données et non le texte affiché.
+- Quand les 5 secondes ne suffisent pas, l'erreur le dit. Faites défiler jusqu'à
+  afficher l'élément (ouvrez d'abord une liste déroulante), puis réessayez avec son
+  `itemName` exact: un nom exact est comparé d'abord aux éléments affichés.
+- Quand rien n'est sélectionné, la position de défilement d'une liste, d'une
+  arborescence ou d'une grille est rétablie. Une liste déroulante est seulement
+  refermée.
 
 **Renvoie**: un `OperationResult` dont `data.selectedName` est le nom complet
 de l'élément sélectionné.

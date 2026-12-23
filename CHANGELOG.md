@@ -7,6 +7,17 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-23
+
+### Fixed
+
+- `select_item` finds an item that a long WPF list, drop-down list, tree or grid has not displayed yet, instead of failing with `ElementNotAvailableException` or "not found". It shows the item, checks what it displays, then selects it. In a list or drop-down list, an exact `itemName` also finds an item by the text it shows once displayed, within 5 seconds. When nothing is selected, the scroll position of a list, tree or grid is put back.
+- `itemNameContains` and `itemNamePattern` in a WPF drop-down list that creates its items on demand compare all the items: a match shared with an item not displayed yet is refused as ambiguous, instead of selecting the displayed one. A list too long to compare entirely (5 seconds or 10,000 items) is refused too, unless the exact `itemName` is given.
+
+### Changed
+
+- `select_item` errors list at most 50 item names, then how many more there are. The error of a WPF tree says that branches collapsed or not displayed yet were not searched.
+
 ## [0.8.2] - 2026-12-22
 
 ### Fixed

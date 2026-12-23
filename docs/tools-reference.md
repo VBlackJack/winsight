@@ -1110,13 +1110,40 @@ are strict: when several items match, the call fails and lists them. An exact
 
 | Container control type | Strategy                                       |
 | ---------------------- | ----------------------------------------------- |
-| `ComboBox`             | FlaUI ComboBox select + collapse                |
-| `List`                 | FlaUI ListBox select                            |
+| `ComboBox`             | Opens the list, selects, then closes it         |
+| `List`                 | Displayed text; for `itemName`, then accessible name |
 | `Tab`                  | Tab item select                                 |
 | anything else          | Descendant search for a SelectionItem element   |
 
-On a missing item, the error lists the available item names and an opened
-`ComboBox` list is closed again.
+On a missing item, the error of a list, a drop-down list or a tab control lists
+the available item names, at most 50. For a tree or a grid, read them with
+`describe_ui` or `observe_scene`. An opened `ComboBox` list is closed again.
+
+**Items not displayed yet**
+
+A long WPF list creates an item only when it displays it. `select_item` also
+finds the others: it scrolls the control to the item, checks what the item now
+shows, then selects it. No scrolling is needed beforehand. Nothing changes for the
+other frameworks: when one of their lists only exposes its displayed items, scroll
+first.
+
+| Request | How an item not displayed yet is found |
+| ------- | -------------------------------------- |
+| `itemName` in a list or drop-down list | By accessible name, then by displayed text: the control displays its items one after another, for at most 5 seconds |
+| `itemNameContains`, `itemNamePattern` in a list or drop-down list | By accessible name, then checked against the text the item displays. A drop-down list is refused when 5 seconds do not suffice to compare all its items |
+| Any request in a tree or a grid | By accessible name, only when no displayed item matches, and never under a branch that is collapsed or not displayed yet |
+
+- The accessible name of an item that is not displayed yet can be a technical
+  name, such as the type of its data object. A substring or pattern may then miss
+  it, or not see that it also matches: prefer an exact `itemName` in such a list.
+- The displayed text of an item is its first text. When that is an icon or another
+  field, use an exact `itemName` too. A grid row or a tree node is compared by its
+  accessible name only, often the one of its data object and not the text it shows.
+- When the 5 seconds are not enough, the error says so. Scroll until the item is
+  displayed (open a drop-down list first), then retry with its exact `itemName`:
+  an exact name is compared with the displayed items first.
+- When nothing is selected, the scroll position of a list, a tree or a grid is put
+  back. A drop-down list is only closed.
 
 **Returns**: an `OperationResult` whose `data.selectedName` is the full name of
 the selected item.

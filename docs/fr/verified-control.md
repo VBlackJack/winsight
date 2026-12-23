@@ -73,14 +73,17 @@ glisser-déposer. `scroll` utilise `text: "up"` ou `"down"`; `drag_to` utilise u
 référence `destination` issue de la même observation; `select_many` utilise des
 références `targets`. La sélection multiple et le glisser-déposer sont des
 opérations séquentielles, pas des transactions. Un échec partiel reste non
-confirmé; aucun retour arrière n'est inventé. Pour les listes virtualisées,
-faire défiler l'élément dans la vue puis observer à nouveau. Les tableaux et les
-menus utilisent leurs éléments UIA exposés; il n'existe pas d'API universelle pour
-les tableaux. Pour les boîtes de dialogue de fichiers standard de Windows, utiliser
+confirmé; aucun retour arrière n'est inventé. Dans une liste WPF virtualisée,
+`select_item` sur le conteneur trouve un élément pas encore affiché; pour les autres
+actions et les autres technologies, faire défiler l'élément dans la vue puis observer
+à nouveau. Les tableaux et les menus utilisent leurs éléments UIA exposés; il
+n'existe pas d'API universelle pour les tableaux. Pour les boîtes de dialogue de fichiers standard de Windows, utiliser
 `select_file_dialog`.
 
 Prédicats natifs: `exists`, `absent`, `name`, `value`, `selected`, `toggle`,
 `focused`, `visible`, `selected_item`, `window_open`, `window_closed`, `managed`.
+`selected_item` compare le nom accessible de l'élément sélectionné, qui peut différer
+du texte affiché.
 Les prédicats d'élément exigent un `AutomationId` ou un `Name` exact; un
 `ControlType` optionnel peut les restreindre. Les localisateurs indexés, partiels,
 par nom de classe ou portant sur le texte des descendants sont refusés. Les prédicats de fenêtre
