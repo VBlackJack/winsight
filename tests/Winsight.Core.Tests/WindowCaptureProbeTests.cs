@@ -114,7 +114,9 @@ public sealed partial class WindowCaptureProbeTests
     [Fact]
     public void A_change_wait_gives_up_on_a_window_still_busy_when_its_time_is_over()
     {
-        VisualWaiter waiter = new(Capture(_ => false), new VisualDiffer());
+        // A scripted clock: a slow first try on a real one would use up the whole limit.
+        ScriptedClock clock = new();
+        VisualWaiter waiter = new(Capture(_ => false), new VisualDiffer(), _ => clock);
 
         Action wait = () => waiter.WaitForChange(
             ProcessId, null, null, new VisualWaitOptions(TimeoutMs: 100, PollMs: ShortPollMs),

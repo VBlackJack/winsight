@@ -107,21 +107,26 @@ public static class WaitAnyTool
             Dictionary<int, CapturedFrame> visualBaselines = new();
             try
             {
+                Stopwatch stopwatch = Stopwatch.StartNew();
+                long lastProgressMs = 0;
+                // What a window that did not answer said, kept for the timeout.
+                string? silence = null;
+                // A window that gives no first picture now is asked again by the passes.
+                HashSet<string> unpictured = new(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < conditions.Length; i++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (conditions[i].Kind == "visual_change")
                     {
-                        visualBaselines[i] = store.Services.Capture.CaptureFrame(pid, conditions[i].WindowTitle);
+                        TakeFirstPicture(
+                            store.Services, pid, conditions[i], i, visualBaselines, unpictured, ref silence);
                     }
                 }
 
-                Stopwatch stopwatch = Stopwatch.StartNew();
-                long lastProgressMs = 0;
                 // element_not_exists branches whose walk has not completed once.
                 HashSet<int> unwalked = new(Enumerable.Range(0, conditions.Length)
                     .Where(i => conditions[i].Kind == "element_not_exists"));
-                // What a window that did not answer said, kept for the timeout.
-                string? silence = null;
+                HashSet<int> unevaluated = new(Enumerable.Range(0, conditions.Length));
                 do
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -130,13 +135,16 @@ public static class WaitAnyTool
                     for (int i = 0; i < conditions.Length; i++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        // A silent window can cost a lot per branch: past the limit, no further one.
-                        if (silence is not null && stopwatch.ElapsedMilliseconds >= timeoutMs)
+                        // A silent window can cost a lot per branch: past the limit, only the list of
+                        // windows is still read, which asks nothing of it.
+                        if (silence is not null && stopwatch.ElapsedMilliseconds >= timeoutMs &&
+                            conditions[i].Kind is not ("window_open" or "window_closed"))
                         {
-                            break;
+                            continue;
                         }
+                        unevaluated.Remove(i);
                         (bool matched, object? evidence, bool complete) = EvaluateBranch(
-                            store.Services, pid, conditions[i], visualBaselines.GetValueOrDefault(i), probeElement,
+                            store.Services, pid, conditions[i], i, visualBaselines, probeElement,
                             silent, ref silence);
                         if (complete)
                         {
@@ -177,11 +185,14 @@ public static class WaitAnyTool
                         .ConfigureAwait(false);
                 } while (stopwatch.ElapsedMilliseconds < timeoutMs);
 
+                string silenceNote =
+                    silence is null ? string.Empty : $" A window did not answer during the wait: {silence}";
                 if (capMs is int cap)
                 {
                     return Serialize(CallCapPolicy.Capped(
                         cap, requestedMs, stopwatch.ElapsedMilliseconds,
-                        new { matched = false, branchCount = conditions.Length }));
+                        new { matched = false, branchCount = conditions.Length },
+                        advice: silence is null ? null : "Call again to keep waiting." + silenceNote));
                 }
                 return Serialize(OperationResult.FailureWith(
                     $"timed_out: none of the {conditions.Length} conditions held within {timeoutMs} ms." +
@@ -189,7 +200,10 @@ public static class WaitAnyTool
                         ? string.Empty
                         : $" The UI Automation walk never completed for branch(es) {string.Join(", ", unwalked)}, " +
                           "so absence could not be established.") +
-                    (silence is null ? string.Empty : $" A window did not answer during the wait: {silence}"),
+                    (unevaluated.Count == 0
+                        ? string.Empty
+                        : $" Branch(es) {string.Join(", ", unevaluated.Order())} were never evaluated.") +
+                    silenceNote,
                     new { matched = false, elapsedMs = stopwatch.ElapsedMilliseconds, branchCount = conditions.Length }));
             }
             finally
@@ -219,11 +233,38 @@ public static class WaitAnyTool
         };
     }
 
+    // The picture a visual_change branch compares with, unless its window does not answer.
+    private static void TakeFirstPicture(
+        SceneServices services,
+        int pid,
+        WaitAnyBranch branch,
+        int index,
+        Dictionary<int, CapturedFrame> visualBaselines,
+        HashSet<string> silent,
+        ref string? silence)
+    {
+        string filter = branch.WindowTitle ?? string.Empty;
+        if (silent.Contains(filter))
+        {
+            return;
+        }
+        try
+        {
+            visualBaselines[index] = services.Capture.CaptureFrame(pid, branch.WindowTitle);
+        }
+        catch (TargetNotRespondingException ex)
+        {
+            silent.Add(filter);
+            silence = ex.Message;
+        }
+    }
+
     private static (bool Matched, object? Evidence, bool Complete) EvaluateBranch(
         SceneServices services,
         int pid,
         WaitAnyBranch branch,
-        CapturedFrame? visualBaseline,
+        int index,
+        Dictionary<int, CapturedFrame> visualBaselines,
         Func<int, ElementLocator, string?, ElementProbe> probeElement,
         HashSet<string> silent,
         ref string? silence)
@@ -288,7 +329,12 @@ public static class WaitAnyTool
                 }
             case "visual_change":
                 {
-                    if (visualBaseline is null) return (false, null, true);
+                    if (!visualBaselines.TryGetValue(index, out CapturedFrame? visualBaseline))
+                    {
+                        // The first picture is what later passes compare with: nothing to match yet.
+                        TakeFirstPicture(services, pid, branch, index, visualBaselines, silent, ref silence);
+                        return (false, null, true);
+                    }
                     try
                     {
                         using CapturedFrame current = services.Capture.CaptureFrame(pid, branch.WindowTitle);

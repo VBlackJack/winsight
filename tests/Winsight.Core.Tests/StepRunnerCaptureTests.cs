@@ -21,6 +21,7 @@ using Winsight.Core.Modules.Capture;
 using Winsight.Core.Modules.Diagnostics;
 using Winsight.Core.Modules.Orchestration;
 using Winsight.Core.Modules.UiAutomation;
+using Winsight.Core.Modules.UserActivity;
 using Winsight.Core.Modules.VisualRegression;
 using Xunit;
 
@@ -34,6 +35,9 @@ public sealed class StepRunnerCaptureTests
 {
     private const int ProcessId = 4321;
     private const long Handle = 0x1234;
+    private const int ShortWaitMs = 100;
+    private const int SmallBudgetMs = 500;
+    private const int PastBudgetMs = SmallBudgetMs + 200;
 
     private readonly FakeProbe _probe = new()
     {
@@ -134,7 +138,7 @@ public sealed class StepRunnerCaptureTests
     {
         _waits.Reference = () => throw new TargetNotRespondingException(Handle, ProcessId, "it cannot be captured");
 
-        StepResult result = RunBeforeVisualWait().Steps[^1];
+        StepResult result = RunBeforeVisualWait(ShortWaitMs).Steps[^1];
 
         result.Error.Should().Contain("not sent").And.Contain("target_not_responding:");
         Data(result).GetProperty("code").GetString().Should().Be("target_not_responding");
@@ -146,7 +150,7 @@ public sealed class StepRunnerCaptureTests
     {
         _waits.Reference = () => throw new TargetNotRespondingException(Handle, ProcessId, "it cannot be captured");
 
-        BatchResult batch = RunBeforeVisualWait();
+        BatchResult batch = RunBeforeVisualWait(ShortWaitMs);
 
         batch.Steps.Select(step => step.Success).Should().Equal(true, false);
         batch.FailedAtIndex.Should().Be(1);
@@ -176,7 +180,8 @@ public sealed class StepRunnerCaptureTests
             throw Silent();
         };
 
-        BatchResult batch = RunBeforeVisualWait(waitTimeoutMs: 100);
+        // Long enough for a second try however slow the first one is.
+        BatchResult batch = RunBeforeVisualWait(waitTimeoutMs: 2000);
 
         batch.Success.Should().BeFalse();
         tries.Should().BeGreaterThan(1);
@@ -237,6 +242,80 @@ public sealed class StepRunnerCaptureTests
 
         batch.ForegroundChanged.Should().BeTrue();
         _waits.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_cancellation_during_the_picture_sends_no_action()
+    {
+        using CancellationTokenSource cancellation = new();
+        _waits.Reference = () =>
+        {
+            cancellation.Cancel();
+            return new Bitmap(1, 1);
+        };
+
+        Action run = () => RunBeforeVisualWait(cancellationToken: cancellation.Token);
+
+        run.Should().Throw<BatchCanceledException>();
+        _waits.Calls.Should().Equal("wait");
+    }
+
+    [Fact]
+    public void A_budget_spent_on_the_picture_sends_no_action()
+    {
+        _waits.Reference = () =>
+        {
+            Thread.Sleep(PastBudgetMs);
+            return new Bitmap(1, 1);
+        };
+
+        BatchResult batch = RunBeforeVisualWait(maxDurationMs: SmallBudgetMs);
+
+        batch.TimedOut.Should().BeTrue();
+        _waits.Calls.Should().Equal("wait");
+    }
+
+    [Fact]
+    public void A_stop_during_a_screenshot_step_leaves_the_existing_file()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "winsight-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "saved.png");
+        byte[] saved = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1];
+        File.WriteAllBytes(path, saved);
+        StopSignal stop = new(Path.Combine(directory, "stop"));
+        StopSignal.Replace(stop);
+        try
+        {
+            // The person stops Winsight while the window is printing.
+            WindowCapture capture = new(
+                (_, _) => true,
+                (Graphics _, IntPtr _, out int win32Error) =>
+                {
+                    stop.Set();
+                    win32Error = 0;
+                    return true;
+                },
+                _ => new WindowBounds(0, 0, 64, 48),
+                (_, _) => new IntPtr(Handle));
+            StepRunner runner = new(
+                new ActionInvoker(), new ElementWaiter(), new ElementStateReader(), capture, new MovingForeground(),
+                _waits, () => null, () => null);
+
+            StepResult result = runner.Run(
+                [new BatchStep("screenshot", ProcessId: ProcessId, OutputPath: path)],
+                defaultProcessId: null, stopOnError: true,
+                cancellationToken: TestContext.Current.CancellationToken).Steps[0];
+
+            result.Success.Should().BeFalse();
+            Data(result).GetProperty("code").GetString().Should().Be(UserActivityPolicy.StoppedByUserCode);
+            File.ReadAllBytes(path).Should().Equal(saved);
+        }
+        finally
+        {
+            StopSignal.Replace(null);
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static TargetNotRespondingException Silent() => new(Handle, ProcessId, "it cannot be captured");

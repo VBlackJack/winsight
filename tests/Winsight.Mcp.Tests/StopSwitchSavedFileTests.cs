@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Drawing;
 using System.Text.Json;
 using FluentAssertions;
 using ModelContextProtocol.Protocol;
@@ -161,6 +162,59 @@ public sealed class StopSwitchSavedFileTests : IDisposable
 
         ErrorOf(result).Should().Contain($"process {NoWindowProcessId}");
     }
+
+    [Fact]
+    public void A_stop_during_a_capture_leaves_the_existing_file()
+    {
+        string existing = WriteFile("existing.png", SavedBytes);
+
+        CallToolResult result = CaptureStoppedWhilePrinting(existing);
+
+        AssertStopRefusal(result);
+        File.ReadAllBytes(existing).Should().Equal(SavedBytes);
+    }
+
+    [Fact]
+    public void A_stop_during_a_capture_writes_no_new_baseline()
+    {
+        string baselines = Path.Combine(_scope.Directory, "baselines");
+        _scope.Set(CompareVisualBaselineTool.BaselineDirectoryVariable, baselines);
+        string path = Path.Combine(baselines, "new.png");
+
+        CallToolResult result = CaptureStoppedWhilePrinting(path);
+
+        AssertStopRefusal(result);
+        File.Exists(path).Should().BeFalse();
+    }
+
+    [Fact]
+    public void While_stopped_no_old_capture_is_deleted()
+    {
+        const int MoreThanRetained = 51;
+        for (int i = 0; i < MoreThanRetained; i++)
+        {
+            WriteFile($"screenshot-{i}.png", SavedBytes);
+        }
+        _scope.Stop.Set();
+
+        ScreenshotOutput.BuildTimestampedPath("screenshot-");
+
+        Directory.GetFiles(_scope.Directory, "screenshot-*.png").Should().HaveCount(MoreThanRetained);
+    }
+
+    // The person stops Winsight while the window is printing.
+    private CallToolResult CaptureStoppedWhilePrinting(string outputPath) => CaptureScreenshotTool.CaptureScreenshot(
+        new WindowCapture(
+            (_, _) => true,
+            (Graphics _, IntPtr _, out int win32Error) =>
+            {
+                _scope.Stop.Set();
+                win32Error = 0;
+                return true;
+            },
+            _ => new WindowBounds(0, 0, 64, 48),
+            (_, _) => new IntPtr(1)),
+        new SessionTarget(), outputPath, includeImage: false, processId: Environment.ProcessId);
 
     [Fact]
     public void A_stop_refuses_to_replace_a_saved_profile_and_leaves_its_bytes()

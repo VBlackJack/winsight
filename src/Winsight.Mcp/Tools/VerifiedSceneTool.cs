@@ -133,11 +133,14 @@ public static class VerifiedSceneTool
         List<SceneElement> elements = capture.Elements.ToList();
         int uiaActionableCount = elements.Count(SceneActionability.IsActionable);
         string source = capture.Source;
-        // A driver that could not read a window has already said why; OCR would ask that window again.
+        // The driver's hint does not say which window was silent: the one OCR reads may answer.
         string? surfaceHint = capture.SurfaceHint;
-        bool unanswered = surfaceHint?.StartsWith(TargetNotRespondingException.Code, StringComparison.Ordinal) == true;
+        bool driverSilent =
+            surfaceHint?.StartsWith(TargetNotRespondingException.Code, StringComparison.Ordinal) == true;
+        bool textRead = false;
+        bool textRefused = false;
 
-        if (includeOcr && !unanswered && capture.Windows.Count > 0)
+        if (includeOcr && capture.Windows.Count > 0)
         {
             WindowDescriptor primary = capture.Windows.FirstOrDefault(w => w.IsForeground)
                 ?? capture.Windows.FirstOrDefault(w => w.Kind == WindowClassifier.KindMain)
@@ -145,6 +148,7 @@ public static class VerifiedSceneTool
             try
             {
                 OperationResult ocr = services.Ocr.Read(pid, title ?? primary.Title);
+                textRead = ocr.Success;
                 if (ocr.Success && ocr.Data is VisualTextResult textResult && textResult.Lines.Count > 0)
                 {
                     IReadOnlyList<SceneElement> targets = OcrTargets.From(textResult, capture.Windows);
@@ -154,13 +158,13 @@ public static class VerifiedSceneTool
             }
             catch (TargetNotRespondingException)
             {
-                unanswered = true;
-                surfaceHint = TargetNotRespondingException.SceneHint;
+                textRefused = true;
+                surfaceHint ??= TargetNotRespondingException.SceneHint;
             }
         }
 
         // The text that was asked for is missing, so what this capture lacks proves nothing.
-        bool textUnread = includeOcr && unanswered;
+        bool textUnread = includeOcr && (textRefused || (driverSilent && !textRead));
         List<SceneElement> allElements = elements;
         (List<SceneElement> strictElements, bool strictCapped) = ApplyElementFilters(
             allElements, actionableOnly ? SceneActionability.IsActionable : null, filterText, maxResults);

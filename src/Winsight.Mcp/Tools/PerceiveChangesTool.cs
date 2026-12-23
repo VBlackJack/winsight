@@ -90,14 +90,7 @@ public static class PerceiveChangesTool
             if (!store.TryGet(pid, out UiSnapshot baseline))
             {
                 store.Set(pid, current);
-                return JsonSerializer.Serialize(
-                    OperationResult.OkWith(new
-                    {
-                        verdict = VerdictBaselineCaptured,
-                        windowCount = current.Windows.Count,
-                        interactableCount = current.Interactables.Count,
-                    }),
-                    JsonOptions.Default);
+                return BaselineCaptured(current);
             }
 
             UiChange change = UiDiffer.Diff(baseline, current);
@@ -105,4 +98,16 @@ public static class PerceiveChangesTool
             return JsonSerializer.Serialize(OperationResult.OkWith(change), JsonOptions.Default);
         });
     }
+
+    internal static string BaselineCaptured(UiSnapshot current) =>
+        JsonSerializer.Serialize(
+            OperationResult.OkWith(new
+            {
+                verdict = VerdictBaselineCaptured,
+                windowCount = current.Windows.Count,
+                interactableCount = current.Interactables.Count,
+                truncated = current.Truncated,
+                truncationReason = current.TruncationReason,
+            }),
+            JsonOptions.Default);
 }

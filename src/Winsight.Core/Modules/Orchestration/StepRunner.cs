@@ -204,6 +204,13 @@ public sealed class StepRunner
                     {
                         unpictured = ReferenceRefusal(step, ex);
                     }
+                    // The picture can take long: the caller may have given up and the budget run out since.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (unpictured is null && maxDurationMs is int end && stopwatch.ElapsedMilliseconds >= end)
+                    {
+                        timedOut = true;
+                        break;
+                    }
                 }
 
                 if (guardForeground && screenStep)
@@ -797,8 +804,18 @@ public sealed class StepRunner
         }
         ScreenshotResult result = _capture.Capture(
             processId, step.OutputPath, step.WindowTitle,
-            region: step.Region, scale: step.Scale ?? CaptureImage.FullScale);
+            region: step.Region, scale: step.Scale ?? CaptureImage.FullScale,
+            beforeWrite: () => RefuseReplacementWhenStopped(step.OutputPath));
         return OperationResult.OkWith(CaptureStore.Remember(result, _captures));
+    }
+
+    // Asked right before the write: the person may have stopped Winsight during the capture.
+    private static void RefuseReplacementWhenStopped(string path)
+    {
+        if (File.Exists(path) && UserActivityPolicy.EvaluateStop() is { } stopped)
+        {
+            throw new InvalidOperationException(stopped.Message);
+        }
     }
 
     private static ElementLocator Locator(BatchStep step) => new(

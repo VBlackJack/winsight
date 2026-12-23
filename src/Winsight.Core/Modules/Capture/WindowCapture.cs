@@ -77,6 +77,8 @@ public sealed class WindowCapture
     /// coordinates) or a <paramref name="scale"/> below 1 shrinks the image; the
     /// result then names both, since its pixels are no longer window coordinates.
     /// The output path must be a new, empty or PNG file named *.png.
+    /// <paramref name="beforeWrite"/> runs once the picture is ready, right before
+    /// the file is written; what it throws leaves the file as it was.
     /// </summary>
     public ScreenshotResult Capture(
         int processId,
@@ -86,7 +88,8 @@ public sealed class WindowCapture
         CaptureSource captureSource = CaptureSource.Window,
         bool allowOccluded = false,
         WindowRegion? region = null,
-        double scale = CaptureImage.FullScale)
+        double scale = CaptureImage.FullScale,
+        Action? beforeWrite = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         if (CaptureImage.ValidateScale(scale) is { } scaleError)
@@ -146,6 +149,7 @@ public sealed class WindowCapture
 
         using Bitmap? shrunk = reduced ? CaptureImage.Render(bitmap, used, scale) : null;
         Bitmap image = shrunk ?? bitmap;
+        beforeWrite?.Invoke();
         PngOutput.Write(outputPath, stream => PngEncoder.Save(image, stream));
 
         return new ScreenshotResult(

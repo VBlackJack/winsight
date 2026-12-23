@@ -33,11 +33,19 @@ public sealed class UnansweredWindowToolTests : IDisposable
 {
     private const long Handle = 0x42;
     private const int WaitMs = 1000;
+    // Clearly past the limit: a sleep and the stopwatch of the wait do not count alike.
+    private const int PastLimitMs = WaitMs + 200;
     private const string Absent = "no window has this title";
     private static readonly WindowBounds Bounds = new(0, 0, 64, 48);
 
     private readonly GuardrailScope _scope = new();
     private int _probes;
+
+    /// <summary>How many probes the window leaves unanswered before it answers again.</summary>
+    private int _silentFirst;
+
+    /// <summary>How many prints were made; every one after the first is white, unlike it.</summary>
+    private int _prints;
 
     /// <summary>How many probes the window answers before it stops.</summary>
     private int _answers;
@@ -130,12 +138,103 @@ public sealed class UnansweredWindowToolTests : IDisposable
     }
 
     [Fact]
-    public async Task A_visual_change_wait_without_a_first_picture_fails()
+    public async Task A_visual_change_wait_that_never_got_a_picture_times_out_and_says_why()
     {
         JsonElement result = await WaitAny(new WaitAnyBranch("visual_change"));
 
-        result.GetProperty("success").GetBoolean().Should().BeFalse();
-        result.ToString().Should().Contain("target_not_responding:");
+        result.GetProperty("error").GetString().Should()
+            .StartWith("timed_out:").And.Contain("target_not_responding:");
+    }
+
+    [Fact]
+    public async Task Another_branch_wins_while_a_visual_change_has_no_first_picture()
+    {
+        JsonElement result = await WaitAny(
+            new WaitAnyBranch("visual_change"), new WaitAnyBranch("window_closed", WindowTitle: Absent));
+
+        result.GetProperty("data").GetProperty("matchedIndex").GetInt32().Should().Be(1, result.ToString());
+    }
+
+    [Fact]
+    public async Task A_first_picture_taken_late_is_what_later_passes_compare_with()
+    {
+        _silentFirst = 2;
+        _answers = int.MaxValue;
+
+        JsonElement result = await WaitAny(new WaitAnyBranch("visual_change"));
+
+        result.GetProperty("data").GetProperty("matchedIndex").GetInt32().Should().Be(0, result.ToString());
+        _prints.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task The_time_of_the_first_picture_counts_in_the_wait()
+    {
+        const int SlowMs = 300;
+        const int TimerSlackMs = 50;
+        _answers = int.MaxValue;
+        _onProbe = () =>
+        {
+            if (_probes == 1) Thread.Sleep(SlowMs);
+        };
+
+        JsonElement result = await WaitAny(
+            new WaitAnyBranch("visual_change"), new WaitAnyBranch("window_closed", WindowTitle: Absent));
+
+        result.GetProperty("data").GetProperty("elapsedMs").GetInt64()
+            .Should().BeGreaterThanOrEqualTo(SlowMs - TimerSlackMs);
+    }
+
+    [Fact]
+    public async Task A_capped_wait_says_that_a_window_did_not_answer()
+    {
+        _scope.Set(CallCapPolicy.MaxCallVariable, "1000");
+
+        JsonElement result = GuardrailScope.Parse(await WaitAnyTool.WaitAny(
+            new SceneStore(Services()), new SessionTarget(), [new WaitAnyBranch("visual_change")],
+            timeoutMs: WaitMs * 3, processId: Environment.ProcessId,
+            cancellationToken: TestContext.Current.CancellationToken));
+
+        result.GetProperty("error").GetString().Should()
+            .StartWith(CallCapPolicy.CappedCode).And.Contain("target_not_responding:");
+    }
+
+    [Theory]
+    [InlineData("window_closed")]
+    [InlineData("window_open")]
+    public async Task Past_the_time_limit_a_window_branch_is_still_evaluated(string kind)
+    {
+        JsonElement result = await WaitAnyWith(
+            (_, _, _) =>
+            {
+                Thread.Sleep(PastLimitMs);
+                return SilentProbe();
+            },
+            ElementBranch("element_exists"), new WaitAnyBranch(kind, WindowTitle: Absent));
+
+        if (kind == "window_closed")
+        {
+            result.GetProperty("data").GetProperty("matchedIndex").GetInt32().Should().Be(1, result.ToString());
+        }
+        else
+        {
+            result.GetProperty("error").GetString().Should()
+                .StartWith("timed_out:").And.NotContain("never evaluated");
+        }
+    }
+
+    [Fact]
+    public async Task A_timeout_names_the_branches_that_were_never_evaluated()
+    {
+        JsonElement result = await WaitAnyWith(
+            (_, _, _) =>
+            {
+                Thread.Sleep(PastLimitMs);
+                return SilentProbe();
+            },
+            ElementBranch("element_exists", "first"), ElementBranch("element_exists", "second"));
+
+        result.GetProperty("error").GetString().Should().Contain("Branch(es) 1 were never evaluated.");
     }
 
     [Fact]
@@ -181,7 +280,7 @@ public sealed class UnansweredWindowToolTests : IDisposable
             (_, _, windowTitle) =>
             {
                 asked.Add(windowTitle);
-                Thread.Sleep(WaitMs);
+                Thread.Sleep(PastLimitMs);
                 return SilentProbe();
             },
             ElementBranch("element_exists", "first"), ElementBranch("element_exists", "second"));
@@ -222,15 +321,52 @@ public sealed class UnansweredWindowToolTests : IDisposable
     }
 
     [Fact]
-    public void The_hint_of_the_driver_is_kept_and_the_window_is_not_pictured()
+    public void The_hint_of_the_driver_is_kept_and_the_text_is_still_asked_for()
     {
+        SkipWithoutOcr();
         SceneCapture unread = Scene() with { SurfaceHint = TargetNotRespondingException.SceneHint };
 
         SceneCapture enriched = VerifiedSceneTool.EnrichCapture(
             Services(), Environment.ProcessId, null, unread, includeOcr: true);
 
         enriched.SurfaceHint.Should().Be(TargetNotRespondingException.SceneHint);
-        _probes.Should().Be(0);
+        _probes.Should().Be(1);
+    }
+
+    [Fact]
+    public void A_text_that_could_be_read_beside_a_silent_window_is_not_marked_unread()
+    {
+        SkipWithoutOcr();
+        _answers = int.MaxValue;
+        SceneCapture beside = Scene() with { SurfaceHint = TargetNotRespondingException.SceneHint };
+
+        SceneCapture enriched = VerifiedSceneTool.EnrichCapture(
+            Services(), Environment.ProcessId, null, beside, includeOcr: true);
+
+        enriched.Gaps.Should().NotHaveFlag(SceneGaps.Stopped);
+    }
+
+    [Fact]
+    public void Another_hint_of_the_driver_is_not_replaced_by_a_refused_text()
+    {
+        SkipWithoutOcr();
+        SceneCapture hinted = Scene() with { SurfaceHint = "driver_hint" };
+
+        SceneCapture enriched = VerifiedSceneTool.EnrichCapture(
+            Services(), Environment.ProcessId, null, hinted, includeOcr: true);
+
+        enriched.SurfaceHint.Should().Be("driver_hint");
+    }
+
+    [Fact]
+    public void A_first_diff_of_a_partly_read_window_says_that_it_was_cut_and_why()
+    {
+        JsonElement data = GuardrailScope.Parse(PerceiveChangesTool.BaselineCaptured(
+            new UiSnapshot([], [], Truncated: true, TruncationReason: TraversalTruncationReasons.ComError)))
+            .GetProperty("data");
+
+        data.GetProperty("truncated").GetBoolean().Should().BeTrue();
+        data.GetProperty("truncationReason").GetString().Should().Be(TraversalTruncationReasons.ComError);
     }
 
     [Fact]
@@ -411,12 +547,13 @@ public sealed class UnansweredWindowToolTests : IDisposable
     private WindowCapture Capture() => new(
         (_, _) =>
         {
-            bool answers = ++_probes <= _answers;
+            bool answers = ++_probes > _silentFirst && _probes <= _answers;
             _onProbe();
             return answers;
         },
-        (Graphics _, IntPtr _, out int win32Error) =>
+        (Graphics graphics, IntPtr _, out int win32Error) =>
         {
+            graphics.Clear(++_prints == 1 ? Color.Black : Color.White);
             win32Error = 0;
             return true;
         },
