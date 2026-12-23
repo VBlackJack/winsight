@@ -76,7 +76,8 @@ public sealed class OwnerWordingTests
             "get_focused_element", "wait_for_element", "inspect_ui_tree", "list_cdp_targets", "list_windows",
             "observe_counters", "snapshot_ui", "diff_ui", "read_managed_state", "capture_scene", "get_target",
             "read_clipboard_text", "get_user_activity", "wait_for_user_idle", "observe_scene",
-            "wait_for_visual_change", "wait_for_visual_stable", "read_text_visually", "wait_any", "watch_ui_events");
+            "wait_for_visual_change", "wait_for_visual_stable", "read_text_visually", "wait_any", "watch_ui_events",
+            "observe_desktop");
         Add((true, false, true), "locate_scene_target");
         Add((false, false, false),
             "act_and_observe", "click_and_wait", "type_and_assert", "clear_session_memory", "save_app_profile",
