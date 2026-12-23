@@ -16,21 +16,32 @@
 ; Quiet time after the last keyboard or mouse input, when the person asks Winsight to wait.
 #define YieldToUserMs "3000"
 
+; tools\test-setup-update.ps1 compiles with /DUpdateTest: the test must never touch the real
+; installation, its Start menu entries, nor the stop switch of the person.
 [Setup]
+#ifdef UpdateTest
+AppId={{3C7A1E5B-9D24-4B6F-A0C8-5E91D7F2B463}
+AppName=Winsight UpdateTest
+DefaultDirName={localappdata}\Programs\Winsight UpdateTest
+DefaultGroupName=Winsight UpdateTest
+OutputBaseFilename=Winsight-UpdateTest-Setup-{#AppVersion}-win-x64
+Compression=none
+#else
 AppId={{8EFBA872-AF72-4F33-973B-619BA501DDC6}
 AppName=Winsight
+DefaultDirName={localappdata}\Programs\Winsight
+DefaultGroupName=Winsight
+OutputBaseFilename=Winsight-Setup-{#AppVersion}-win-x64
+Compression=lzma2/fast
+SolidCompression=yes
+#endif
 AppVersion={#AppVersion}
 AppPublisher=Julien Bombled
 AppPublisherURL=https://github.com/VBlackJack/winsight
-DefaultDirName={localappdata}\Programs\Winsight
-DefaultGroupName=Winsight
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#SetupOutputDir}
-OutputBaseFilename=Winsight-Setup-{#AppVersion}-win-x64
-Compression=lzma2/fast
-SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\winsight-mcp.exe
 LicenseFile=..\LICENSE
@@ -80,15 +91,19 @@ Name: "yield_to_user"; Description: "{cm:YieldTask}"; GroupDescription: "{cm:Sha
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "client-registration.json"
 
+#ifndef UpdateTest
 [Icons]
 Name: "{group}\Winsight documentation"; Filename: "{app}\docs\installation.html"
 Name: "{group}\{cm:StopShortcut}"; Filename: "{app}\winsight-mcp.exe"; Parameters: "--stop"
 Name: "{group}\{cm:ResumeShortcut}"; Filename: "{app}\winsight-mcp.exe"; Parameters: "--resume"
 Name: "{group}\Uninstall Winsight"; Filename: "{uninstallexe}"
+#endif
 
 [UninstallDelete]
 Type: files; Name: "{app}\client-registration.json"
+#ifndef UpdateTest
 Type: files; Name: "{localappdata}\Winsight\stop"
+#endif
 
 [Code]
 var
