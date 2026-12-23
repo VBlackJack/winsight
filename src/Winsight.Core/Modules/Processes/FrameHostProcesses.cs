@@ -28,7 +28,7 @@ public static class FrameHostProcesses
     /// <summary>Process name of the shared frame host.</summary>
     public const string HostProcessName = "ApplicationFrameHost";
 
-    private const string CoreWindowClass = "Windows.UI.Core.CoreWindow";
+    internal const string CoreWindowClass = "Windows.UI.Core.CoreWindow";
     private const int MaxClassNameLength = 256;
 
     private delegate bool WindowVisitor(IntPtr window, IntPtr state);

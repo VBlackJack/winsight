@@ -35,6 +35,9 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
     public int PostError { get; init; }
     public bool ClosesWindows { get; init; } = true;
     public bool ExitsAfterLastWindow { get; init; }
+    public bool Exited { get; init; }
+    public Exception? ActivationFault { get; init; }
+    public Action? Sleeping { get; set; }
 
     public static WindowDescriptor Window(
         int processId, long handle, string name = "app", string className = "Window", string title = "Title") =>
@@ -50,7 +53,7 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
     public int ActivateApplication(string appId, string? arguments)
     {
         Activations.Add((appId, arguments));
-        return Pid;
+        return ActivationFault is null ? Pid : throw ActivationFault;
     }
 
     public ILaunchedProcess Start(ProcessStartInfo startInfo)
@@ -60,7 +63,8 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
     }
 
     public IReadOnlyList<WindowDescriptor> ListWindows(int? processId) =>
-        Windows.Where(w => (processId is null || w.ProcessId == processId) && Open.Contains(w.WindowHandle)).ToList();
+        Windows.Where(w => (processId is null ? w.Title.Length > 0 : w.ProcessId == processId) &&
+                           Open.Contains(w.WindowHandle)).ToList();
 
     public IReadOnlyList<int> HostedByWindow(long windowHandle) =>
         Framed.TryGetValue(windowHandle, out int[]? hosted) ? hosted : [];
@@ -84,7 +88,7 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
 
     public ICloseableProcess? FindProcess(int processId) => this;
 
-    public bool HasExited => ExitsAfterLastWindow && ListWindows(Pid).Count == 0;
+    public bool HasExited => Exited || (ExitsAfterLastWindow && ListWindows(Pid).Count == 0);
 
     public bool CloseMainWindow() => false;
 
@@ -106,7 +110,11 @@ internal sealed class ApplicationDesktop : ILaunchEnvironment, ICloseableProcess
 
     public long ElapsedMs() => _elapsedMs;
 
-    public void Sleep(int milliseconds) => _elapsedMs += milliseconds;
+    public void Sleep(int milliseconds)
+    {
+        _elapsedMs += milliseconds;
+        Sleeping?.Invoke();
+    }
 
     private sealed class Running : ILaunchedProcess
     {

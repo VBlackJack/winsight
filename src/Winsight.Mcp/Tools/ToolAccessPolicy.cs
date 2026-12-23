@@ -269,13 +269,34 @@ internal static class ToolAccessPolicy
 
     /// <summary>
     /// A packaged application has no path to compare, so it is refused while a
-    /// list of allowed executables is set.
+    /// list of allowed executables is set. While a deny list is set, the name of
+    /// its program must be readable and not denied.
     /// </summary>
-    public static bool TryAuthorizePackagedLaunch(string appId, out string error)
+    public static bool TryAuthorizePackagedLaunch(
+        string appId, Func<string?> readExecutableName, out string error)
     {
-        error = IsListSet(AllowedExecutablePathsVariable)
-            ? $"{PolicyDeniedCode}: Packaged application \"{appId}\" has no executable path to compare with {AllowedExecutablePathsVariable}."
-            : string.Empty;
+        if (IsListSet(AllowedExecutablePathsVariable))
+        {
+            error = $"{PolicyDeniedCode}: Packaged application \"{appId}\" has no executable path to compare with {AllowedExecutablePathsVariable}.";
+            return false;
+        }
+
+        error = string.Empty;
+        string[] denied = SplitList(Environment.GetEnvironmentVariable(DeniedProcessNamesVariable));
+        if (denied.Length == 0)
+        {
+            return true;
+        }
+
+        string? name = readExecutableName();
+        if (name is null)
+        {
+            error = $"{PolicyDeniedCode}: The executable of packaged application \"{appId}\" cannot be read while {DeniedProcessNamesVariable} is set.";
+        }
+        else if (IsNamed(denied, name))
+        {
+            error = $"{PolicyDeniedCode}: Packaged application \"{appId}\" ({name}) is denied by {DeniedProcessNamesVariable}.";
+        }
         return error.Length == 0;
     }
 

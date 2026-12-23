@@ -80,14 +80,15 @@ public static class LifecycleTool
             InstalledApplication? installed = null;
             if (app is not null)
             {
-                ApplicationResolution resolution = launcher.ResolveApplication(app, IsListable);
+                ApplicationResolution resolution = launcher.ResolveApplication(
+                    app, entry => IsListable(launcher, entry));
                 if (resolution.Match is not { } match)
                 {
                     return Serialize(resolution.Failure!);
                 }
                 installed = match;
             }
-            if (Refusal(installed, path, environment) is { } refused)
+            if (Refusal(launcher, installed, path, environment) is { } refused)
             {
                 return Serialize(refused);
             }
@@ -182,13 +183,18 @@ public static class LifecycleTool
     }
 
     // Candidates of a failed lookup: only entries a launch would accept.
-    private static bool IsListable(InstalledApplication application) =>
-        application.Executable is { } executable
-            ? ToolAccessPolicy.TryAuthorizeLaunch(executable, out _)
-            : ToolAccessPolicy.TryAuthorizePackagedLaunch(application.AppId, out _);
+    private static bool IsListable(AppLauncher launcher, InstalledApplication application) =>
+        application switch
+        {
+            { Executable: { } executable } => ToolAccessPolicy.TryAuthorizeLaunch(executable, out _),
+            { IsPackaged: true } => ToolAccessPolicy.TryAuthorizePackagedLaunch(
+                application.AppId, () => launcher.PackagedExecutableName(application), out _),
+            _ => false,
+        };
 
     // Authorized before the dry-run gate, so a preview never shows a launch the real call would refuse.
     private static OperationResult? Refusal(
+        AppLauncher launcher,
         InstalledApplication? installed, string? path, IReadOnlyDictionary<string, string?>? environment)
     {
         if (installed is { Executable: null, IsPackaged: false })
@@ -201,7 +207,8 @@ public static class LifecycleTool
         string? executable = installed is null ? path : installed.Executable;
         string error;
         bool allowed = executable is null
-            ? ToolAccessPolicy.TryAuthorizePackagedLaunch(installed!.AppId, out error)
+            ? ToolAccessPolicy.TryAuthorizePackagedLaunch(
+                installed!.AppId, () => launcher.PackagedExecutableName(installed), out error)
             : ToolAccessPolicy.TryAuthorizeLaunch(executable, out error);
         if (!allowed || !ToolAccessPolicy.TryAuthorizeLaunchEnvironment(environment, out error))
         {

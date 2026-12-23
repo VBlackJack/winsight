@@ -38,9 +38,11 @@ public sealed class LaunchByNameToolTests
 
     private static readonly InstalledApplication Manual = new("Manual", "manual-id", @"C:\apps\manual.chm");
 
-    private sealed class Catalog : IApplicationCatalog
+    private sealed class Catalog(string? packagedExecutable = "store.exe") : IApplicationCatalog
     {
         public IReadOnlyList<InstalledApplication> List() => [Editor, Packaged, Manual];
+
+        public string? PackagedExecutableName(InstalledApplication application) => packagedExecutable;
     }
 
     private sealed class Desktop : ILaunchEnvironment, ILaunchedProcess
@@ -114,9 +116,10 @@ public sealed class LaunchByNameToolTests
         string? path = null,
         string? arguments = null,
         Dictionary<string, string?>? environment = null,
-        SessionTarget? target = null) =>
+        SessionTarget? target = null,
+        Catalog? catalog = null) =>
         GuardrailScope.Parse(LifecycleTool.LaunchApp(
-            new AppLauncher(desktop, new Catalog()), target ?? new SessionTarget(),
+            new AppLauncher(desktop, catalog ?? new Catalog()), target ?? new SessionTarget(),
             new ApplicationProfiles(Path.Combine(scope.Directory, "profiles")),
             path, arguments, app: app, environment: environment));
 
@@ -199,6 +202,50 @@ public sealed class LaunchByNameToolTests
         GuardrailScope.Code(missed).Should().Be("app_not_found");
         missed.GetProperty("data").GetProperty("candidates").GetArrayLength().Should().Be(0);
         desktop.Running.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("store.exe", false)]
+    [InlineData("store.exe", true)]
+    [InlineData(null, false)]
+    public void A_denied_or_unreadable_packaged_application_is_not_activated(string? executable, bool dryRun)
+    {
+        using GuardrailScope scope = Scope()
+            .Set(ToolAccessPolicy.DeniedProcessNamesVariable, "store")
+            .Set(ToolAccessPolicy.DryRunVariable, dryRun ? "1" : null);
+        Desktop desktop = new();
+        Catalog catalog = new(executable);
+
+        GuardrailScope.Code(Launch(desktop, scope, "Store App", catalog: catalog)).Should().Be("policy_denied");
+        JsonElement missed = Launch(desktop, scope, "Store", catalog: catalog);
+
+        missed.GetProperty("data").GetProperty("candidates").GetArrayLength().Should().Be(0);
+        desktop.Running.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_packaged_application_that_is_not_denied_is_still_activated()
+    {
+        UnlockedSession.Require();
+        using GuardrailScope scope = Scope().Set(ToolAccessPolicy.DeniedProcessNamesVariable, "keepass");
+        ToolAccessPolicy.ReadProcessName = _ => new ProcessNameReading(true, "store");
+        Desktop desktop = new();
+
+        JsonElement result = Launch(desktop, scope, "Store App");
+
+        result.GetProperty("success").GetBoolean().Should().BeTrue(result.ToString());
+        desktop.Activated.Should().Be(PackagedId);
+    }
+
+    [Fact]
+    public void An_entry_that_cannot_be_launched_is_not_a_candidate()
+    {
+        using GuardrailScope scope = Scope();
+
+        JsonElement missed = Launch(new Desktop(), scope, "Manu");
+
+        GuardrailScope.Code(missed).Should().Be("app_not_found");
+        missed.GetProperty("data").GetProperty("candidates").GetArrayLength().Should().Be(0);
     }
 
     [Fact]

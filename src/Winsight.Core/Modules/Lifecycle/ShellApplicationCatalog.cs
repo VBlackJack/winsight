@@ -29,6 +29,9 @@ internal sealed class ShellApplicationCatalog : IApplicationCatalog
     public IReadOnlyList<InstalledApplication> List() =>
         StaThread.Run(Read, ReadLimit, "The shell application folder");
 
+    public string? PackagedExecutableName(InstalledApplication application) =>
+        PackageManifest.ExecutableName(application);
+
     private static List<InstalledApplication> Read()
     {
         PropertyKey target = Key("System.Link.TargetParsingPath");
@@ -42,7 +45,7 @@ internal sealed class ShellApplicationCatalog : IApplicationCatalog
         IEnumShellItems items = (IEnumShellItems)enumerator;
 
         List<InstalledApplication> applications = [];
-        while (items.Next(1, out IShellItem item, out uint fetched) != NoMoreItems && fetched == 1)
+        while (HasItem(items.Next(1, out IShellItem item, out uint fetched), fetched))
         {
             IShellItem2 properties = (IShellItem2)item;
             string name = DisplayName(item, NormalDisplayName);
@@ -52,6 +55,13 @@ internal sealed class ShellApplicationCatalog : IApplicationCatalog
             Marshal.ReleaseComObject(item);
         }
         return applications;
+    }
+
+    // A failure must not read as the end of the list: the catalogue would be cut short.
+    internal static bool HasItem(int result, uint fetched)
+    {
+        Marshal.ThrowExceptionForHR(result);
+        return result != NoMoreItems && fetched == 1;
     }
 
     private static PropertyKey Key(string canonicalName)

@@ -15,13 +15,14 @@
 using System.Runtime.InteropServices;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.Processes;
+using Winsight.Core.Modules.UiAutomation;
 
 namespace Winsight.Core.Modules.Lifecycle;
 
 public sealed partial class AppLauncher
 {
     private const string CatalogUnavailableCode = "app_catalog_unavailable";
-    private const string CoreWindowClass = "Windows.UI.Core.CoreWindow";
+    private const string ActivationUnconfirmedCode = "activation_unconfirmed";
 
     /// <summary>
     /// The installed application <paramref name="request"/> names. Entries that
@@ -43,6 +44,10 @@ public sealed partial class AppLauncher
         return ApplicationMatcher.Resolve(applications, request, listable);
     }
 
+    /// <summary>The file name of the program a packaged entry runs, or null when it cannot be read.</summary>
+    public string? PackagedExecutableName(InstalledApplication application) =>
+        _catalog.PackagedExecutableName(application);
+
     /// <summary>
     /// Activate a packaged application and wait for its window: its own, one of its
     /// package, or the shared frame that shows it.
@@ -58,10 +63,19 @@ public sealed partial class AppLauncher
             return OperationResult.Failure($"timeoutMs must be between 1 and {MaxLaunchTimeoutMs}.");
         }
 
+        HashSet<long> baselineHandles = _environment
+            .ListWindows(processId: null)
+            .Select(w => w.WindowHandle)
+            .ToHashSet();
+
         int activated;
         try
         {
             activated = _environment.ActivateApplication(application.AppId, arguments);
+        }
+        catch (TimeoutException ex)
+        {
+            return ActivationUnconfirmed(application.AppId, ex);
         }
         catch (Exception ex) when (IsShellFailure(ex))
         {
@@ -70,24 +84,36 @@ public sealed partial class AppLauncher
         }
 
         long startMs = _environment.ElapsedMs();
-        WindowDescriptor? window = null;
-        WindowDescriptor? bare = null;
-        while (window is null && _environment.ElapsedMs() - startMs <= timeoutMs)
+        ActivationWindows found = default;
+        bool gone = false;
+        while (found.Own is null && !gone && _environment.ElapsedMs() - startMs <= timeoutMs)
         {
-            (window, bare) = PickActivatedWindow(activated, application.PackageFamily, waitForWindowTitle);
-            if (window is null)
+            found = PickActivatedWindow(activated, application.PackageFamily, waitForWindowTitle, baselineHandles);
+            if (found.Own is null)
             {
-                _environment.Sleep(WindowPollIntervalMs);
+                gone = HasGone(activated);
+                if (!gone)
+                {
+                    _environment.Sleep(WindowPollIntervalMs);
+                }
             }
         }
 
-        // A core window with no frame is taken only once no frame has shown up.
-        window ??= bare;
+        // The process may have ended since the last poll: do not report it as still running.
+        gone = gone || (found.Own is null && HasGone(activated));
+        // An ended process handed over to an instance that was already open. A live one may
+        // still be about to show its window, so its bare core window comes first.
+        WindowDescriptor? window = found.Own ??
+            (gone ? found.AlreadyOpen ?? found.Bare : found.Bare ?? found.AlreadyOpen);
         if (window is null)
         {
-            return OperationResult.FailureWith(
-                $"Process {activated} was activated but its window did not appear within {timeoutMs} ms.",
-                new { code = WindowTimeoutCode, processId = activated, stillRunning = true, retryable = false });
+            return gone
+                ? OperationResult.FailureWith(
+                    $"Process {activated} exited during startup before a window appeared.",
+                    new { code = ExitedDuringStartupCode, processId = activated })
+                : OperationResult.FailureWith(
+                    $"Process {activated} was activated but its window did not appear within {timeoutMs} ms.",
+                    new { code = WindowTimeoutCode, processId = activated, stillRunning = !gone, retryable = false });
         }
 
         return OperationResult.OkWith(new LaunchResult(
@@ -96,36 +122,63 @@ public sealed partial class AppLauncher
             AppProcessId: window.ProcessId == activated ? null : activated));
     }
 
+    // The activation call is still running: the application may start after this answer.
+    private static OperationResult ActivationUnconfirmed(string appId, TimeoutException ex) =>
+        OperationResult.FailureWith(
+            $"Activation of \"{appId}\" was not confirmed: {ex.Message} The application may still start: do not " +
+            "call launch_app again at once, check with list_windows.",
+            new { code = ActivationUnconfirmedCode, retryable = false });
+
     // The shell reports its failures as several exception types, depending on the HRESULT.
     private static bool IsShellFailure(Exception ex) =>
         ex is COMException or TimeoutException or UnauthorizedAccessException or IOException
             or ArgumentException or InvalidCastException;
 
-    private (WindowDescriptor? Window, WindowDescriptor? Bare) PickActivatedWindow(
-        int activated, string? packageFamily, string? waitForWindowTitle)
+    private bool HasGone(int processId)
+    {
+        using ICloseableProcess? process = _environment.FindProcess(processId);
+        return process is null || HasExitedOrGone(process, processId);
+    }
+
+    // Own shows the activation; the two others are only fallbacks.
+    private readonly record struct ActivationWindows(
+        WindowDescriptor? Own, WindowDescriptor? AlreadyOpen, WindowDescriptor? Bare);
+
+    private ActivationWindows PickActivatedWindow(
+        int activated, string? packageFamily, string? waitForWindowTitle, HashSet<long> baselineHandles)
     {
         List<WindowDescriptor> windows = _environment
             .ListWindows(processId: null)
-            .Where(w => waitForWindowTitle is null ||
-                        w.Title.Contains(waitForWindowTitle, StringComparison.OrdinalIgnoreCase))
+            .Where(w => TitleMatches(w, waitForWindowTitle))
             .ToList();
 
         WindowDescriptor? frame = windows.FirstOrDefault(w =>
             string.Equals(w.ProcessName, FrameHostProcesses.HostProcessName, StringComparison.OrdinalIgnoreCase) &&
             _environment.HostedByWindow(w.WindowHandle).Contains(activated));
-        if (frame is not null)
+        if ((frame ?? PickWindow(activated, waitForWindowTitle, w => !IsCoreWindow(w))) is { } own)
         {
-            return (frame, null);
+            return new ActivationWindows(own, null, null);
         }
 
-        WindowDescriptor[] own =
+        WindowDescriptor[] package =
         [
-            .. windows.Where(w => w.ProcessId == activated),
-            .. windows.Where(w => w.ProcessId != activated && packageFamily is not null && string.Equals(
-                _environment.ProcessPackageFamily(w.ProcessId), packageFamily, StringComparison.OrdinalIgnoreCase)),
+            .. windows
+                .Where(w => w.ProcessId != activated && packageFamily is not null && string.Equals(
+                    _environment.ProcessPackageFamily(w.ProcessId), packageFamily, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(w => w.Kind == WindowClassifier.KindMain),
         ];
-        return (
-            own.FirstOrDefault(w => w.ClassName != CoreWindowClass),
-            own.FirstOrDefault(w => w.ClassName == CoreWindowClass));
+        WindowDescriptor[] framed = [.. package.Where(w => !IsCoreWindow(w))];
+        return new ActivationWindows(
+            framed.FirstOrDefault(w => !baselineHandles.Contains(w.WindowHandle)),
+            framed.FirstOrDefault(w => baselineHandles.Contains(w.WindowHandle)),
+            _environment.ListWindows(activated).FirstOrDefault(
+                w => IsCoreWindow(w) && TitleMatches(w, waitForWindowTitle))
+            ?? package.FirstOrDefault(IsCoreWindow));
     }
+
+    private static bool IsCoreWindow(WindowDescriptor window) =>
+        window.ClassName == FrameHostProcesses.CoreWindowClass;
+
+    private static bool TitleMatches(WindowDescriptor window, string? waitForWindowTitle) =>
+        waitForWindowTitle is null || window.Title.Contains(waitForWindowTitle, StringComparison.OrdinalIgnoreCase);
 }

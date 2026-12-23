@@ -374,9 +374,14 @@ public sealed partial class AppLauncher
         _ => false,
     };
 
-    private WindowDescriptor? PickWindow(int processId, string? waitForWindowTitle)
+    private WindowDescriptor? PickWindow(
+        int processId, string? waitForWindowTitle, Func<WindowDescriptor, bool>? eligible = null)
     {
-        IReadOnlyList<WindowDescriptor> windows = _environment.ListWindows(processId);
+        IEnumerable<WindowDescriptor> windows = _environment.ListWindows(processId);
+        if (eligible is not null)
+        {
+            windows = windows.Where(eligible);
+        }
         if (waitForWindowTitle is not null)
         {
             return windows.FirstOrDefault(

@@ -48,6 +48,9 @@ public sealed record ApplicationResolution(InstalledApplication? Match, Operatio
 internal interface IApplicationCatalog
 {
     IReadOnlyList<InstalledApplication> List();
+
+    /// <summary>The file name of the program a packaged entry runs, or null when it cannot be read.</summary>
+    string? PackagedExecutableName(InstalledApplication application);
 }
 
 /// <summary>Picks an installed application by id, display name or executable name. Never on a partial match.</summary>
