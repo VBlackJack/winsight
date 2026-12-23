@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using Winsight.Core.Models;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.Cdp;
 
@@ -128,12 +130,14 @@ public sealed class CdpClient : IAsyncDisposable
         using CancellationTokenSource inFlight = new();
         using CancellationTokenRegistration onCancel = cancellationToken.Register(
             () => inFlight.CancelAfter(CdpDefaults.CancelGraceMs));
-        foreach (CdpKeyEvent keyEvent in sequence)
+        for (int sent = 0; sent < sequence.Count; sent++)
         {
+            CdpKeyEvent keyEvent = sequence[sent];
             // A release is never skipped: the page would see the key held down.
             if (keyEvent.EventType != CdpKeyEventFactory.KeyUp)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                ThrowIfStopped(sent, sequence.Count);
             }
 
             if (keyEvent.EventType == CdpKeyEventFactory.InsertText)
@@ -169,6 +173,17 @@ public sealed class CdpClient : IAsyncDisposable
             await Task.Delay(CdpDefaults.InterKeyDelayMs, inFlight.Token).ConfigureAwait(false);
         }
         return sequence.Count;
+    }
+
+    // The person's stop switch, read before each stroke.
+    private static void ThrowIfStopped(int sent, int total)
+    {
+        if (StopSignal.Current.Read() is { Stopped: true } stop)
+        {
+            throw new InvalidOperationException(UserActivityPolicy.StopRefusal(stop.SinceUtc, string.Create(
+                CultureInfo.InvariantCulture,
+                $"Typing stopped after {sent} of {total} key events.")).Message);
+        }
     }
 
     public async ValueTask DisposeAsync()

@@ -341,7 +341,7 @@ public sealed partial class ActionInvoker
                 try
                 {
                     string? stopped = TextTyper.Send(TextTyper.Plan(text), StillTargeted, TextTyper.SendStroke);
-                    return stopped is null ? OperationResult.OkWith(sent) : OperationResult.FailureWith(stopped, sent);
+                    return stopped is null ? OperationResult.OkWith(sent) : TypingFailed(stopped, sent);
                 }
                 catch (Win32Exception ex)
                 {
@@ -351,6 +351,14 @@ public sealed partial class ActionInvoker
             return PasteText(new ClipboardService(), text, restoreDelayMs ?? DefaultRestoreDelayMs, StillTargeted, sent, integrity);
         }
     }
+
+    // A stop carries its code; a lost foreground keeps the plain typing data.
+    internal static OperationResult TypingFailed(string error, TypeKeysResult sent) =>
+        OperationResult.FailureWith(
+            error,
+            error.StartsWith(UserActivityPolicy.StoppedByUserCode + ":", StringComparison.Ordinal)
+                ? sent with { Code = UserActivityPolicy.StoppedByUserCode, Retryable = false }
+                : sent);
 
     internal static OperationResult PasteText(
         IPasteClipboard clipboard,

@@ -16,6 +16,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Winsight.Core.Models;
 using Winsight.Core.Modules.UiAutomation;
+using Winsight.Core.Modules.UserActivity;
 
 namespace Winsight.Core.Modules.FileDialog;
 
@@ -41,7 +42,8 @@ public sealed record FileDialogFailure(
     string? CurrentValue = null,
     IReadOnlyList<FileDialogWindow>? Windows = null,
     bool Closed = false,
-    long? WindowHandle = null);
+    long? WindowHandle = null,
+    bool? Retryable = null);
 
 public sealed class FileDialogSelector : IDisposable
 {
@@ -257,7 +259,10 @@ public sealed class FileDialogSelector : IDisposable
             TextTyper.Plan(attempt.FilePath), () => _driver.IsForeground(handle), _driver.SendStroke);
         if (stopped is not null)
         {
-            return Fail(attempt, ForegroundChangedCode, stopped, "type_path");
+            bool byUser = stopped.StartsWith(UserActivityPolicy.StoppedByUserCode + ":", StringComparison.Ordinal);
+            return byUser
+                ? Fail(attempt, UserActivityPolicy.StoppedByUserCode, stopped, "type_path", retryable: false)
+                : Fail(attempt, ForegroundChangedCode, stopped, "type_path");
         }
 
         string? value = _driver.ReadValue(edit);
@@ -313,7 +318,8 @@ public sealed class FileDialogSelector : IDisposable
                 $"Check 'windows' for an overwrite question or an invalid path message."),
             step);
 
-    private OperationResult Fail(Attempt attempt, string code, string message, string step)
+    private OperationResult Fail(
+        Attempt attempt, string code, string message, string step, bool? retryable = null)
     {
         List<FileDialogWindow> windows = _driver.ListWindows(attempt.ProcessId)
             .Take(UiaDefaults.MaxReportedCandidates)
@@ -326,7 +332,7 @@ public sealed class FileDialogSelector : IDisposable
             message,
             new FileDialogFailure(
                 code, attempt.ProcessId, attempt.Dialog.Title, step, value, windows,
-                WindowHandle: attempt.Dialog.WindowHandle));
+                WindowHandle: attempt.Dialog.WindowHandle, Retryable: retryable));
     }
 
     private sealed record Attempt(
