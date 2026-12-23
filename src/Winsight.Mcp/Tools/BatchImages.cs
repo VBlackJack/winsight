@@ -76,7 +76,8 @@ internal static class BatchImages
         {
             if (step.Success && step.Data is ScreenshotResult screenshot)
             {
-                shots.Add((step.Index, screenshot.Path));
+                // The path is the caller's spelling; one file has one full path.
+                shots.Add((step.Index, Path.GetFullPath(screenshot.Path)));
             }
         }
         return shots;

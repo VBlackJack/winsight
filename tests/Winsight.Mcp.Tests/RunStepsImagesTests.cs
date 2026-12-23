@@ -91,6 +91,55 @@ public sealed class RunStepsImagesTests : IDisposable
     }
 
     [Fact]
+    public void Two_spellings_of_one_file_are_the_same_file()
+    {
+        StepResult first = Shot(0);
+        string path = ((ScreenshotResult)first.Data!).Path;
+
+        CallToolResult result = BatchImages.ToResult(
+            Journal, Batch(first, ShotAt(1, path.Replace('\\', '/'))), includeImages: true);
+
+        Text(result, 1).Should().Be("""{"inlineImageSteps":[1],"imagesOmitted":1}""");
+    }
+
+    [Fact]
+    public void The_tool_returns_the_images_of_the_batch_it_ran()
+    {
+        ScriptedWaits waits = ShootingWaits();
+
+        CallToolResult result = RunTool(waits, includeImages: true, Wait);
+        string journal = RunStepsTool.RunSteps(
+            waits.Runner(), new DiagnosticsObserver(), new SessionTarget(), [Wait],
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        result.Content.Should().HaveCount(3);
+        Text(result, 0).Should().Be(journal);
+        Text(result, 1).Should().Be("""{"inlineImageSteps":[0]}""");
+        result.Content[2].Should().BeOfType<ImageContentBlock>();
+    }
+
+    [Fact]
+    public void The_tool_returns_no_image_when_told_not_to()
+    {
+        CallToolResult result = RunTool(ShootingWaits(), includeImages: false, Wait);
+
+        result.Content.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void The_tool_returns_the_shots_of_a_batch_that_failed()
+    {
+        ScriptedWaits waits = ShootingWaits();
+        Func<int, CancellationToken, OperationResult> shoot = waits.Script;
+        waits.Script = (call, token) => call == 1 ? shoot(call, token) : OperationResult.Failure("no");
+
+        CallToolResult result = RunTool(waits, includeImages: true, Wait, Wait);
+
+        Text(result, 0).Should().Contain("\"success\":false");
+        result.Content.OfType<ImageContentBlock>().Should().ContainSingle();
+    }
+
+    [Fact]
     public void A_failed_batch_still_returns_its_screenshots()
     {
         BatchResult failed = Batch(Shot(0), new StepResult(1, "assert", null, false, "no", null)) with
@@ -176,6 +225,20 @@ public sealed class RunStepsImagesTests : IDisposable
         tools.Single(t => t.Name == "replay_steps").ProtocolTool.InputSchema.GetProperty("properties")
             .TryGetProperty("includeImages", out _).Should().BeFalse();
     }
+
+    private static BatchStep Wait => new("wait", ProcessId: SystemProcessId, AutomationId: "X", Condition: "exists");
+
+    // A real screenshot needs a window: a wait step stands in by returning the same data.
+    private ScriptedWaits ShootingWaits()
+    {
+        ScreenshotResult shot = (ScreenshotResult)Shot(0).Data!;
+        return new ScriptedWaits { Script = (_, _) => OperationResult.OkWith(shot) };
+    }
+
+    private static CallToolResult RunTool(ScriptedWaits waits, bool includeImages, params BatchStep[] steps) =>
+        RunStepsTool.RunStepsWithImages(
+            waits.Runner(), new DiagnosticsObserver(), new SessionTarget(), steps, includeImages: includeImages,
+            cancellationToken: TestContext.Current.CancellationToken);
 
     private static string Text(CallToolResult result, int index) =>
         result.Content[index].Should().BeOfType<TextContentBlock>().Subject.Text;
