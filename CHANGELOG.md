@@ -7,6 +7,8 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Added
 
 - `observe_desktop` shows every monitor and the windows on them, with their state and whether they are covered. It can add a picture of one monitor, in which only the session target's windows are drawn unless other windows are asked for, and whose `captureId` works with `click_point`, `hover_point` and `scroll_point`. `WINSIGHT_DESKTOP_CAPTURE` set to `masked` or `off` limits it.
@@ -16,7 +18,7 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `click_element`, `type_text` and `select_item` accept `backgroundOnly=true`: UI Automation only, no focus, mouse or keyboard, also while a person is active. What no pattern can do answers `background_unsupported`.
 - `observe_scene` has `format="compact"`, one short row per element, to read a whole window: up to 1000 elements in one reply of at most 40000 characters. The diffs of a compact observation are bounded too.
 - `WINSIGHT_DENIED_PROCESS_NAMES`, a list of applications that may not be read, driven or launched. It wins over the allow lists. It also covers packaged applications in their shared frame, processes started by a process being force-closed, and Start menu entries whose arguments name a denied program. Frames that show no application (usually minimized packaged applications, permitted ones too) have their titles withheld and must be restored before they can be closed. Refusals start with `policy_denied:`.
-- A stop switch: `winsight-mcp --stop` and `--resume`, and "Stop Winsight" and "Resume Winsight" in the Start menu. While stopped, every action answers `stopped_by_user`, typing stops between two characters, a drag in progress is cancelled before the drop, and batches end at the next step; reads and waits keep working.
+- A stop switch: `winsight-mcp --stop` and `--resume`, and "Stop Winsight" and "Resume Winsight" in the Start menu. While stopped, every action on the screen answers `stopped_by_user`, typing stops between two characters, a drag in progress is cancelled before the drop, and batches end at the next step; reads and waits keep working.
 - `run_steps` returns the pictures of its `screenshot` steps as image blocks, at most four; `includeImages=false` turns this off. Before, only the file paths came back.
 - Scene elements cut at 512 characters give their full length in `nameLength` and `valueLength`, and `read_text_visually` says which window it captured (`window`).
 - Profile steps accept `expectedParameter`, an expected value supplied at run time. `save_verified_history_as_profile` lists the steps it left out in `data.skippedSteps`.
