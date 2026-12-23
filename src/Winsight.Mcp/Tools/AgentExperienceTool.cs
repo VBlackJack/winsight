@@ -331,12 +331,17 @@ public static partial class AgentExperienceTool
                 DryRun = effectiveDryRun,
             };
             // The step may have brought a denied application into the frame: nothing of it is read.
-            if (!ToolAccessPolicy.TryAuthorizeProcess(pid, out _))
+            if (!ToolAccessPolicy.TryAuthorizeProcess(pid, out string unread))
             {
+                var unobserved = new
+                {
+                    processId = pid,
+                    dryRun = effectiveDryRun,
+                    action = result,
+                    notObserved = unread,
+                };
                 return JsonSerializer.Serialize(
-                    AgentMacroResult.FromBatch(
-                        "act_and_observe", result, new { processId = pid, dryRun = effectiveDryRun, action = result }),
-                    JsonOptions.Default);
+                    AgentMacroResult.FromBatch("act_and_observe", result, unobserved), JsonOptions.Default);
             }
             UiSnapshot after = snapshotter.Capture(pid, windowTitle);
             UiChange change = UiDiffer.Diff(before, after);
