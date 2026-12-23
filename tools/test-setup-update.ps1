@@ -45,7 +45,8 @@ $LoopAliveLimit = 60
 $DeleteRetries = 40
 $DeleteRetryMs = 250
 $ServerName = 'winsight-mcp.exe'
-$QuietSetup = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+# The junction is created without elevation: Inno Setup 6.7 and later would refuse to follow it.
+$QuietSetup = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOREDIRECTIONGUARD'
 $RealAppId = '{8EFBA872-AF72-4F33-973B-619BA501DDC6}'
 $UninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 
@@ -328,7 +329,7 @@ try {
     Test-Alive @($sibling) '4 sibling alive before setup'
     $snapshot = Get-Snapshot $script:installDirectory
     $hold = '$s = [IO.File]::Open($env:HELD_FILE, ''Open'', ''Read'', ''Read''); [Console]::Out.WriteLine(''held''); [Console]::In.ReadLine() | Out-Null; $s.Dispose()'
-    $holder = New-ChildProcess (Join-Path $PSHOME 'powershell.exe') ('-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($hold))) @{ HELD_FILE = (Join-Path $script:installDirectory $ServerName) }
+    $holder = New-ChildProcess "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" ('-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($hold))) @{ HELD_FILE = (Join-Path $script:installDirectory $ServerName) }
     $ready = $holder.StandardOutput.ReadLineAsync()
     Test-Check ($ready.Wait($HandshakeLimitMs) -and $ready.Result -eq 'held') '4 server file held without delete sharing'
     $code = Invoke-Setup 'step4'
