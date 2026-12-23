@@ -59,9 +59,10 @@ public static class UserActivityTool
 
     [McpServerTool(Name = "wait_for_user_idle", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Wait until nobody has touched the mouse or keyboard for idleMs (Winsight's own input " +
-                 "excluded), or until the full timeoutMs elapses. Use a real timeout (for example " +
-                 "idleMs=3000, timeoutMs=30000) before a batch on a shared screen or after user_active / " +
-                 "foreground_changed, then call observe_scene again before acting. Returns " +
+                 "excluded), or until the full timeoutMs elapses. Call it after user_active or " +
+                 "foreground_changed, with a real timeout (for example idleMs=3000, timeoutMs=30000), then " +
+                 "call observe_scene again before acting. When WINSIGHT_YIELD_TO_USER_MS is set, actions " +
+                 "check for a person themselves and send nothing, so do not call it before each action. Returns " +
                  "{ idle, waitedMs, idleMs, activity }; on timeout fails with timed_out and the same data. " +
                  "activity.diagnostics is left out on success and shortened on timeout unless " +
                  "includeDiagnostics is true. Never sends input.")]

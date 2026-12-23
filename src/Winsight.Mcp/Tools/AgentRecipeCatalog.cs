@@ -107,11 +107,12 @@ internal static class AgentRecipeCatalog
         new(
             "shared_desktop",
             "Act on a screen a person is also using without taking it from them.",
-            "Use before any mouse or keyboard action when someone else may be at the machine.",
+            "Use when someone else may be at the machine.",
             [
                 "get_user_activity: read humanIdleMs, foreground, sessionLocked, and diagnostics (cursorMoved, recentInputs, inputKind)",
-                "wait_for_user_idle with a real timeout (for example idleMs=3000, timeoutMs=30000)",
-                "observe_scene to refresh expiring eN targets after waiting, then act_verified (or backgroundOnly=true when UIA patterns suffice)",
+                "act_verified (or backgroundOnly=true when UIA patterns suffice): when WINSIGHT_YIELD_TO_USER_MS is set, actions check for a person themselves and send nothing, so do not wait before each action",
+                "wait_for_user_idle with a real timeout (for example idleMs=3000, timeoutMs=30000) after user_active or foreground_changed",
+                "observe_scene to refresh expiring eN targets after waiting",
                 "on user_active or foreground_changed: wait_for_user_idle with a real timeout, observe_scene, rerun the remaining steps",
             ],
             "The batch completes with foregroundChanged=false and no user_active refusal.",

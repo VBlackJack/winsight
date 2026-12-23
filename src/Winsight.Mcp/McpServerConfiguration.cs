@@ -42,6 +42,7 @@ internal sealed class McpServerConfiguration : IConfigureOptions<McpServerOption
         "3. Act & verify: prefer act_verified with an explicit expect postcondition (strict predicates: exists, absent, value, name, selected, toggle, focused, visible, selected_item, window_open, window_closed, managed; exploratory predicates: value_contains, name_contains, any_change, visual_change). " +
         "Set observeAfter=true to receive a fresh observation and structural diff in the same call, or backgroundOnly=true to run UIA-pattern actions without stealing desktop focus/mouse.\n" +
         "4. Batch & custom surfaces: use run_verified_steps for multi-step verified forms/wizards (emits progress notifications) or run_steps for scripts (captureExceptions=true for causal CLR exceptions). " +
+        "To act and see in one call: run_steps [click, wait_visual_stable, screenshot]. " +
         "Use select_file_dialog for Windows Open/Save dialogs (#32770). " +
         "For GPU/custom-drawn UIs without UIA, use observe_scene(includeOcr=true), click_point, type_keys, read_text_visually, and wait_for_visual_change/wait_for_visual_stable. " +
         "For authorized WebView2, use detect_webview2_endpoints + list_cdp_targets + observe_dom_scene.\n" +
